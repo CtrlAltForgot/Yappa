@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
 
@@ -248,6 +249,9 @@ class _MessageTileState extends State<_MessageTile> {
       widget.onDeleteMessage != null;
 
   Future<void> _showContextMenu(TapDownDetails details) async {
+    // Pictures and files open their own menu (with Download as well as
+    // Edit/Delete), so a slow right-click must not stack this one on top.
+    if (_isOverAttachmentMenu(context, details.globalPosition)) return;
     if (!_canEditMessage && !_canDeleteMessage) {
       return;
     }
@@ -285,6 +289,10 @@ class _MessageTileState extends State<_MessageTile> {
         break;
     }
   }
+
+  void _editFromMenu() => widget.onEditMessage?.call(widget.message);
+
+  void _deleteFromMenu() => widget.onDeleteMessage?.call(widget.message);
 
   Future<void> _showReactionPicker() async {
     final toggle = widget.onToggleReaction;
@@ -499,8 +507,24 @@ class _MessageTileState extends State<_MessageTile> {
                                           widget.onPreviewEncryptedAttachment,
                                     )
                                   : attachment.isImage
-                                  ? _ImageAttachmentTile(attachment: attachment)
-                                  : _FileAttachmentTile(attachment: attachment),
+                                  ? _ImageAttachmentTile(
+                                      attachment: attachment,
+                                      onEditMessage: _canEditMessage
+                                          ? _editFromMenu
+                                          : null,
+                                      onDeleteMessage: _canDeleteMessage
+                                          ? _deleteFromMenu
+                                          : null,
+                                    )
+                                  : _FileAttachmentTile(
+                                      attachment: attachment,
+                                      onEditMessage: _canEditMessage
+                                          ? _editFromMenu
+                                          : null,
+                                      onDeleteMessage: _canDeleteMessage
+                                          ? _deleteFromMenu
+                                          : null,
+                                    ),
                             ),
                           ),
                         ],
@@ -1629,10 +1653,47 @@ class _UnavailableAttachmentTile extends StatelessWidget {
   }
 }
 
+/// The message actions an attachment's right-click menu offers after
+/// Download, so a picture or file message can be edited or deleted like any
+/// other message.
+class _AttachmentMenuMarker {
+  const _AttachmentMenuMarker();
+}
+
+bool _isOverAttachmentMenu(BuildContext context, Offset globalPosition) {
+  final result = HitTestResult();
+  WidgetsBinding.instance.hitTestInView(
+    result,
+    globalPosition,
+    View.of(context).viewId,
+  );
+  return result.path.any((entry) {
+    final target = entry.target;
+    return target is RenderMetaData && target.metaData is _AttachmentMenuMarker;
+  });
+}
+
+List<PopupMenuEntry<String>> _attachmentMenuItems({
+  required VoidCallback? onEditMessage,
+  required VoidCallback? onDeleteMessage,
+}) => [
+  const PopupMenuItem<String>(value: 'download', child: Text('Download File')),
+  if (onEditMessage != null)
+    const PopupMenuItem<String>(value: 'edit', child: Text('Edit')),
+  if (onDeleteMessage != null)
+    const PopupMenuItem<String>(value: 'delete', child: Text('Delete')),
+];
+
 class _ImageAttachmentTile extends StatefulWidget {
   final ChatAttachment attachment;
+  final VoidCallback? onEditMessage;
+  final VoidCallback? onDeleteMessage;
 
-  const _ImageAttachmentTile({required this.attachment});
+  const _ImageAttachmentTile({
+    required this.attachment,
+    this.onEditMessage,
+    this.onDeleteMessage,
+  });
 
   @override
   State<_ImageAttachmentTile> createState() => _ImageAttachmentTileState();
@@ -1670,101 +1731,110 @@ class _ImageAttachmentTileState extends State<_ImageAttachmentTile> {
         details.globalPosition.dy,
       ),
       color: NewChatColors.panel,
-      items: const [
-        PopupMenuItem<String>(value: 'download', child: Text('Download File')),
-      ],
+      items: _attachmentMenuItems(
+        onEditMessage: widget.onEditMessage,
+        onDeleteMessage: widget.onDeleteMessage,
+      ),
     );
 
     if (selected == 'download' && context.mounted) {
       await _downloadFile(context);
+    } else if (selected == 'edit') {
+      widget.onEditMessage?.call();
+    } else if (selected == 'delete') {
+      widget.onDeleteMessage?.call();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      key: ValueKey('image-attachment-${widget.attachment.id}'),
       onSecondaryTapDown: (details) => _showContextMenu(context, details),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovering = true),
-        onExit: (_) => setState(() => _hovering = false),
-        child: InkWell(
-          onTap: () => _openPreview(context),
-          borderRadius: BorderRadius.circular(18),
-          child: ClipRRect(
+      child: MetaData(
+        metaData: const _AttachmentMenuMarker(),
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovering = true),
+          onExit: (_) => setState(() => _hovering = false),
+          child: InkWell(
+            onTap: () => _openPreview(context),
             borderRadius: BorderRadius.circular(18),
-            child: Stack(
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: 520,
-                    maxHeight: 360,
-                  ),
-                  child: RoutedNetworkImage(
-                    widget.attachment.url,
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) {
-                      return SizedBox(
-                        width: 260,
-                        height: 140,
-                        child: Center(
-                          child: Text(
-                            'Could not load image preview',
-                            style: TextStyle(color: NewChatColors.textMuted),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Stack(
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: 520,
+                      maxHeight: 360,
+                    ),
+                    child: RoutedNetworkImage(
+                      widget.attachment.url,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        return SizedBox(
+                          width: 260,
+                          height: 140,
+                          child: Center(
+                            child: Text(
+                              'Could not load image preview',
+                              style: TextStyle(color: NewChatColors.textMuted),
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                    loadingBuilder: (context, child, progress) {
-                      if (progress == null) return child;
-                      return const SizedBox(
-                        width: 260,
-                        height: 140,
-                        child: Center(
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                      loadingBuilder: (context, child, progress) {
+                        if (progress == null) return child;
+                        return const SizedBox(
+                          width: 260,
+                          height: 140,
+                          child: Center(
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                ),
-                if (_hovering)
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: AnimatedOpacity(
-                      duration: const Duration(milliseconds: 120),
-                      opacity: _hovering ? 1 : 0,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Icon(
-                              Icons.open_in_full_rounded,
-                              size: 16,
-                              color: Colors.white,
-                            ),
-                            SizedBox(width: 6),
-                            Text(
-                              'Open',
-                              style: TextStyle(
+                  if (_hovering)
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 120),
+                        opacity: _hovering ? 1 : 0,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: const [
+                              Icon(
+                                Icons.open_in_full_rounded,
+                                size: 16,
                                 color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
                               ),
-                            ),
-                          ],
+                              SizedBox(width: 6),
+                              Text(
+                                'Open',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1775,8 +1845,14 @@ class _ImageAttachmentTileState extends State<_ImageAttachmentTile> {
 
 class _FileAttachmentTile extends StatelessWidget {
   final ChatAttachment attachment;
+  final VoidCallback? onEditMessage;
+  final VoidCallback? onDeleteMessage;
 
-  const _FileAttachmentTile({required this.attachment});
+  const _FileAttachmentTile({
+    required this.attachment,
+    this.onEditMessage,
+    this.onDeleteMessage,
+  });
 
   bool get _isPreviewableText {
     final mime = attachment.mimeType.toLowerCase();
@@ -1854,13 +1930,18 @@ class _FileAttachmentTile extends StatelessWidget {
         details.globalPosition.dy,
       ),
       color: NewChatColors.panel,
-      items: const [
-        PopupMenuItem<String>(value: 'download', child: Text('Download File')),
-      ],
+      items: _attachmentMenuItems(
+        onEditMessage: onEditMessage,
+        onDeleteMessage: onDeleteMessage,
+      ),
     );
 
     if (selected == 'download' && context.mounted) {
       await _downloadFile(context);
+    } else if (selected == 'edit') {
+      onEditMessage?.call();
+    } else if (selected == 'delete') {
+      onDeleteMessage?.call();
     }
   }
 
@@ -1883,56 +1964,59 @@ class _FileAttachmentTile extends StatelessWidget {
       children: [
         GestureDetector(
           onSecondaryTapDown: (details) => _showContextMenu(context, details),
-          child: InkWell(
-            onTap: () => _confirmOpen(context),
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: NewChatColors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: NewChatColors.panelAlt,
-                      borderRadius: BorderRadius.circular(12),
+          child: MetaData(
+            metaData: const _AttachmentMenuMarker(),
+            child: InkWell(
+              onTap: () => _confirmOpen(context),
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: NewChatColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: NewChatColors.panelAlt,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(icon, color: NewChatColors.accentGlow),
                     ),
-                    child: Icon(icon, color: NewChatColors.accentGlow),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          attachment.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$kindLabel • ${_formatBytes(attachment.sizeBytes)}',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: NewChatColors.textMuted,
-                            fontSize: 12,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            attachment.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          Text(
+                            '$kindLabel • ${_formatBytes(attachment.sizeBytes)}',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: NewChatColors.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(
-                    Icons.open_in_new_rounded,
-                    size: 18,
-                    color: NewChatColors.textMuted,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.open_in_new_rounded,
+                      size: 18,
+                      color: NewChatColors.textMuted,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
