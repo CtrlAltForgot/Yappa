@@ -65,6 +65,7 @@ independent review justify that claim.
 - The calendar's selected day now sits on the right where the member list
   usually is, and can be made wider the same way.
 - Fixed encrypted chats getting stuck on "Preparing encrypted messaging…".
+- Encrypted chats no longer show status banners once they are ready.
 - New text feeds now prepare end-to-end encrypted messaging automatically from
   the moment they are created. Yappa will not silently fall back to plaintext
   if preparation fails. Existing feeds keep their honest legacy status and

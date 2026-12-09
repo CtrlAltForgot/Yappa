@@ -4,6 +4,7 @@ import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/media_e2ee_coordinator.dart';
 import 'package:yappa/data/mls_channel_runtime.dart';
 import 'package:yappa/features/chat/chat_area.dart';
+import 'package:yappa/features/chat/history_recovery_notice.dart';
 import 'package:yappa/models/channel_model.dart';
 import 'package:yappa/models/member_model.dart';
 import 'package:yappa/models/message_model.dart';
@@ -129,6 +130,39 @@ void main() {
   testWidgets('without a width the call stays full width', (tester) async {
     await pump(tester, deck(_lobby, chatWidth: null));
     expect(panel, findsNothing);
+  });
+
+  testWidgets('a ready encrypted chat shows no status banners', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Widget build(MlsChannelReadiness readiness) => MaterialApp(
+      theme: buildYappaTheme(),
+      home: Scaffold(
+        body: ChatArea(
+          channel: _lobby,
+          messages: const [],
+          members: const [],
+          voiceMembers: const [],
+          currentUserId: '1',
+          textE2eeStartup: MlsChannelStartup(readiness: readiness),
+          historyRecovery: const HistoryRecoveryUiState(
+            phase: HistoryRecoveryUiPhase.beginsOnThisDevice,
+          ),
+          onSend: (_) {},
+          voiceChatWidth: 360,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(build(MlsChannelReadiness.ready));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('synchronized for this device'), findsNothing);
+    expect(find.textContaining('History begins'), findsNothing);
+    expect(find.byType(EditableText), findsOneWidget);
+
+    await tester.pumpWidget(build(MlsChannelReadiness.waitingForWelcome));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('waiting for this device'), findsOneWidget);
   });
 
   group('voice channel chat', () {
