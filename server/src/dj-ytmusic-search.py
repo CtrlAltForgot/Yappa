@@ -39,6 +39,7 @@ def main() -> None:
                 "duration": result.get("duration_seconds"),
                 "explicit": result.get("isExplicit"),
                 "thumbnail": thumbnails[-1].get("url") if thumbnails else None,
+                "album": (result.get("album") or {}).get("name"),
                 "available": result.get("isAvailable", True),
             }
         )

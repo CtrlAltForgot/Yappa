@@ -52,6 +52,14 @@ const START_LEAD_MS = 2000;
 const PREFETCH_COUNT = 2;
 const CACHE_MAX_BYTES = 3 * 1024 * 1024 * 1024;
 const AUDIO_KEY_PATTERN = /^[a-f0-9]{32}$/;
+const MAX_CANDIDATES_TRIED = 8;
+const MAX_REPLACEMENTS_TRIED = 4;
+// How long a song about to start waits for its cover lookup. A later answer
+// still reaches listeners through a new dj:state.
+const ART_WAIT_MS = 6000;
+const ART_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+const ART_BACKFILL_BATCH = 400;
+const ART_BACKFILL_PAUSE_MS = 10 * 60 * 1000;
 
 function createDjTables(db) {
   db.exec(`
@@ -117,6 +125,18 @@ function createDjTables(db) {
   // Added within schema 15 on 2026-12-09: the Spotify app Client ID members
   // sign in with to import their own playlists. Older schema-15 code ignores
   // the column, so it is added by structure without a version bump.
+  // Added within schema 15 on 2026-12-09: album covers found for songs whose
+  // source gave none (or only a video thumbnail), keyed like trackKey(). A
+  // row with no artwork records "looked, nothing found" so the lookup is not
+  // repeated for a week. Safe to empty; older code never reads it.
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS dj_artwork (
+    track_key TEXT PRIMARY KEY,
+    artwork TEXT,
+    source TEXT,
+    checked_at TEXT NOT NULL
+  );
+  `);
   const columns = db.prepare('PRAGMA table_info(dj_settings)').all().map((c) => c.name);
   if (!columns.includes('spotify_client_id')) {
     db.exec('ALTER TABLE dj_settings ADD COLUMN spotify_client_id TEXT');
@@ -316,7 +336,11 @@ function sanitizeTrack(track) {
       delete clean.url;
     }
   }
-  if (clean.artwork && !match.safeArtwork(clean.artwork)) delete clean.artwork;
+  if (clean.artwork) {
+    const artwork = match.safeArtwork(clean.artwork);
+    if (artwork && artwork.length <= 500) clean.artwork = artwork;
+    else delete clean.artwork;
+  }
   if (Array.isArray(track?.spotifyArtists)) {
     clean.spotifyArtists = track.spotifyArtists.filter((a) => typeof a === 'string' && a.trim()).slice(0, 10).map((a) => a.trim().slice(0, 120));
   }
@@ -347,11 +371,13 @@ function audioKeyFor(url) {
   return crypto.createHash('sha256').update(`yappa-dj-audio-v1.${url}`, 'utf8').digest('hex').slice(0, 32);
 }
 
-function publicTrack(track) {
+// `artFor` (DjRuntime.artFor) swaps in a found album cover for songs stored
+// without one.
+function publicTrack(track, artFor) {
   return {
     title: track.title,
     artist: track.artist || null,
-    artwork: track.artwork || null,
+    artwork: (artFor ? artFor(track) : track.artwork) || null,
     duration: track.duration || 0,
     source: track.source || null,
     link: track.url || track.spotifyUrl || null,
@@ -382,6 +408,16 @@ class DjRuntime {
     this.ready = new Map();
     this.toolsReady = null;
     this.recentKeys = [];
+    this.artMemo = new Map();
+    this.artLookups = new Map();
+    this.artTimer = null;
+    this.artBackfilling = false;
+    // The cover to show for a track: its own album cover, else one found
+    // for it earlier, else whatever it was stored with (a video thumbnail).
+    this.artFor = (track) => {
+      if (track.artwork && !match.isVideoThumbnail(track.artwork)) return track.artwork;
+      return this.artRow(trackKey(track))?.artwork || track.artwork || null;
+    };
     fs.mkdirSync(cacheRoot, { recursive: true });
     fs.mkdirSync(workRoot, { recursive: true });
     for (const name of fs.readdirSync(workRoot)) {
@@ -450,7 +486,7 @@ class DjRuntime {
       if (!track) return null;
       return {
         id: String(row.id),
-        ...publicTrack(track),
+        ...publicTrack(track, this.artFor),
         queuedBy: person(row.queued_by_user_id, row.username, row.display_name),
         ready: this.ready.has(trackKey(track)),
       };
@@ -477,7 +513,7 @@ class DjRuntime {
       current: current ? {
         playId: current.playId,
         audioKey: current.audioKey,
-        ...publicTrack(current.track),
+        ...publicTrack(current.track, this.artFor),
         matchedTitle: current.matchedTitle || null,
         durationMs: current.durationMs,
         startedAt: current.startedAt,
@@ -537,6 +573,121 @@ class DjRuntime {
     }
   }
 
+  // -- cover art
+
+  artRow(key) {
+    if (this.artMemo.has(key)) return this.artMemo.get(key);
+    const row = this.db.prepare('SELECT artwork, checked_at FROM dj_artwork WHERE track_key = ?').get(key);
+    const entry = row
+      ? { artwork: row.artwork ? match.safeArtwork(row.artwork) : null, checkedAt: Date.parse(row.checked_at) || 0 }
+      : null;
+    if (this.artMemo.size >= 20000) this.artMemo.delete(this.artMemo.keys().next().value);
+    this.artMemo.set(key, entry);
+    return entry;
+  }
+
+  saveArt(key, artwork, source) {
+    const at = nowIso();
+    this.db.prepare(`
+      INSERT INTO dj_artwork (track_key, artwork, source, checked_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(track_key) DO UPDATE SET artwork = excluded.artwork, source = excluded.source, checked_at = excluded.checked_at
+    `).run(key, artwork || null, source || null, at);
+    this.artMemo.delete(key);
+    this.artMemo.set(key, { artwork: artwork || null, checkedAt: Date.parse(at) });
+  }
+
+  // True when the track has no album cover and none was looked for lately.
+  needsArt(track) {
+    if (track.artwork && !match.isVideoThumbnail(track.artwork)) return false;
+    const row = this.artRow(trackKey(track));
+    return !row || (!row.artwork && Date.now() - row.checkedAt > ART_RETRY_MS);
+  }
+
+  // Finds and remembers the album cover for a track. `candidate` is the
+  // upload chosen for it, when there is one: a YouTube Music catalog match
+  // already carries the album cover.
+  async resolveArt(track, candidate) {
+    const key = trackKey(track);
+    const fallback = () => this.artFor(track) || candidate?.videoArtwork || candidate?.artwork || null;
+    if (!this.needsArt(track)) return fallback();
+    if (candidate?.catalogArtwork) {
+      this.saveArt(key, candidate.catalogArtwork, 'ytmusic');
+      return candidate.catalogArtwork;
+    }
+    if (!this.providers.findArtwork) return fallback();
+    if (!this.artLookups.has(key)) {
+      const song = match.guessSong(track);
+      const lookup = Promise.resolve()
+        .then(() => (song ? this.providers.findArtwork(song) : { artwork: null, complete: true }))
+        .then((found) => {
+          const artwork = found?.artwork ? match.safeArtwork(found.artwork) : null;
+          // A failed lookup service is not "no cover exists": leave it unrecorded.
+          if (artwork || found?.complete) this.saveArt(key, artwork, artwork ? found.source : null);
+          return artwork;
+        })
+        .catch(() => null)
+        .finally(() => this.artLookups.delete(key));
+      this.artLookups.set(key, lookup);
+    }
+    return (await this.artLookups.get(key)) || fallback();
+  }
+
+  // Looks up covers for stored songs that have none: the queue, recent
+  // history and every playlist. One song at a time, in the background.
+  scheduleArtBackfill(delayMs = 5000) {
+    if (!this.providers.findArtwork || this.artTimer || this.artBackfilling) return;
+    this.artTimer = setTimeout(() => {
+      this.artTimer = null;
+      this.backfillArt().catch((error) => this.log('dj cover backfill failed', error?.message));
+    }, delayMs);
+    this.artTimer.unref?.();
+  }
+
+  async backfillArt() {
+    if (this.artBackfilling || !this.providers.findArtwork || !this.settings().enabled) return;
+    this.artBackfilling = true;
+    let again = null;
+    try {
+      const pending = new Map();
+      for (const sql of [
+        'SELECT track_json FROM dj_queue ORDER BY position ASC, id ASC LIMIT 300',
+        'SELECT track_json FROM dj_history ORDER BY id DESC LIMIT 300',
+        'SELECT track_json FROM dj_playlist_tracks ORDER BY id ASC',
+      ]) {
+        for (const row of this.db.prepare(sql).all()) {
+          if (pending.size >= ART_BACKFILL_BATCH) break;
+          const track = parseTrackJson(row.track_json);
+          if (track && this.needsArt(track)) pending.set(trackKey(track), track);
+        }
+      }
+      if (pending.size >= ART_BACKFILL_BATCH) again = 5000;
+      let unanswered = 0;
+      let lastBroadcast = Date.now();
+      let found = 0;
+      for (const [key, track] of pending) {
+        await this.resolveArt(track, null);
+        const row = this.artRow(key);
+        if (row?.artwork) found += 1;
+        // Still unrecorded: the lookup services are failing. Try later.
+        unanswered = this.needsArt(track) ? unanswered + 1 : 0;
+        if (unanswered >= 5) {
+          again = ART_BACKFILL_PAUSE_MS;
+          break;
+        }
+        if (found && Date.now() - lastBroadcast > 5000) {
+          found = 0;
+          lastBroadcast = Date.now();
+          this.broadcast();
+        }
+      }
+      if (unanswered && again == null) again = ART_BACKFILL_PAUSE_MS;
+      if (found) this.broadcast();
+    } finally {
+      this.artBackfilling = false;
+    }
+    if (again != null) this.scheduleArtBackfill(again);
+  }
+
   // -- preparation
 
   prepare(track) {
@@ -556,27 +707,51 @@ class DjRuntime {
         throw djError(502, 'dj_match_failed', error?.djMatch?.message || 'This song could not be looked up.');
       }
       if (!candidates.length) {
-        throw djError(404, 'dj_no_match', 'No reliable YouTube match agrees with this Spotify track. Try an exact YouTube link.');
+        throw djError(404, 'dj_no_match', 'No YouTube upload of this song could be found. Try an exact YouTube link.');
       }
-      for (const candidate of candidates.slice(0, 5)) {
-        if (candidate.duration && candidate.duration > settings.maxTrackSeconds) continue;
-        const audioKey = audioKeyFor(candidate.url);
-        try {
-          const result = await this.providers.prepareAudio(candidate.url, {
-            cacheRoot: this.cacheRoot,
-            workRoot: this.workRoot,
-            key: audioKey,
-            maxSeconds: settings.maxTrackSeconds,
-          });
-          const ready = { audioKey, durationMs: result.durationMs, candidate };
-          this.ready.set(key, ready);
-          if (this.ready.size > 400) this.ready.delete(this.ready.keys().next().value);
-          return ready;
-        } catch (error) {
-          this.log('dj prepare failed', error?.message);
+      const attempt = async (list) => {
+        for (const candidate of list) {
+          if (candidate.duration && candidate.duration > settings.maxTrackSeconds) continue;
+          const audioKey = audioKeyFor(candidate.url);
+          try {
+            const result = await this.providers.prepareAudio(candidate.url, {
+              cacheRoot: this.cacheRoot,
+              workRoot: this.workRoot,
+              key: audioKey,
+              maxSeconds: settings.maxTrackSeconds,
+            });
+            return { audioKey, durationMs: result.durationMs, candidate, artwork: candidate.artwork || null };
+          } catch (error) {
+            this.log('dj prepare failed', error?.message);
+          }
         }
+        return null;
+      };
+      let ready = await attempt(candidates.slice(0, MAX_CANDIDATES_TRIED));
+      if (!ready && track.url) {
+        // The stored link no longer plays: look for the same song elsewhere.
+        const others = await match.alternativeCandidates(track, this.providers).catch(() => []);
+        ready = await attempt(others.slice(0, MAX_REPLACEMENTS_TRIED));
       }
-      throw djError(502, 'dj_fetch_failed', 'The song could not be fetched. It may be unavailable, too long, or blocked for this server.');
+      if (!ready) {
+        throw djError(502, 'dj_fetch_failed', 'The song could not be fetched. It may be unavailable, too long, or blocked for this server.');
+      }
+      const art = this.resolveArt(track, ready.candidate).then((artwork) => {
+        if (!artwork) return;
+        ready.artwork = artwork;
+        const current = this.current;
+        if (current && current.key === key && current.track.artwork !== artwork) {
+          current.track = { ...current.track, artwork };
+          this.broadcast();
+        }
+      }).catch(() => {});
+      await Promise.race([art, new Promise((resolve) => {
+        const timer = setTimeout(resolve, ART_WAIT_MS);
+        timer.unref?.();
+      })]);
+      this.ready.set(key, ready);
+      if (this.ready.size > 400) this.ready.delete(this.ready.keys().next().value);
+      return ready;
     })();
     this.preparing.set(key, promise);
     promise.then(() => this.broadcast(), () => {}).finally(() => this.preparing.delete(key));
@@ -705,18 +880,21 @@ class DjRuntime {
         continue;
       }
       const startedAt = Date.now() + START_LEAD_MS;
+      const ownArt = next.track.artwork && !match.isVideoThumbnail(next.track.artwork) ? next.track.artwork : null;
+      const artwork = ownArt || ready.artwork || this.artFor(next.track) || ready.candidate.artwork || undefined;
       const historyId = this.db.prepare(`
         INSERT INTO dj_history (track_json, queued_by_user_id, started_at) VALUES (?, ?, ?)
-      `).run(JSON.stringify(next.track), next.queuedById, new Date(startedAt).toISOString()).lastInsertRowid;
+      `).run(JSON.stringify({ ...next.track, ...(artwork ? { artwork } : {}) }), next.queuedById, new Date(startedAt).toISOString()).lastInsertRowid;
       this.current = {
         playId: crypto.randomBytes(9).toString('base64url'),
+        key: trackKey(next.track),
         audioKey: ready.audioKey,
         track: {
           ...next.track,
           duration: ready.durationMs / 1000,
-          artwork: next.track.artwork || ready.candidate.artwork || undefined,
+          artwork,
         },
-        matchedTitle: next.track.url ? null : ready.candidate.matchedTitle,
+        matchedTitle: next.track.url && !ready.candidate.match?.replacement ? null : ready.candidate.matchedTitle,
         durationMs: ready.durationMs,
         startedAt,
         queuedBy: next.queuedBy,
@@ -1056,7 +1234,7 @@ function requirePlaylist(db, rawId, user, { change = false } = {}) {
   return row;
 }
 
-function playlistTracks(db, playlistId) {
+function playlistTracks(db, playlistId, artFor) {
   return db.prepare(`
     SELECT t.*, u.username, u.display_name
     FROM dj_playlist_tracks t LEFT JOIN users u ON u.id = t.added_by_user_id
@@ -1065,7 +1243,7 @@ function playlistTracks(db, playlistId) {
     const track = parseTrackJson(row.track_json);
     return track ? {
       id: String(row.id),
-      ...publicTrack(track),
+      ...publicTrack(track, artFor),
       addedBy: person(row.added_by_user_id, row.username, row.display_name),
       _track: track,
     } : null;
@@ -1118,6 +1296,7 @@ function registerDjRoutes({
     log,
   });
   runtime.checkTools().then(() => runtime.broadcast());
+  runtime.scheduleArtBackfill(30000);
 
   function fail(res, error) {
     const info = error?.dj || error?.djMatch;
@@ -1207,6 +1386,7 @@ function registerDjRoutes({
       ({ tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers));
     }
     addToQueue(db, { tracks, user: req.auth.user, settings: req.djSettings });
+    runtime.scheduleArtBackfill();
     runtime.prefetch();
     runtime.kick();
     runtime.broadcast();
@@ -1346,7 +1526,7 @@ function registerDjRoutes({
         const track = parseTrackJson(row.track_json);
         return track ? {
           id: String(row.id),
-          ...publicTrack(track),
+          ...publicTrack(track, runtime.artFor),
           queuedBy: person(row.queued_by_user_id, row.username, row.display_name),
           startedAt: row.started_at,
           // The playing song's votes are still in memory, not in the row.
@@ -1388,7 +1568,7 @@ function registerDjRoutes({
       .slice(0, POPULAR_LIMIT)
       .map((e) => ({
         historyId: e.historyId,
-        ...publicTrack(e.track),
+        ...publicTrack(e.track, runtime.artFor),
         plays: e.plays,
         likes: e.likes,
         dislikes: e.dislikes,
@@ -1425,7 +1605,7 @@ function registerDjRoutes({
     const row = requirePlaylist(db, req.params.playlistId, req.auth.user);
     return {
       playlist: serializePlaylist(row, req.auth.user),
-      tracks: playlistTracks(db, row.id).map(({ _track, ...rest }) => rest),
+      tracks: playlistTracks(db, row.id, runtime.artFor).map(({ _track, ...rest }) => rest),
     };
   }));
 
@@ -1465,6 +1645,7 @@ function registerDjRoutes({
       ({ tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers));
     }
     addToPlaylist(db, row.id, tracks, req.auth.user);
+    runtime.scheduleArtBackfill();
     io?.emit('dj:playlists', {});
     return { added: tracks.length, note };
   }));
