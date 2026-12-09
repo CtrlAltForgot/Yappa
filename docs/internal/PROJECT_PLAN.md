@@ -1061,6 +1061,28 @@ rollback, already-current); it has not yet been run on the Unraid host.
   republishing after quarantine. A focused regression test covers the complete
   ready/failure truth table. The local join is also gated on LiveKit's
   microphone frame-cryptor success event.
+  First real Nobara/Windows call, 2026-12-09: the Windows client showed
+  "Encryption failed", could not hear the Linux client and could not share
+  its screen after the Linux client left and rejoined. Cause: every key
+  install after joining (`updateMediaEncryptionKey`, including the quarantine
+  key) waited eight seconds for a new local frame-cryptor success event, but
+  libwebrtc reports cryptor state only when it changes, and encryption that
+  already works stays `kOk`. The wait always timed out, the coordinator
+  failed, and the device was left on a quarantine key. `MediaPublicationGate`
+  now holds this logic: the first encrypted microphone frame is still
+  required when joining; afterwards a real key install reopens the gate, a
+  quarantine key shuts it, and a failure keeps it shut until the next real
+  key. Remote decrypt failures no longer mark the local session failed or
+  stop local publishing; the coordinator reinstalls the current key for all
+  participants with backoff (six attempts per key), which revalidates the
+  per-participant key handler that `failureTolerance: 0` invalidates. The
+  key is also reinstalled once after the media connection is up, in case the
+  room rotated during connection. Key slots are `epoch % 16` to stay inside
+  the native key ring (`keyRingSize: 16`); epochs below 16 are unchanged, so
+  older clients interoperate until a room reaches epoch 16. Leave now tells
+  the server concurrently with media teardown, native teardown steps have
+  timeouts, and the server clears camera/screen/speaking flags on leave.
+  None of this has been confirmed in a real two-client call yet.
 
 ## Current Release Priorities
 

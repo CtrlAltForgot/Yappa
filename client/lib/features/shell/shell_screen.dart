@@ -550,6 +550,10 @@ class _ShellScreenState extends State<ShellScreen> {
                               voiceTransportPeers:
                                   widget.appState.voiceTransportPeers,
                               mediaE2eeStatus: widget.appState.mediaE2eeStatus,
+                              mediaE2eeFailureReason:
+                                  widget.appState.mediaE2eeFailureReason,
+                              onRejoinVoiceDeck:
+                                  widget.appState.rejoinCurrentVoiceDeck,
                               currentUserId: widget
                                   .appState
                                   .currentUserIdForSelectedServer,

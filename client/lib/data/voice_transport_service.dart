@@ -9,6 +9,7 @@ import 'package:flutter_webrtc/yappa_portal_capture.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
 
 import 'audio_preferences.dart';
+import 'media_e2ee_coordinator.dart';
 import 'secure_lan_http_overrides.dart';
 import 'video_preferences.dart';
 
@@ -18,6 +19,70 @@ enum VoiceScreenShareTarget { any, screen, window }
 
 typedef VoiceTransportIceCandidateCallback =
     FutureOr<void> Function(String peerId, RTCIceCandidate candidate);
+
+/// Decides whether this device may publish microphone, camera or screen
+/// media, from what has happened to its frame encryption so far.
+///
+/// The native cryptor reports its state only when that state changes, so it
+/// says nothing new when a working key is replaced by another. The first
+/// encrypted microphone frame after joining proves the cryptor runs; after
+/// that, installing a real room key is what makes publishing allowed.
+class MediaPublicationGate {
+  bool _ready = false;
+  bool _failed = false;
+  bool _quarantined = false;
+  bool _awaitingFirstFrame = false;
+
+  bool get ready => _ready;
+  bool get failed => _failed;
+  bool get allowed =>
+      mediaPublicationAllowed(localE2eeReady: _ready, e2eeFailed: _failed);
+
+  /// Back to the state before any call.
+  void reset() {
+    _ready = false;
+    _failed = false;
+    _quarantined = false;
+    _awaitingFirstFrame = false;
+  }
+
+  /// The room key is installed and the microphone is about to be published.
+  void joinStarted() {
+    reset();
+    _awaitingFirstFrame = true;
+  }
+
+  /// The cryptor reported a successfully encrypted local frame. Returns true
+  /// when this was the confirmation the join was waiting for.
+  bool localFrameEncrypted() {
+    if (!_awaitingFirstFrame) return false;
+    _awaitingFirstFrame = false;
+    _ready = !_quarantined && !_failed;
+    return true;
+  }
+
+  /// A real room key was installed for every participant.
+  void realKeyInstalled() {
+    _quarantined = false;
+    _failed = false;
+    if (!_awaitingFirstFrame) _ready = true;
+  }
+
+  /// A throwaway key was installed while the room waits for its next real
+  /// key. Frames stay encrypted, but nothing new may be published.
+  void quarantineKeyInstalled() {
+    _quarantined = true;
+    _ready = false;
+  }
+
+  /// Local encryption or key coordination failed. Stays shut until the next
+  /// real key is installed.
+  void fail() {
+    _ready = false;
+    _failed = true;
+    _awaitingFirstFrame = false;
+  }
+}
 
 bool mediaPublicationAllowed({
   required bool localE2eeReady,
@@ -153,9 +218,18 @@ class VoiceTransportService extends ChangeNotifier {
   bool _liveKitInitialized = false;
   bool _outputMuted = false;
   bool _manualScreenShareStopInProgress = false;
-  bool _localE2eeReady = false;
-  bool _e2eeFailed = false;
+  final MediaPublicationGate _gate = MediaPublicationGate();
   Completer<void>? _pendingLocalE2eeReady;
+
+  bool get _localE2eeReady => _gate.ready;
+  bool get _e2eeFailed => _gate.failed;
+
+  /// People whose media this device currently cannot decrypt.
+  final Set<String> _undecryptableParticipantIds = <String>{};
+
+  /// Called when another participant's media stops decrypting, so the
+  /// current room key can be installed for them again.
+  void Function(String participantId)? onRemoteDecryptionFailure;
   final Map<String, double> _peerVolumes = <String, double>{};
   Future<void>? _teardownFuture;
   Future<bool>? _screenShareStartFuture;
@@ -170,6 +244,8 @@ class VoiceTransportService extends ChangeNotifier {
   bool get localTrackEnabled => _snapshot.localTrackEnabled;
   bool get localE2eeReady => _localE2eeReady;
   bool get e2eeFailed => _e2eeFailed;
+  Set<String> get undecryptableParticipantIds =>
+      Set<String>.unmodifiable(_undecryptableParticipantIds);
   String? get localPeerId => _snapshot.localPeerId;
   String? get voiceChannelId => _snapshot.voiceChannelId;
   Map<String, VoiceTransportPeerState> get peers => _snapshot.peers;
@@ -329,7 +405,7 @@ class VoiceTransportService extends ChangeNotifier {
 
     if (encryptionKey.length != 32 ||
         encryptionKeyIndex < 0 ||
-        encryptionKeyIndex > 255 ||
+        encryptionKeyIndex >= mediaKeyRingSize ||
         encryptionParticipantIds.isEmpty) {
       throw const FormatException('Invalid end-to-end media key.');
     }
@@ -339,7 +415,7 @@ class VoiceTransportService extends ChangeNotifier {
       ratchetWindowSize: 16,
       uncryptedMagicBytes: Uint8List.fromList('YAPPA-E2EE'.codeUnits),
       failureTolerance: 0,
-      keyRingSize: 16,
+      keyRingSize: mediaKeyRingSize,
       discardFrameWhenCryptorNotReady: true,
     );
     final nativeKeyProvider = await frameCryptorFactory
@@ -419,8 +495,8 @@ class VoiceTransportService extends ChangeNotifier {
         throw Exception('LiveKit connected without a local participant.');
       }
 
-      _localE2eeReady = false;
-      _e2eeFailed = false;
+      _gate.joinStarted();
+      _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = Completer<void>();
       await localParticipant.setMicrophoneEnabled(
         true,
@@ -823,17 +899,17 @@ class VoiceTransportService extends ChangeNotifier {
 
     if (track != null) {
       try {
-        await track.stop();
+        await track.stop().timeout(const Duration(seconds: 4));
       } catch (_) {}
 
       try {
-        await track.dispose();
+        await track.dispose().timeout(const Duration(seconds: 4));
       } catch (_) {}
     }
 
     if (_useManualNativePortalScreenShareTrack) {
       try {
-        await YappaPortalCapture.stop();
+        await YappaPortalCapture.stop().timeout(const Duration(seconds: 4));
       } catch (_) {}
     }
   }
@@ -856,17 +932,23 @@ class VoiceTransportService extends ChangeNotifier {
   void _handleTrackE2eeState(livekit.TrackE2EEStateEvent event) {
     final room = _room;
     if (room == null) return;
-    final isLocal =
-        event.participant.identity == room.localParticipant?.identity;
+    final identity = event.participant.identity;
+    final isLocal = identity == room.localParticipant?.identity;
     switch (event.state) {
       case livekit.E2EEState.kOk:
       case livekit.E2EEState.kKeyRatcheted:
-        if (!isLocal) return;
-        _localE2eeReady = true;
-        _e2eeFailed = false;
-        final pending = _pendingLocalE2eeReady;
-        if (pending != null && !pending.isCompleted) {
-          pending.complete();
+        if (!isLocal) {
+          if (_undecryptableParticipantIds.remove(identity)) {
+            notifyListeners();
+          }
+          return;
+        }
+        // Only the first confirmation after joining opens the gate. A key
+        // change is confirmed by installing it, because the native cryptor
+        // reports its state only when that state changes.
+        if (_gate.localFrameEncrypted()) {
+          final pending = _pendingLocalE2eeReady;
+          if (pending != null && !pending.isCompleted) pending.complete();
         }
         notifyListeners();
       case livekit.E2EEState.kNew:
@@ -875,8 +957,16 @@ class VoiceTransportService extends ChangeNotifier {
       case livekit.E2EEState.kEncryptionFailed:
       case livekit.E2EEState.kDecryptionFailed:
       case livekit.E2EEState.kInternalError:
-        _localE2eeReady = false;
-        _e2eeFailed = true;
+        if (!isLocal) {
+          // Someone else's frames could not be decrypted. That says nothing
+          // about what this device sends, so keep publishing and ask for
+          // the room key to be installed for them again.
+          final added = _undecryptableParticipantIds.add(identity);
+          if (added) notifyListeners();
+          onRemoteDecryptionFailure?.call(identity);
+          return;
+        }
+        _gate.fail();
         final pending = _pendingLocalE2eeReady;
         if (pending != null && !pending.isCompleted) {
           pending.completeError(
@@ -959,24 +1049,26 @@ class VoiceTransportService extends ChangeNotifier {
     );
   }
 
+  /// Installs a room key for every participant.
+  ///
+  /// A real key ([quarantine] false) makes publishing allowed again. A
+  /// quarantine key keeps frames encrypted under a key nobody else holds and
+  /// keeps the publication gate shut until the next real key.
   Future<void> updateMediaEncryptionKey({
     required Uint8List key,
     required int keyIndex,
     required List<String> participantIds,
+    bool quarantine = false,
   }) async {
     final provider = _e2eeKeyProvider;
     final room = _room;
     if (provider == null || room == null) return;
     if (key.length != 32 ||
         keyIndex < 0 ||
-        keyIndex > 255 ||
+        keyIndex >= mediaKeyRingSize ||
         participantIds.isEmpty) {
       throw const FormatException('Invalid end-to-end media key update.');
     }
-    _localE2eeReady = false;
-    _e2eeFailed = false;
-    _pendingLocalE2eeReady = Completer<void>();
-    notifyListeners();
     try {
       for (final participantId in participantIds.toSet()) {
         await provider.setRawKey(
@@ -989,16 +1081,21 @@ class VoiceTransportService extends ChangeNotifier {
           participantIdentity: participantId,
         );
       }
-      await _pendingLocalE2eeReady!.future.timeout(
-        const Duration(seconds: 8),
-        onTimeout: () => throw TimeoutException(
-          'LiveKit did not confirm the rotated frame-encryption key.',
-        ),
-      );
     } catch (_) {
+      _gate.fail();
       await _stopPublishingForE2eeFailure();
+      notifyListeners();
       rethrow;
     }
+    if (!identical(_room, room)) return;
+
+    if (quarantine) {
+      _gate.quarantineKeyInstalled();
+    } else {
+      _gate.realKeyInstalled();
+      _undecryptableParticipantIds.clear();
+    }
+    notifyListeners();
   }
 
   Future<void> suspendMediaForKeyRotation({
@@ -1014,6 +1111,7 @@ class VoiceTransportService extends ChangeNotifier {
         key: quarantineKey,
         keyIndex: keyIndex,
         participantIds: participantIds,
+        quarantine: true,
       );
     } finally {
       quarantineKey.fillRange(0, quarantineKey.length, 0);
@@ -1021,8 +1119,7 @@ class VoiceTransportService extends ChangeNotifier {
   }
 
   Future<void> failMediaEncryption(Object error) async {
-    _localE2eeReady = false;
-    _e2eeFailed = true;
+    _gate.fail();
     final pending = _pendingLocalE2eeReady;
     if (pending != null && !pending.isCompleted) {
       pending.completeError(StateError('End-to-end media encryption failed.'));
@@ -1234,8 +1331,8 @@ class VoiceTransportService extends ChangeNotifier {
       final room = _room;
       _room = null;
       _e2eeKeyProvider = null;
-      _localE2eeReady = false;
-      _e2eeFailed = false;
+      _gate.reset();
+      _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = null;
 
       _roomEventsListener?.dispose();
@@ -1248,12 +1345,14 @@ class VoiceTransportService extends ChangeNotifier {
 
       room.removeListener(_handleRoomChanged);
 
+      // A stuck native teardown must not keep this device in the call or
+      // block the next join.
       try {
-        await room.disconnect();
+        await room.disconnect().timeout(const Duration(seconds: 5));
       } catch (_) {}
 
       try {
-        await room.dispose();
+        await room.dispose().timeout(const Duration(seconds: 5));
       } catch (_) {}
 
       await _clearManualScreenShareTrack();

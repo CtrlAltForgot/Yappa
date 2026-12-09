@@ -321,6 +321,20 @@ model; future private-channel roles must extend the matrix before release.
 
 ## Priority 2: Session and Account Hardening
 
+Media publication gate, 2026-12-09: the gate no longer requires a fresh
+frame-cryptor success event after each key install, because the native
+cryptor reports state only on change and that requirement made every
+post-join key change fail closed permanently. The gate still requires the
+first encrypted microphone frame when joining, stays shut while a quarantine
+key is installed and after any local or coordination failure, and reopens
+only when a real room key is installed. Frames are never sent unencrypted in
+any of these states. A remote participant's decrypt failure is no longer
+treated as a local failure: local publishing continues under the verified
+room key and the same key is reinstalled for all participants, bounded to six
+attempts per key. This is a behaviour change in a security boundary that has
+automated truth-table coverage but no native two-client, wrong-key, or
+packet-level validation yet.
+
 Owner moderation, 2026-12-09: bulk message clearing and member kick are
 owner-only, checked from the account's current role on every request, and use
 the existing content and account mutation rate limits. Bulk clearing is

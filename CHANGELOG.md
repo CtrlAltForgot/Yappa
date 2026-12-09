@@ -12,6 +12,14 @@ a complete semantic-versioning policy.
 - Fixed new encrypted text feeds never initializing, and encrypted feeds that
   could not be deleted.
 - Fixed `/clear` being sent as a message in ordinary feeds instead of running.
+- Fixed voice calls failing with "Encryption failed" whenever the room key
+  changed after joining (someone leaving or rejoining): the client waited for
+  a frame-cryptor report that is only sent when the cryptor's state changes.
+- Another participant's undecryptable frames no longer stop this device from
+  publishing; the room key is reinstalled for them instead.
+- Leaving a voice deck notifies the server alongside local media teardown,
+  and the server clears camera, screen share and speaking flags on leave.
+- Media key slots now wrap inside the native 16-slot key ring.
 - Slash command helper above the message box: lists available commands, shows
   the command's syntax with the current part highlighted, and completes
   commands, amounts and `@name` with Tab or Enter.

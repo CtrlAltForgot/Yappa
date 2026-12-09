@@ -1038,6 +1038,47 @@ async function run() {
   assert.equal(targetJoin.ok, true);
   await targetRealtime.nextEvent('media:e2ee:state');
 
+  // Leaving a deck ends any screen share or camera; mute choices are kept.
+  // Without this, someone who left while sharing came back still shown as
+  // sharing.
+  const targetVoiceState = async () =>
+    (
+      await (await request('/api/members', {token: owner.token})).json()
+    ).members.find(
+      (item) => item.id === revocationTarget.user.id,
+    );
+  const sharing = await targetRealtime.emitWithAck('voice:state', {
+    micMuted: true,
+    cameraEnabled: true,
+    screenShareEnabled: true,
+    speaking: true,
+  });
+  assert.equal(sharing.ok, true);
+  assert.equal((await targetVoiceState()).voiceState.screenShareEnabled, true);
+  assert.equal(
+    (await targetRealtime.emitWithAck('voice:leave', {})).ok,
+    true,
+  );
+  const afterLeave = await targetVoiceState();
+  assert.equal(afterLeave.voiceChannelId, null);
+  assert.deepEqual(afterLeave.voiceState, {
+    micMuted: true,
+    audioMuted: false,
+    cameraEnabled: false,
+    screenShareEnabled: false,
+    speaking: false,
+  });
+  const targetRejoin = await targetRealtime.emitWithAck('voice:join', {
+    channelId: secondVoiceChannel.id,
+  });
+  assert.equal(targetRejoin.ok, true);
+  await targetRealtime.nextEvent('media:e2ee:state');
+  const afterRejoin = await targetVoiceState();
+  assert.equal(afterRejoin.voiceChannelId, secondVoiceChannel.id);
+  assert.equal(afterRejoin.voiceState.screenShareEnabled, false);
+  assert.equal(afterRejoin.voiceState.cameraEnabled, false);
+  assert.equal(afterRejoin.voiceState.micMuted, true);
+
   const envelope = {
     protocol: 'yappa-media-envelope-v1',
     serverId: publicServer.server.id,

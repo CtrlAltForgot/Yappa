@@ -182,6 +182,92 @@ void main() {
     },
   );
 
+  test('key slots stay inside the native key ring', () {
+    expect(mediaKeyRingSize, 16);
+    // Epochs that fit keep the slot the earlier rule gave them.
+    for (var epoch = 1; epoch < 16; epoch += 1) {
+      expect(mediaKeyIndexForEpoch(epoch), epoch % 256);
+    }
+    expect(mediaKeyIndexForEpoch(16), 0);
+    expect(mediaKeyIndexForEpoch(17), 1);
+    expect(mediaKeyIndexForEpoch(255), 15);
+    for (var epoch = 1; epoch < 2000; epoch += 1) {
+      expect(mediaKeyIndexForEpoch(epoch), lessThan(mediaKeyRingSize));
+    }
+  });
+
+  test(
+    'a long-lived room wraps its key slot and can reinstall its key',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      const serverId = 'node_reinstall_test';
+      const channelId = '9';
+      final deviceService = MediaDeviceIdentityService(
+        secretStorage: _MemorySecretStorage(),
+      );
+      final yuidService = YuidIdentityService(
+        secretStorage: _MemorySecretStorage(),
+      );
+      final public = await _publicIdentity(
+        serverId: serverId,
+        username: 'solo',
+        nonce: 'CCCCCCCCCCCCCCCCCCCCCC',
+        deviceService: deviceService,
+        yuidService: yuidService,
+      );
+      final errors = <Object>[];
+      final installs = <(int, List<int>, List<String>)>[];
+      final quarantinedSlots = <int>[];
+      final coordinator = MediaE2eeCoordinator(
+        deviceIdentity: deviceService,
+        yuidIdentity: yuidService,
+        sendEnvelope: (_) async {},
+        onKeyChanged: (key, participants) async {
+          installs.add((key.keyIndex, [...key.bytes], participants));
+        },
+        onKeyUnavailable: (slot, _) async => quarantinedSlots.add(slot),
+        onError: errors.add,
+        onStatusChanged: (_) {},
+      );
+
+      // Nothing to reinstall before a room key exists.
+      coordinator.reinstallCurrentKey();
+      await coordinator.begin(serverId: serverId, channelId: channelId);
+      coordinator.reinstallCurrentKey();
+      expect(installs, isEmpty);
+
+      coordinator.handleRoomState(
+        MediaRoomState(
+          protocol: 'yappa-media-room-v1',
+          serverId: serverId,
+          channelId: channelId,
+          epoch: 17,
+          membershipSequence: 1,
+          leaderDeviceId: public.id,
+          devices: [public],
+        ),
+      );
+      final key = await _waitForEpoch(coordinator, 17);
+      expect(key.keyIndex, 1);
+      expect(quarantinedSlots, [1]);
+      expect(installs, hasLength(1));
+
+      coordinator.reinstallCurrentKey();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(installs, hasLength(2));
+      expect(installs[1].$1, 1);
+      expect(installs[1].$2, installs[0].$2);
+      expect(installs[1].$3, [public.id]);
+      expect(coordinator.status, MediaE2eeStatus.encrypted);
+      expect(errors, isEmpty);
+
+      coordinator.end();
+      coordinator.reinstallCurrentKey();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(installs, hasLength(2));
+    },
+  );
+
   test('leaving a room cancels an in-flight key installation', () async {
     SharedPreferences.setMockInitialValues({});
     const serverId = 'node_generation_test';
