@@ -91,10 +91,16 @@ independent review justify that claim.
   call for everyone straight away, and you no longer come back shown as
   still sharing.
 - Deleting an encrypted text feed now works instead of failing on the server.
+- Server owners can now organize the channel list with categories: right-click
+  the list to create one, right-click a category to rename or delete it, and
+  drag channels, categories and the calendar to reorder them. Deleting a
+  category keeps its channels. Anyone can click a category name to collapse
+  it. Existing servers start with "Text Feeds" and "Voice Decks" categories.
+  The server needs the current Yappa backend for this.
 - Servers can now have a shared calendar. The server owner turns it on in
   Server Admin → Calendar, picks the calendar's time zone, and chooses who can
-  see it and who can add or change events. A Calendar button then appears at
-  the top of the window with a month view; pick a day to see its events.
+  see it and who can add or change events. Calendar then appears in the
+  channel list and opens a month view; pick a day to see its events.
   Events can have a time or last all day, plus a place and details. Times are
   shown on the calendar's clock, with your own local time beside them when it
   differs. Calendar events are stored on the server and are not end-to-end

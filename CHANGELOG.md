@@ -32,6 +32,14 @@ a complete semantic-versioning policy.
 - Kick now removes the member from the member list until they sign in again,
   and a kicked or banned client returns to sign-in with the reason instead of
   showing the server as unreachable. Requires backend schema 8.
+- Channel categories: the owner can create, rename, delete and reorder them
+  from the channel list, and drag channels between them (or use Move to
+  Category). Deleting a category keeps its channels. Categories collapse with
+  a click. Existing servers get "Text Feeds" and "Voice Decks" categories so
+  the list looks the same after the upgrade. Requires backend schema 9.
+- Server apps live in the channel list: the calendar is now an entry there
+  (placed like a channel, draggable into any category) and opens in the main
+  area instead of a top-bar button and dialog.
 
 ## Current pre-alpha prerelease
 

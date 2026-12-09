@@ -162,6 +162,19 @@ of the member list. No existing row changes. The moderation integration test
 rebuilds a schema-7 database, reopens it, and confirms schema 8 with accounts
 preserved and nobody marked as kicked.
 
+Schema 9 adds channel categories and the placement of server apps in the
+channel list: new `channel_categories` and `server_app_placements` tables and
+a nullable `channels.category_id` column (with an index on
+`category_id, position`). During the upgrade, a database with no categories
+gets "Text Feeds" and "Voice Decks", every voice channel goes into the second
+and every other channel into the first, matching the grouping older clients
+showed. Each known app (only `calendar` today) gets a placement row above the
+first category. Channel names, messages and positions are unchanged. The
+channel layout integration test builds a fresh database and a rebuilt
+schema-8 database and confirms both, and that reopening does not recreate
+categories the owner deleted. Schema 9 has not been deployed to Unraid as of
+2026-12-09.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

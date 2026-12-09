@@ -931,6 +931,14 @@ lists, reminders, links to channels or voice decks, per-event ownership,
 audit records, retention, export, and real multi-client validation. The list
 below remains the gate for a public release.
 
+Channel layout, 2026-12-09 (schema 9): category names and the placement of
+apps in the channel list are plaintext server metadata, sent to every
+signed-in account with the channel list (like channel names). The calendar's
+placement is sent even to accounts that cannot view the calendar; it reveals
+only that the server knows the calendar app, not whether it is on or any of
+its content. Creating, renaming, deleting and reordering are owner-only and
+covered by `server/test/channel_layout_integration.js`.
+
 Calendar implementation must define:
 
 - Authorization for creating, editing, cancelling, deleting, inviting,

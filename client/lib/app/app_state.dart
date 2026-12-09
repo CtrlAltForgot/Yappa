@@ -28,6 +28,7 @@ import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
 import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
+import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
 import '../models/member_model.dart';
 import '../models/link_preview_model.dart';
@@ -56,6 +57,7 @@ class AppState extends ChangeNotifier {
   static const _localProfilesKey = 'yappa_local_profiles';
   static const _globalYuidKey = 'yappa_global_yuid';
   static const _voiceMemberVolumesKey = 'yappa_voice_member_volumes';
+  static const _channelLayoutsKey = 'yappa_channel_layouts';
   static const int _persistedMessagesPerChannel = 200;
   // The message viewport measures this bounded page exactly so mixed-height
   // previews do not make the scrollbar resize while it is being used.
@@ -107,6 +109,14 @@ class AppState extends ChangeNotifier {
   final Map<String, String> _localDisplayNamesByAccount = {};
   final Map<String, String> _localAvatarSourcesByAccount = {};
   final Map<String, Map<String, double>> _voiceMemberVolumesByServerId = {};
+
+  /// Categories and app placement per server. A server missing here, or
+  /// mapped to null, has no categories (an older backend).
+  final Map<String, ChannelLayout?> _channelLayoutByServerId = {};
+
+  /// The server app open in the main area instead of a channel, as
+  /// (serverId, appId). Selecting a channel closes it.
+  ({String serverId, String appId})? _selectedApp;
 
   RealtimeClient? _realtime;
   Timer? _voiceActivityReleaseTimer;
@@ -708,6 +718,39 @@ class AppState extends ChangeNotifier {
         );
   }
 
+  /// The selected server's categories and app placement, or null when its
+  /// backend predates categories.
+  ChannelLayout? get channelLayoutForSelectedServer =>
+      _channelLayoutByServerId[selectedServerId];
+
+  /// The apps this account can open on the selected server.
+  Set<String> get visibleAppsForSelectedServer => {
+    if (selectedServerCalendar.canView) ServerAppIds.calendar,
+  };
+
+  /// The channel sidebar of the selected server: categories, channels and
+  /// apps in order.
+  SidebarLayout get sidebarLayoutForSelectedServer => SidebarLayout.build(
+    channels: channelsForSelectedServer,
+    layout: channelLayoutForSelectedServer,
+    visibleApps: visibleAppsForSelectedServer,
+  );
+
+  /// The app shown in the main area, or null when a channel is shown.
+  String? get selectedAppId {
+    final selected = _selectedApp;
+    if (selected == null || selected.serverId != selectedServerId) return null;
+    return visibleAppsForSelectedServer.contains(selected.appId)
+        ? selected.appId
+        : null;
+  }
+
+  void selectApp(String appId) {
+    if (selectedServerId.isEmpty) return;
+    _selectedApp = (serverId: selectedServerId, appId: appId);
+    notifyListeners();
+  }
+
   List<ChatChannel> get channelsForSelectedServer {
     if (selectedServerId.isEmpty) {
       return const [];
@@ -1129,6 +1172,13 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> selectChannel(String channelId) async {
+    if (_selectedApp != null) {
+      _selectedApp = null;
+      if (channelId == selectedChannelId) {
+        notifyListeners();
+        return;
+      }
+    }
     if (channelId == selectedChannelId) {
       return;
     }
@@ -2128,6 +2178,8 @@ class AppState extends ChangeNotifier {
   Future<List<ChatChannel>> createChannelOnSelectedServer({
     required String name,
     required ChannelType type,
+    bool placeInCategory = false,
+    String? categoryId,
   }) async {
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
@@ -2148,10 +2200,16 @@ class AppState extends ChangeNotifier {
         token: token,
         name: name,
         type: type.name,
+        placeInCategory: placeInCategory,
+        categoryId: categoryId,
       );
 
       _replaceChannelsForServer(server.id, result.channels);
+      if (result.layout != null) {
+        _channelLayoutByServerId[server.id] = result.layout;
+      }
       _selectedChannelId = result.channel.id;
+      _selectedApp = null;
       if (result.channel.encryptionMode == ChannelEncryptionMode.e2ee &&
           result.channel.encryptionVersion == 1) {
         await _synchronizeEncryptedChannel(
@@ -2261,6 +2319,98 @@ class AppState extends ChangeNotifier {
       throw Exception(error.message);
     } finally {
       _setBusy(false);
+    }
+  }
+
+  Future<void> _changeChannelLayout(
+    String action,
+    Future<ChannelLayoutResult> Function(ChatServer server, String token) send,
+  ) async {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null) {
+      throw Exception('No active owner session for this node.');
+    }
+    if (!canManageSelectedServer) {
+      throw Exception('Only the node owner can $action.');
+    }
+    try {
+      final result = await send(server, token);
+      _replaceChannelsForServer(server.id, result.channels);
+      _channelLayoutByServerId[server.id] = result.layout;
+      _lastError = null;
+      notifyListeners();
+      await _persist();
+    } on ApiException catch (error) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'This server needs a Yappa backend update before it can use categories.',
+        );
+      }
+      throw Exception(error.message);
+    }
+  }
+
+  Future<void> createCategoryOnSelectedServer(String name) =>
+      _changeChannelLayout(
+        'create categories',
+        (server, token) => _api.createCategory(
+          baseUrl: server.address,
+          token: token,
+          name: name,
+        ),
+      );
+
+  Future<void> renameCategoryOnSelectedServer({
+    required String categoryId,
+    required String name,
+  }) => _changeChannelLayout(
+    'rename categories',
+    (server, token) => _api.renameCategory(
+      baseUrl: server.address,
+      token: token,
+      categoryId: categoryId,
+      name: name,
+    ),
+  );
+
+  Future<void> deleteCategoryOnSelectedServer(String categoryId) =>
+      _changeChannelLayout(
+        'delete categories',
+        (server, token) => _api.deleteCategory(
+          baseUrl: server.address,
+          token: token,
+          categoryId: categoryId,
+        ),
+      );
+
+  /// Saves a new order of categories, channels and apps. The move shows at
+  /// once and is undone if the server refuses it.
+  Future<void> saveSidebarLayoutOnSelectedServer(SidebarLayout layout) async {
+    final serverId = selectedServerId;
+    final previousChannels = _channelsForServer(serverId);
+    final previousLayout = _channelLayoutByServerId[serverId];
+    final optimistic = layout.applyTo(previousChannels);
+    _replaceChannelsForServer(serverId, optimistic.channels);
+    _channelLayoutByServerId[serverId] = optimistic.layout;
+    notifyListeners();
+    try {
+      await _changeChannelLayout(
+        'rearrange channels',
+        (server, token) => _api.saveChannelLayout(
+          baseUrl: server.address,
+          token: token,
+          layout: layout.toRequestBody(),
+        ),
+      );
+    } catch (_) {
+      if (_serverById(serverId) != null &&
+          identical(_channelLayoutByServerId[serverId], optimistic.layout)) {
+        _replaceChannelsForServer(serverId, previousChannels);
+        _channelLayoutByServerId[serverId] = previousLayout;
+        notifyListeners();
+      }
+      rethrow;
     }
   }
 
@@ -2409,6 +2559,7 @@ class AppState extends ChangeNotifier {
     }
 
     _membersByServer.remove(serverId);
+    _channelLayoutByServerId.remove(serverId);
     _tokensByServerId.remove(serverId);
     _rememberedUsersByServer.remove(serverId);
     _permissionsByServerId.remove(serverId);
@@ -3605,6 +3756,9 @@ class AppState extends ChangeNotifier {
       onMessagesCleared: (channelId, messageIds) {
         _applyClearedMessages(serverId, channelId, messageIds);
       },
+      onChannelLayout: (layout) {
+        _channelLayoutByServerId[serverId] = layout;
+      },
       onCalendarChanged: () {
         if (_activeServerId != serverId) return;
         _calendarRevision += 1;
@@ -3628,7 +3782,8 @@ class AppState extends ChangeNotifier {
         if (_activeServerId != serverId) return;
         final now = DateTime.now();
         final last = _lastSessionCheckAt;
-        if (last != null && now.difference(last) < const Duration(seconds: 10)) {
+        if (last != null &&
+            now.difference(last) < const Duration(seconds: 10)) {
           return;
         }
         _lastSessionCheckAt = now;
@@ -4387,6 +4542,7 @@ class AppState extends ChangeNotifier {
       );
     _decodeRememberedUsers(prefs.getString(_rememberedUsersKey));
     _decodeVoiceMemberVolumes(prefs.getString(_voiceMemberVolumesKey));
+    _decodeChannelLayouts(prefs.getString(_channelLayoutsKey));
 
     _activeServerId = prefs.getString(_activeServerIdKey);
     _currentUsername = prefs.getString(_currentUsernameKey);
@@ -4477,6 +4633,14 @@ class AppState extends ChangeNotifier {
     );
 
     await prefs.setString(
+      _channelLayoutsKey,
+      jsonEncode({
+        for (final entry in _channelLayoutByServerId.entries)
+          if (entry.value != null) entry.key: entry.value!.toJson(),
+      }),
+    );
+
+    await prefs.setString(
       _voiceMemberVolumesKey,
       jsonEncode({
         for (final entry in _voiceMemberVolumesByServerId.entries)
@@ -4514,6 +4678,23 @@ class AppState extends ChangeNotifier {
       await prefs.remove(_globalYuidKey);
     }
     await prefs.remove(_localProfilesKey);
+  }
+
+  void _decodeChannelLayouts(String? raw) {
+    _channelLayoutByServerId.clear();
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      for (final entry in decoded.entries) {
+        final layout = ChannelLayout.tryParse(entry.value);
+        if (layout != null) {
+          _channelLayoutByServerId[entry.key.toString()] = layout;
+        }
+      }
+    } catch (_) {
+      // A damaged cache is replaced by the next server update.
+    }
   }
 
   void _decodeVoiceMemberVolumes(String? raw) {

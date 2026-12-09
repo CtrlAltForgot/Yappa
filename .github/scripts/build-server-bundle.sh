@@ -81,6 +81,7 @@ RUNTIME_FILES=(
   "setup-domain.sh"
   "src/auth.js"
   "src/calendar.js"
+  "src/channel-layout.js"
   "src/config.js"
   "src/db.js"
   "src/lan-discovery-relay.js"
