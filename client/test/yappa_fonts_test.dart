@@ -137,6 +137,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('display-name-field')), findsOneWidget);
+    expect(
+      find.textContaining('Names on this server are 2 to 32 characters.'),
+      findsOneWidget,
+    );
 
     for (final page in UserSettingsPage.values) {
       await tester.tap(find.byKey(ValueKey('settings-nav-${page.name}')));

@@ -492,6 +492,9 @@ class ServerSettings {
   final int fileStorageMaxFileBytes;
   final List<String> fileStorageAllowedTypes;
   final bool inlineMediaPreviewsEnabled;
+
+  /// Null from a server older than schema 14, which has no such setting.
+  final int? displayNameMinLength;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -504,6 +507,7 @@ class ServerSettings {
     required this.fileStorageMaxFileBytes,
     required this.fileStorageAllowedTypes,
     required this.inlineMediaPreviewsEnabled,
+    this.displayNameMinLength,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -536,6 +540,7 @@ class ServerSettings {
               .toList(),
       inlineMediaPreviewsEnabled:
           json['inlineMediaPreviewsEnabled'] as bool? ?? true,
+      displayNameMinLength: (json['displayNameMinLength'] as num?)?.toInt(),
       createdAt: parseOptionalDate(json['createdAt']),
       updatedAt: parseOptionalDate(json['updatedAt']),
     );

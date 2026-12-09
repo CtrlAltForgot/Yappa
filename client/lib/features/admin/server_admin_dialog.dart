@@ -12,6 +12,7 @@ import '../calendar/calendar_admin_section.dart';
 import '../files/file_library_admin_card.dart';
 import 'backend_update_admin_section.dart';
 import 'bans_admin_section.dart';
+import 'members_admin_section.dart';
 
 Future<void> showServerAdminDialog(
   BuildContext context, {
@@ -326,18 +327,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
           ],
         );
       case _AdminSection.members:
-        return _buildPlaceholderSection(
-          icon: Icons.groups_2_outlined,
-          title: 'Members',
-          subtitle: 'Server member management menu scaffold.',
-          description:
-              'The list and layout are reserved for a proper member manager with search, profiles, role assignment, and moderation shortcuts.',
-          bullets: const [
-            'Browse every member in the server',
-            'Inspect profile and activity details',
-            'Jump to roles, access, or moderation actions',
-          ],
-        );
+        return MembersAdminSection(appState: widget.appState);
       case _AdminSection.roles:
         return _buildPlaceholderSection(
           icon: Icons.security_rounded,
@@ -1692,7 +1682,7 @@ _AdminSectionMeta _sectionMeta(_AdminSection section) {
     case _AdminSection.members:
       return const _AdminSectionMeta(
         label: 'Members',
-        description: 'Manage all server members and their information.',
+        description: 'Member rules, such as how short display names can be.',
         icon: Icons.groups_2_outlined,
       );
     case _AdminSection.roles:

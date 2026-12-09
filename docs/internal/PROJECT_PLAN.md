@@ -239,6 +239,17 @@ interface font. A client test keeps the client and server id lists equal.
 Schema 13 is not yet deployed to Unraid; until it is, choosing a font reports
 that the server needs a newer backend.
 
+Display name length (2026-12-09): the shortest allowed display name is shared
+server state, `server_settings.display_name_min_length` (schema 14, 1-32,
+default 2). The owner sets it with `PATCH /api/server/settings`
+(`displayNameMinLength`) from Server Admin > Members. Because the settings
+endpoint is owner-only, the rule is also public on the server object
+(`displayNameMinLength`, `displayNameMaxLength` in `/api/server`, the session
+bundle and `server:update`). `PATCH /api/users/me` enforces it, counting code
+points so one emoji is one character; raising it leaves existing names alone.
+The client validates against the selected server and shows the rule in User
+Settings > Profile; older servers report nothing and keep 2-32.
+
 Pretests are now published by pushing a `v*-dev.*` tag after the manual Linux
 and Windows build workflows succeed on that commit; see
 `docs/maintainers/RELEASING.md`. The `claude/discord-ready` work (the

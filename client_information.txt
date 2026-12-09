@@ -41,6 +41,9 @@ independent review justify that claim.
   Settings, Appearance. In User Settings, Fonts, you can pick a font for your
   name and one for your messages on each server, and everyone there sees
   them. Your server needs the latest Yappa backend for this.
+- Server owners can now allow display names as short as one character in
+  Server Admin, Members. User Settings, Profile shows how long names can be
+  on the server you are viewing. The server needs the latest Yappa backend.
 - User Settings has been redesigned: Profile, Fonts, Identity and Devices
   each have their own page, with a preview of how other people see you.
 - Every voice deck now has its own text chat for sharing links and notes

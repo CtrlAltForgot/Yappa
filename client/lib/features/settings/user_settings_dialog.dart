@@ -346,7 +346,7 @@ class _YappaUserSettingsState extends State<YappaUserSettings> {
                           child: TextField(
                             key: const ValueKey('display-name-field'),
                             controller: _nameController,
-                            maxLength: 32,
+                            maxLength: _app.selectedServer.displayNameMaxLength,
                             onChanged: (_) => setState(() {}),
                             onSubmitted: (_) => _busy ? null : _saveName(),
                             decoration: const InputDecoration(
@@ -371,8 +371,8 @@ class _YappaUserSettingsState extends State<YappaUserSettings> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Signed in as @${_app.currentUsername}. Names are 2 to '
-                      '32 characters.',
+                      'Signed in as @${_app.currentUsername}. Names on this '
+                      'server are ${_app.selectedServer.displayNameLengthLabel}.',
                       style: TextStyle(
                         color: NewChatColors.textMuted,
                         fontSize: 12,
