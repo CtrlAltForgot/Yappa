@@ -195,6 +195,20 @@ across the outage. This is implemented in `AppState`; hosted Flutter analysis,
 the existing client tests, and Linux and Windows packaging passed, but no test
 exercises the rejoin and a real interrupted two-client call has not been tried.
 
+The desktop client now has a one-click updater (2026-12-08). Linux and
+Windows packaging writes `yappa-build.json` (version, commit, commit time)
+into each package. `AppUpdateService` and `AppUpdateController` find a newer
+GitHub release, download and verify the platform package, stage it beside the
+install folder, and hand the swap to a small helper script that runs after
+Yappa exits; `AppUpdateBanner` shows the offer above every screen. Development
+builds without `yappa-build.json` never check. Release assets must keep the
+`Yappa-<version>-linux-x64.tar.gz` / `-windows-x64.zip` names with `.sha256`
+companions, and each release must target its exact build commit, or clients
+will not see it. Never publish a release built from an older commit after a
+newer one, because clients compare publication time. See
+`docs/installation/CLIENT_INSTALLATION.md` and the supply-chain note in
+`docs/security/SECURITY_PLAN.md`.
+
 Pretests are now published by pushing a `v*-dev.*` tag after the manual Linux
 and Windows build workflows succeed on that commit; see
 `docs/maintainers/RELEASING.md`. The `claude/discord-ready` work (the

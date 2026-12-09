@@ -113,5 +113,16 @@ cp "$client_root/packaging/linux/run-yappa.sh" "$version_dir/run-yappa.sh"
 chmod +x "$version_dir/run-yappa.sh"
 cp "$repository_root/.github/templates/README-Linux.txt" \
   "$version_dir/README-Linux.txt"
+# The in-app updater compares this identity with published releases.
+build_commit="${GITHUB_SHA:-$(git -C "$repository_root" rev-parse HEAD)}"
+build_committed_at="$(
+  TZ=UTC git -C "$repository_root" show -s \
+    --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$build_commit"
+)"
+[[ "$build_commit" =~ ^[a-f0-9]{40}$ ]]
+[[ "$build_committed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
+printf '{"version":"%s","commit":"%s","committedAt":"%s"}\n' \
+  "$safe_version" "$build_commit" "$build_committed_at" \
+  > "$version_dir/yappa-build.json"
 tar -C "$client_root/dist" -czf "$archive" \
   "Yappa-${safe_version}-linux-x64"

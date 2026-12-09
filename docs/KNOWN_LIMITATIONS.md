@@ -1,6 +1,8 @@
 # Known Limitations
 
 - **Pre-alpha and unsigned:** published test builds are unsigned and unsupported.
+  The in-app updater verifies checksums from the same GitHub release, which
+  does not protect against a compromised release.
 - **Limited platform validation:** Linux and Windows have hosted build evidence;
   real hardware/desktop coverage remains incomplete, and macOS is not a current
   published user build.

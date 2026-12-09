@@ -12,13 +12,15 @@ a complete semantic-versioning policy.
 
 ### v0.1.0-dev.20261208 — 2026-12-08
 
-- Linux and Windows development artifacts built from `main` after the
-  September fixes were merged: the Linux call-join stack overflow in the
+- Linux and Windows development artifacts built from `main` with the
+  September fixes: the Linux call-join stack overflow in the
   secure LAN route, clean shutdown during a screen share, steady chat
   scrolling, deleted and expired attachment handling, and the Server Admin
   storage page.
 - Yappa now rejoins a voice deck automatically after the connection to the
   server drops and returns, keeping mute and deafen choices.
+- One-click in-app updates: from this build onward Yappa offers newer
+  releases itself and installs them with a single button.
 - Server dependency advisories resolved, and an optional
   `ACCOUNT_REGISTRATION=closed` setting that stops new sign-ups.
 - Builds remain unsigned, unsupported, and not independently security
