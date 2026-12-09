@@ -2653,7 +2653,7 @@ and `client/lib/features/dj/`). Details and operating notes:
 - A plug.dj-style shared listening room. Off by default; the owner turns it
   on in Server Admin > DJ and picks who can listen (`viewRoles`) and who can
   queue and make playlists (`queueRoles`), the longest song (default 15 min),
-  songs per person in the queue (default 10, 0 = no limit; the queue holds
+  songs per person in the queue (default 10; a checkbox turns it off, stored as 0; the queue holds
   5,000) and the voteskip share (default
   50% of listeners). It appears in the channel list as the "DJ" server app
   (`KNOWN_APPS`/`ServerAppIds.dj`).

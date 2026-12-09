@@ -30,8 +30,9 @@ a complete semantic-versioning policy.
   FFmpeg, yt-dlp and ytmusicapi.
 - DJ: import a whole Spotify playlist (thousands of songs, not just the
   first 100) into the queue or a new server playlist, with progress, after
-  the owner adds a Spotify Client ID in Server Admin > DJ. Songs per person
-  can be 0 for no limit, and the queue holds up to 5,000 songs. When nothing
+  the owner adds a Spotify Client ID in Server Admin > DJ. The songs per
+  person limit has an on/off checkbox (off means no limit), and the queue
+  holds up to 5,000 songs. When nothing
   is playing, the DJ tab shows the server's most popular songs to queue, and
   History has a "Queue again" button. A long run of songs with no match no
   longer stops the queue.

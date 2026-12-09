@@ -27,6 +27,7 @@ class _DjAdminSectionState extends State<DjAdminSection> {
   final _perUserController = TextEditingController();
   final _spotifyController = TextEditingController();
   double? _skipPercent;
+  bool _limitPerUser = true;
 
   @override
   void initState() {
@@ -50,7 +51,10 @@ class _DjAdminSectionState extends State<DjAdminSection> {
 
   void _fill(ServerDj dj) {
     _minutesController.text = (dj.maxTrackSeconds / 60).round().toString();
-    _perUserController.text = dj.maxQueuePerUser.toString();
+    _limitPerUser = dj.maxQueuePerUser > 0;
+    _perUserController.text = dj.maxQueuePerUser > 0
+        ? dj.maxQueuePerUser.toString()
+        : '10';
     _skipPercent = dj.skipPercent.toDouble();
     _spotifyController.text = dj.spotifyClientId ?? '';
   }
@@ -71,6 +75,7 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     try {
       final updated = await widget.appState.dj.updateSettings(patch);
       if (patch.containsKey('maxTrackSeconds') ||
+          patch.containsKey('maxQueuePerUser') ||
           patch.containsKey('spotifyClientId')) {
         _fill(updated);
       }
@@ -83,13 +88,14 @@ class _DjAdminSectionState extends State<DjAdminSection> {
 
   void _saveLimits() {
     final minutes = int.tryParse(_minutesController.text.trim());
-    final perUser = int.tryParse(_perUserController.text.trim());
-    if (minutes == null || perUser == null || minutes < 1 || perUser < 0) {
-      setState(
-        () => _error =
-            'Enter the limits as whole numbers. Use 0 songs per person for '
-            'no limit.',
-      );
+    final perUser = _limitPerUser
+        ? int.tryParse(_perUserController.text.trim())
+        : 0;
+    if (minutes == null ||
+        perUser == null ||
+        minutes < 1 ||
+        (_limitPerUser && perUser < 1)) {
+      setState(() => _error = 'Enter the limits as whole numbers.');
       return;
     }
     unawaited(
@@ -212,15 +218,29 @@ class _DjAdminSectionState extends State<DjAdminSection> {
                   ),
                 ),
               ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Checkbox(
+                    key: const ValueKey('dj-limit-per-user'),
+                    value: _limitPerUser,
+                    onChanged: _saving
+                        ? null
+                        : (value) =>
+                              setState(() => _limitPerUser = value ?? false),
+                  ),
+                  const Text('Limit songs per person'),
+                ],
+              ),
               SizedBox(
                 width: 190,
                 child: TextField(
                   key: const ValueKey('dj-max-per-user'),
                   controller: _perUserController,
+                  enabled: _limitPerUser,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: 'Songs per person in queue',
-                    helperText: '0 = no limit',
                   ),
                 ),
               ),

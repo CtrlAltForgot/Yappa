@@ -52,7 +52,9 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
   count from anyone who can view. The owner, or whoever queued the song, can
   skip it outright. Likes and dislikes are kept in `dj_history`.
 - Queue: 5,000 songs total; each member may have `maxQueuePerUser` songs
-  waiting (0 = no limit, the default stays 10, the owner is exempt); songs
+  waiting (0 = no limit, shown in Server Admin as an unticked "Limit songs
+  per person" checkbox; the default stays 10, the owner is exempt;
+  role-based overrides wait for roles); songs
   longer than `maxTrackSeconds` are refused. `dj:state` carries only the first
   100 queue entries plus `queueLength`. Imports and playlist queueing trim to
   what fits instead of refusing the whole batch. Members remove their own entries; the owner reorders, removes and
