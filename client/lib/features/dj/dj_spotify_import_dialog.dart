@@ -52,7 +52,7 @@ class _DjSpotifyImportDialogState extends State<DjSpotifyImportDialog> {
     text: widget.initialLink,
   );
   late final SpotifyPlaylistImporter _importer =
-      widget.importer ?? SpotifyPlaylistImporter();
+      widget.importer ?? SpotifyPlaylistImporter.session;
   _Target _target = _Target.queue;
   bool _running = false;
   bool _done = false;
@@ -63,7 +63,6 @@ class _DjSpotifyImportDialogState extends State<DjSpotifyImportDialog> {
   @override
   void dispose() {
     _link.dispose();
-    if (widget.importer == null) _importer.dispose();
     super.dispose();
   }
 
@@ -216,7 +215,10 @@ class _DjSpotifyImportDialogState extends State<DjSpotifyImportDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _running ? null : () => Navigator.of(context).pop(),
+          onPressed: () {
+            if (_running) _importer.cancelSignIn();
+            Navigator.of(context).pop();
+          },
           child: Text(_done ? 'Close' : 'Cancel'),
         ),
         if (!_done)

@@ -19,8 +19,8 @@ independent review justify that claim.
   above the voice controls shows what is on. When nothing is playing, the
   DJ tab shows the songs your server likes most so you can queue them in one
   click. Paste a Spotify playlist link to import the whole thing, even
-  thousands of songs, once your server owner has added a Spotify Client ID
-  in Server Admin > DJ. Your server needs the latest Yappa backend for this.
+  thousands of songs, once your server owner has connected Spotify with the
+  "Set up Spotify" guide in Server Admin > DJ. Your server needs the latest Yappa backend for this.
 - Calendar events can now have a colour, pictures and files, and details
   with bold, italics and clickable links. Use the colour dots, the
   formatting buttons and Attach files when adding or editing an event.

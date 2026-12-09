@@ -10,6 +10,7 @@ import 'package:yappa/data/api_client.dart';
 import 'package:yappa/data/dj_controller.dart';
 import 'package:yappa/data/spotify_import.dart';
 import 'package:yappa/features/dj/dj_mini_player.dart';
+import 'package:yappa/features/dj/dj_spotify_setup.dart';
 import 'package:yappa/models/channel_layout_model.dart';
 import 'package:yappa/models/dj_model.dart';
 
@@ -322,5 +323,60 @@ void main() {
     expect(result.skipped, 1);
     expect(pages.length, 3);
     expect(progress, [50, 100, 120]);
+  });
+
+  testWidgets('Spotify setup checks the Client ID and logs in before saving', (
+    tester,
+  ) async {
+    const id = 'abcdef0123456789abcdef0123456789';
+    final importer = SpotifyPlaylistImporter(
+      client: MockClient((request) async {
+        expect(request.url.path, '/v1/me');
+        return _json({'display_name': 'Tristan'});
+      }),
+    );
+    importer.debugSetToken(id, 'tok');
+    final saved = <String?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: DjSpotifySetup(
+              clientId: null,
+              saving: false,
+              importer: importer,
+              save: (value) async {
+                saved.add(value);
+                return true;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('dj-spotify-setup')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('dj-spotify-wizard')), findsOneWidget);
+    expect(find.text(SpotifyPlaylistImporter.redirectUri), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('dj-spotify-client-id')),
+      'not an id',
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('dj-spotify-login')));
+    await tester.tap(find.byKey(const ValueKey('dj-spotify-login')));
+    await tester.pump();
+    expect(saved, isEmpty);
+    expect(find.textContaining('32 letters'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('dj-spotify-client-id')),
+      id.toUpperCase(),
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('dj-spotify-login')));
+    await tester.tap(find.byKey(const ValueKey('dj-spotify-login')));
+    await tester.pumpAndSettle();
+    expect(saved, [id]);
+    expect(find.textContaining('Connected as Tristan'), findsOneWidget);
   });
 }

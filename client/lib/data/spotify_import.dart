@@ -33,6 +33,45 @@ class SpotifyPlaylistImporter {
 
   final http.Client _client;
 
+  /// One sign-in per app run, shared by the admin setup and every import.
+  static final SpotifyPlaylistImporter session = SpotifyPlaylistImporter();
+
+  HttpServer? _server;
+  String? _accountName;
+
+  /// The Spotify account signed in this run, once known.
+  String? get accountName => _accountName;
+
+  bool signedInFor(String clientId) => _tokenValid(clientId);
+
+  /// Gives up on a sign-in that is waiting for the browser.
+  void cancelSignIn() {
+    final server = _server;
+    _server = null;
+    if (server != null) unawaited(server.close(force: true));
+  }
+
+  /// Forgets the sign-in on this device.
+  void signOut() {
+    cancelSignIn();
+    _accessToken = null;
+    _expiresAt = null;
+    _tokenClientId = null;
+    _accountName = null;
+  }
+
+  /// Signs in if needed and returns the Spotify account's display name.
+  Future<String> connect(String clientId) async {
+    await signIn(clientId);
+    final me = await _get(Uri.https('api.spotify.com', '/v1/me'), {
+      'Authorization': 'Bearer $_accessToken',
+    });
+    final name = (me['display_name'] ?? me['id'] ?? 'Spotify account')
+        .toString();
+    _accountName = name;
+    return name;
+  }
+
   /// Opens the Spotify sign-in page. Replaceable for tests.
   final Future<bool> Function(Uri uri)? openBrowser;
 
@@ -79,6 +118,7 @@ class SpotifyPlaylistImporter {
   /// Signs in through the browser and keeps the token in memory only.
   Future<void> signIn(String clientId) async {
     if (_tokenValid(clientId)) return;
+    cancelSignIn();
     final verifier = _randomUrlSafe(64);
     final challenge = base64Url
         .encode(sha256.convert(ascii.encode(verifier)).bytes)
@@ -97,6 +137,7 @@ class SpotifyPlaylistImporter {
         'whatever is using it and try again.',
       );
     }
+    _server = server;
     try {
       final authorize = Uri.https('accounts.spotify.com', '/authorize', {
         'client_id': clientId,
@@ -115,7 +156,7 @@ class SpotifyPlaylistImporter {
       if (!opened) throw Exception('Could not open the Spotify sign-in page.');
 
       final code = await _waitForCode(server, state).timeout(
-        const Duration(minutes: 5),
+        const Duration(minutes: 3),
         onTimeout: () => throw Exception('Spotify sign-in timed out.'),
       );
       final response = await _client
@@ -146,6 +187,7 @@ class SpotifyPlaylistImporter {
       _tokenClientId = clientId;
       _expiresAt = DateTime.now().add(Duration(seconds: max(60, seconds - 60)));
     } finally {
+      if (identical(_server, server)) _server = null;
       await server.close(force: true);
     }
   }
@@ -177,7 +219,7 @@ class SpotifyPlaylistImporter {
       }
       return params['code']!;
     }
-    throw Exception('Spotify sign-in was interrupted.');
+    throw Exception('Spotify sign-in was cancelled.');
   }
 
   /// Every playable song in the playlist, as DJ track metadata. Local files

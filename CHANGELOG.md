@@ -40,6 +40,10 @@ a complete semantic-versioning policy.
   is playing, the DJ tab shows the server's most popular songs to queue, and
   History has a "Queue again" button. A long run of songs with no match no
   longer stops the queue.
+- DJ: Server Admin > DJ has a "Set up Spotify" guide that opens Spotify's
+  developer dashboard, gives every value to copy, and finishes with "Log in
+  with Spotify", which checks the app works before saving it. Signing in
+  once covers every import until Yappa is closed. Client-only.
 - Server Updates now also replace the backend Dockerfile, so the DJ's music
   tools get installed by the in-app updater.
 - Reordering the channel list is less fiddly: drop anywhere on a channel or

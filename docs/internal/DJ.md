@@ -90,7 +90,14 @@ Spotify's public embed only lists the first 100 songs, and since February
 collaborators, through that user's own sign-in. So the import runs in the
 client (`client/lib/data/spotify_import.dart`):
 
-1. The owner registers a Spotify app, adds the redirect URI
+1. Spotify has no API for creating developer apps, so Server Admin > DJ has
+   a "Set up Spotify" wizard (`client/lib/features/dj/dj_spotify_setup.dart`)
+   that opens the dashboard's create page, lists the exact name, description
+   and redirect URI with copy buttons, and takes the Client ID. "Log in with
+   Spotify" signs in with that ID and reads `/v1/me`, and only then saves it,
+   so a mistyped ID never reaches members. The sign-in is kept for the rest
+   of the app run and shared with imports (`SpotifyPlaylistImporter.session`).
+   In short: the owner registers a Spotify app, adds the redirect URI
    `http://127.0.0.1:43117/callback` (Spotify refuses changing ports), and
    saves its Client ID in Server Admin > DJ (`spotifyClientId`, a 32-hex
    column added to `dj_settings` within schema 15 by structure check). While
