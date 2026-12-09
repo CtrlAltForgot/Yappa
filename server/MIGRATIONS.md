@@ -210,6 +210,11 @@ an unknown stored id reads back as no choice. Both columns are added by a
 column check outside the version gate, so the step applies whichever parallel
 schema lands first. No existing row changes. Not deployed to Unraid as of
 2026-12-09.
+Schema 14 adds `server_settings.display_name_min_length` (`INTEGER NOT NULL
+DEFAULT 2`): the shortest display name the server accepts, 1 to 32. It is
+added by a column check outside the version gate, and the existing settings
+row reads the old fixed minimum of 2, so no behaviour changes until the owner
+lowers or raises it. Existing display names are never rewritten.
 
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next

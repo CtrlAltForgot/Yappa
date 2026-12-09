@@ -9,6 +9,10 @@ a complete semantic-versioning policy.
 - Reordering the channel list is less fiddly: drop anywhere on a channel or
   category, the top half places it above and the bottom half below, with the
   insertion line drawn on that edge.
+- Server owners can set the shortest display name allowed on their server,
+  down to one character (Server Admin > Members; the default stays 2). User
+  Settings > Profile shows the current server's rule, and one emoji counts as
+  one character. Requires backend schema 14.
 - Server updates from the client refuse to install a release older than the
   code the server already runs, restart the proxy after swapping the backend
   (the server stayed unreachable after the first update), and the Server

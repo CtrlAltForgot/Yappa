@@ -10,7 +10,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 13;
+const CURRENT_SCHEMA_VERSION = 14;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -226,6 +226,7 @@ function createBaseTables(db) {
                                               file_storage_max_file_bytes INTEGER NOT NULL DEFAULT 262144000,
                                               file_storage_allowed_types_json TEXT NOT NULL DEFAULT '["*"]',
                                               inline_media_previews_enabled INTEGER NOT NULL DEFAULT 1,
+                                              display_name_min_length INTEGER NOT NULL DEFAULT 2,
                                               created_at TEXT NOT NULL,
                                               updated_at TEXT NOT NULL
   );
@@ -847,6 +848,13 @@ function createDb(dbPath, defaults) {
       if (!hasColumn(db, 'users', 'message_font')) {
         db.exec('ALTER TABLE users ADD COLUMN message_font TEXT');
       }
+      // Schema 14: per-server minimum display name length. Also checked by
+      // structure.
+      if (!hasColumn(db, 'server_settings', 'display_name_min_length')) {
+        db.exec(
+          'ALTER TABLE server_settings ADD COLUMN display_name_min_length INTEGER NOT NULL DEFAULT 2',
+        );
+      }
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`
@@ -890,6 +898,7 @@ function updateServerSettings(db, patch) {
     file_storage_max_file_bytes: current.file_storage_max_file_bytes,
     file_storage_allowed_types_json: current.file_storage_allowed_types_json,
     inline_media_previews_enabled: current.inline_media_previews_enabled,
+    display_name_min_length: current.display_name_min_length,
     ...patch,
     updated_at: nowIso(),
   };
@@ -905,6 +914,7 @@ function updateServerSettings(db, patch) {
   file_storage_max_file_bytes = ?,
   file_storage_allowed_types_json = ?,
   inline_media_previews_enabled = ?,
+  display_name_min_length = ?,
   updated_at = ?
   WHERE id = 1
   `).run(
@@ -916,6 +926,7 @@ function updateServerSettings(db, patch) {
     next.file_storage_max_file_bytes,
     next.file_storage_allowed_types_json,
     next.inline_media_previews_enabled,
+    next.display_name_min_length,
     next.updated_at,
   );
 

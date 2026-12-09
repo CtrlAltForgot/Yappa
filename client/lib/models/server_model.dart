@@ -13,6 +13,11 @@ class ChatServer {
   final String? iconUrl;
   final String? bannerUrl;
 
+  /// Shortest display name this server accepts. Servers older than schema 14
+  /// do not send it and keep the fixed 2 character rule.
+  final int displayNameMinLength;
+  final int displayNameMaxLength;
+
   const ChatServer({
     required this.id,
     required this.name,
@@ -27,7 +32,26 @@ class ChatServer {
     this.accentColor = '#8b0c14',
     this.iconUrl,
     this.bannerUrl,
+    this.displayNameMinLength = 2,
+    this.displayNameMaxLength = 32,
   });
+
+  /// Whether [name] (already trimmed) fits this server's display name rule.
+  /// Counted in characters, so one emoji is one character, as the backend does.
+  bool acceptsDisplayName(String name) {
+    final length = name.runes.length;
+    return length >= displayNameMinLength && length <= displayNameMaxLength;
+  }
+
+  /// "1 to 32 characters", or "1 character" when both limits are the same.
+  String get displayNameLengthLabel {
+    if (displayNameMinLength == displayNameMaxLength) {
+      return displayNameMaxLength == 1
+          ? '1 character'
+          : '$displayNameMaxLength characters';
+    }
+    return '$displayNameMinLength to $displayNameMaxLength characters';
+  }
 
   String get joinAddress {
     return publicAddress.trim().isNotEmpty ? publicAddress : address;
@@ -47,6 +71,8 @@ class ChatServer {
     String? accentColor,
     String? iconUrl,
     String? bannerUrl,
+    int? displayNameMinLength,
+    int? displayNameMaxLength,
   }) {
     return ChatServer(
       id: id ?? this.id,
@@ -62,6 +88,8 @@ class ChatServer {
       accentColor: accentColor ?? this.accentColor,
       iconUrl: iconUrl ?? this.iconUrl,
       bannerUrl: bannerUrl ?? this.bannerUrl,
+      displayNameMinLength: displayNameMinLength ?? this.displayNameMinLength,
+      displayNameMaxLength: displayNameMaxLength ?? this.displayNameMaxLength,
     );
   }
 
@@ -79,6 +107,8 @@ class ChatServer {
     'accentColor': accentColor,
     'iconUrl': iconUrl,
     'bannerUrl': bannerUrl,
+    'displayNameMinLength': displayNameMinLength,
+    'displayNameMaxLength': displayNameMaxLength,
   };
 
   factory ChatServer.fromJson(Map<String, dynamic> json) {
@@ -108,6 +138,11 @@ class ChatServer {
     final description =
         (json['description'] as String?) ?? (json['tagline'] as String?) ?? '';
 
+    final int maxLength =
+        ((json['displayNameMaxLength'] as num?)?.toInt() ?? 32).clamp(1, 256);
+    final int minLength = ((json['displayNameMinLength'] as num?)?.toInt() ?? 2)
+        .clamp(1, maxLength);
+
     return ChatServer(
       id: json['id'] as String,
       name: json['name'] as String,
@@ -122,6 +157,8 @@ class ChatServer {
       accentColor: accentColor,
       iconUrl: iconUrl,
       bannerUrl: bannerUrl,
+      displayNameMinLength: minLength,
+      displayNameMaxLength: maxLength,
     );
   }
 }

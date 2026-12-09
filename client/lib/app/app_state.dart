@@ -2437,6 +2437,10 @@ class AppState extends ChangeNotifier {
         patch: patch,
       );
       _serverSettingsByServerId[server.id] = settings;
+      final minLength = settings.displayNameMinLength;
+      if (minLength != null) {
+        _upsertServer(server.copyWith(displayNameMinLength: minLength));
+      }
       _lastError = null;
       notifyListeners();
       return settings;
@@ -3258,8 +3262,8 @@ class AppState extends ChangeNotifier {
     }
 
     final cleaned = displayName.trim();
-    if (cleaned.length < 2 || cleaned.length > 32) {
-      return 'Display name must be 2-32 characters.';
+    if (!server.acceptsDisplayName(cleaned)) {
+      return 'Display name must be ${server.displayNameLengthLabel}.';
     }
 
     try {

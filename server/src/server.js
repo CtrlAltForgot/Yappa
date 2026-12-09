@@ -1528,6 +1528,8 @@ function safeJsonParse(value, fallback) {
   }
 }
 
+const DISPLAY_NAME_MAX_LENGTH = 32;
+
 function apiError(res, status, code, message, extra = {}) {
   return res.status(status).json({
     ok: false,
@@ -1589,6 +1591,7 @@ function serializeServerSettings(row) {
       ['*'],
     ),
     inlineMediaPreviewsEnabled: Boolean(row.inline_media_previews_enabled),
+    displayNameMinLength: Number(row.display_name_min_length ?? 2),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -2551,8 +2554,20 @@ function removeAttachmentFile(relativePath) {
   }
 }
 
+function currentDisplayNameMinLength() {
+  const value = Number(getServerSettings(db)?.display_name_min_length);
+  return Number.isInteger(value) && value >= 1 && value <= DISPLAY_NAME_MAX_LENGTH
+    ? value
+    : 2;
+}
+
 function currentServer() {
-  return serializeServerConfig(getServerConfig(db));
+  return {
+    ...serializeServerConfig(getServerConfig(db)),
+    // Public so every member's client can show the same name rule.
+    displayNameMinLength: currentDisplayNameMinLength(),
+    displayNameMaxLength: DISPLAY_NAME_MAX_LENGTH,
+  };
 }
 
 function currentChannels() {
@@ -3348,6 +3363,7 @@ app.patch(
   const inlineMediaPreviewsEnabled = req.body?.inlineMediaPreviewsEnabled;
   const attachmentAllowedTypes = req.body?.attachmentAllowedTypes;
   const fileStorageAllowedTypes = req.body?.fileStorageAllowedTypes;
+  const displayNameMinLength = req.body?.displayNameMinLength;
 
   const patch = {
     attachment_retention_days: current.attachment_retention_days,
@@ -3358,7 +3374,26 @@ app.patch(
     file_storage_max_file_bytes: current.file_storage_max_file_bytes,
     file_storage_allowed_types_json: current.file_storage_allowed_types_json,
     inline_media_previews_enabled: current.inline_media_previews_enabled,
+    display_name_min_length: current.display_name_min_length,
   };
+
+  if (displayNameMinLength !== undefined) {
+    const value = Number(displayNameMinLength);
+    if (
+      typeof displayNameMinLength !== 'number' ||
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > DISPLAY_NAME_MAX_LENGTH
+    ) {
+      return apiError(
+        res,
+        400,
+        'invalid_display_name_min_length',
+        `Minimum display name length must be 1-${DISPLAY_NAME_MAX_LENGTH}.`,
+      );
+    }
+    patch.display_name_min_length = value;
+  }
 
   if (attachmentRetentionDays !== undefined) {
     const value = Number(attachmentRetentionDays);
@@ -6335,12 +6370,18 @@ app.patch(
       );
     } else {
       const cleaned = rawDisplayName.trim();
-      if (cleaned.length < 2 || cleaned.length > 32) {
+      // Counted in characters (code points), so one emoji is one character.
+      const length = Array.from(cleaned).length;
+      const minLength = currentDisplayNameMinLength();
+      if (length < minLength || length > DISPLAY_NAME_MAX_LENGTH) {
         return apiError(
           res,
           400,
           'invalid_display_name',
-          'Display name must be 2-32 characters.',
+          minLength === DISPLAY_NAME_MAX_LENGTH
+            ? `Display name must be ${DISPLAY_NAME_MAX_LENGTH} characters.`
+            : `Display name must be ${minLength}-${DISPLAY_NAME_MAX_LENGTH} characters.`,
+          { minLength, maxLength: DISPLAY_NAME_MAX_LENGTH },
         );
       }
       patch.displayName = cleaned;
