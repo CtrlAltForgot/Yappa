@@ -27,6 +27,20 @@
 Current artifacts are unsigned. Do not imply that checksums, SPDX evidence, or
 GitHub attestations replace platform signing or independent security review.
 
+## Publishing a pretest
+
+1. Run the manual `Build Yappa Linux` and `Build Yappa Windows` workflows on
+   the exact commit and wait for both to succeed.
+2. Push a pretest tag for that same commit, for example
+   `v0.1.0-dev.20261208`.
+3. The `Publish Pretest Release` workflow downloads those two runs' artifacts,
+   verifies their recorded SHA-256 checksums, and creates a GitHub prerelease
+   with the packages and their evidence files. It never rebuilds and never
+   marks the release as stable or latest. It fails if either build is missing.
+
+The production `Public Release Gate` also runs for every `v*` tag and is
+expected to reject development tags; that rejection does not affect a pretest.
+
 ## Superseded and rollback handling
 
 Keep historical tags/releases. Mark replaced builds as prereleases and prefix

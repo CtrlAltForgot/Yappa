@@ -191,8 +191,17 @@ an ordinary fresh encrypted join of that deck, with up to three attempts, then
 reapplies the remembered mute state; the microphone stays closed until that
 has happened. Leaving, joining another deck, switching servers, signing out,
 or closing the app cancels the pending rejoin. No key or media state is kept
-across the outage. This is implemented in `AppState` and has passed static
-analysis only; a real interrupted two-client call has not been tested.
+across the outage. This is implemented in `AppState`; hosted Flutter analysis,
+the existing client tests, and Linux and Windows packaging passed, but no test
+exercises the rejoin and a real interrupted two-client call has not been tried.
+
+Pretests are now published by pushing a `v*-dev.*` tag after the manual Linux
+and Windows build workflows succeed on that commit; see
+`docs/maintainers/RELEASING.md`. The `claude/discord-ready` work (the
+September local changes, server dependency updates, the optional
+`ACCOUNT_REGISTRATION=closed` sign-up lock, and voice rejoin) was merged to
+`main` on 2026-12-08. The December backend changes are not deployed to Unraid;
+the deployed server is still the 2026-09-29 upgrade.
 
 The backend applies defensive HTTP headers, a configurable JSON body limit,
 and in-memory per-address rate limits to sign-in and YUID challenge endpoints.

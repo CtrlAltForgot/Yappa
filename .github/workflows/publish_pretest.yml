@@ -1,0 +1,116 @@
+name: Publish Pretest Release
+
+# Pushing a development pretest tag (for example v0.1.0-dev.20261208) publishes
+# the desktop artifacts that the manual Linux and Windows build workflows
+# already produced for that exact commit. Nothing is rebuilt here, and the
+# release is always marked as a prerelease.
+
+on:
+  push:
+    tags:
+      - "v*-dev.*"
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: yappa-pretest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish unsigned pretest artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout exact tagged source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Download desktop artifacts built from this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pretest
+          for workflow in build_linux.yml build_windows.yml; do
+            run_id="$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${GITHUB_SHA}&status=success&per_page=1" \
+              --jq '.workflow_runs[0].id // empty')"
+            if [[ -z "$run_id" ]]; then
+              echo "No successful ${workflow} run exists for ${GITHUB_SHA}." >&2
+              echo "Run that build workflow on this commit, then push the tag again." >&2
+              exit 1
+            fi
+            echo "Using ${workflow} run ${run_id}."
+            gh run download "$run_id" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "Yappa-*-x64-${GITHUB_SHA}" \
+              --dir "pretest/${workflow%.yml}"
+          done
+
+      - name: Collect assets and verify checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find pretest -type f \
+            \( -name 'Yappa-*-linux-x64.tar.gz*' -o -name 'Yappa-*-windows-x64.zip*' \) \
+            -exec cp -n {} release-assets/ \;
+          cd release-assets
+          ls -l
+          packages=0
+          for package in Yappa-*-linux-x64.tar.gz Yappa-*-windows-x64.zip; do
+            [[ -f "$package" ]] || { echo "Missing package ${package}." >&2; exit 1; }
+            [[ -f "${package}.sha256" ]] || { echo "Missing checksum for ${package}." >&2; exit 1; }
+            expected="$(grep -oiE '[a-f0-9]{64}' "${package}.sha256" | head -n 1 | tr 'A-F' 'a-f')"
+            actual="$(sha256sum "$package" | cut -d ' ' -f 1)"
+            if [[ "$expected" != "$actual" ]]; then
+              echo "Checksum mismatch for ${package}." >&2
+              exit 1
+            fi
+            packages=$((packages + 1))
+          done
+          [[ "$packages" -eq 2 ]]
+
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          {
+            echo "Unsigned pre-alpha test build for people testing Yappa with the project owner."
+            echo "It is not code-signed, not production supported, and has not had an"
+            echo "independent security review. Windows and some Linux desktops will warn"
+            echo "about an unknown publisher."
+            echo
+            echo "- **Linux x64:** extract the \`.tar.gz\`, keep the files together, run \`./run-yappa.sh\`."
+            echo "- **Windows x64:** extract the \`.zip\`, keep the files together, run \`yappa.exe\`."
+            echo
+            echo "Exact source commit: \`${GITHUB_SHA}\`"
+            echo
+            echo "SHA-256 checksums:"
+            echo
+            echo '```'
+            (cd release-assets && sha256sum Yappa-*-linux-x64.tar.gz Yappa-*-windows-x64.zip)
+            echo '```'
+            echo
+            echo "What changed is summarized in [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/CHANGELOG.md)."
+            echo "Read [known limitations](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/KNOWN_LIMITATIONS.md) before relying on this build."
+            echo "This prerelease replaces every earlier Yappa pretest."
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --prerelease \
+            --latest=false \
+            --title "Yappa Pretest ${GITHUB_REF_NAME#v}" \
+            --notes-file release-notes.md \
+            release-assets/*
