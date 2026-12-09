@@ -20,6 +20,11 @@ a complete semantic-versioning policy.
   and Apple's catalog by recording code, artist and title, including songs
   already in the queue, playlists and history. A cover is only used when
   the artist and title agree.
+- Updates: Yappa now looks for a new release every 5 minutes while it runs,
+  focused or not, instead of every 20 minutes, so a build in the background
+  no longer waits for you to click back into the window. With automatic
+  updates on, an install postponed by a voice call now happens within half a
+  minute of the call ending.
 - DJ: like or dislike songs in the History tab, so a song you forgot to rate
   while it played can still get a rating. Your own rating is highlighted and
   pressing it again takes it back. Needs the backend update (Server Admin >

@@ -217,8 +217,10 @@ Profile, Fonts, Identity and Devices pages. The Updates page exposes an opt-in
 "Install updates automatically" switch (local `SharedPreferences` key
 `yappa_auto_update`, default off). When it is on, `AppUpdateController`
 installs a found release by itself unless `isBusy` reports a joined voice
-call, in which case the banner stays up and the next check (20 minutes, or
-returning to the window) tries again. A failed install is not retried for the
+call, in which case the banner stays up and the controller looks again every
+30 seconds, so the install follows the end of the call. Release checks run
+every 5 minutes on a timer whether or not the window is focused (and when
+returning to the window), so a backgrounded Yappa updates too. A failed install is not retried for the
 same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
 an HSV color wheel, brightness slider and hex field for the custom accent
 (still stored as `yappa_custom_accent_hex`).
