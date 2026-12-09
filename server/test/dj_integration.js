@@ -557,6 +557,35 @@ async function checkHttpFlow() {
     assert.equal(history[1].likes, 1);
     assert.equal(history[1].dislikes, 1);
 
+    // Ratings from History: everyone sees their own vote, can give one to a
+    // song they missed, change it, or take it back. The playing song takes
+    // a History rating as a live vote.
+    assert.equal(history[1].myVote, 'dislike');
+    let ownerHistory = (await call('owner', 'GET', '/api/dj/history')).body.history;
+    assert.equal(ownerHistory[1].myVote, 'like');
+    assert.equal((await call('other', 'GET', '/api/dj/history')).body.history[1].myVote, 'none');
+    const pastId = history[1].id;
+    assert.equal((await call('other', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'like' })).status, 200);
+    assert.equal((await call('other', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'like' })).status, 200);
+    assert.equal((await call('member', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'like' })).status, 200);
+    assert.equal((await call('owner', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'none' })).status, 200);
+    ownerHistory = (await call('owner', 'GET', '/api/dj/history')).body.history;
+    assert.equal(ownerHistory[1].likes, 2);
+    assert.equal(ownerHistory[1].dislikes, 0);
+    assert.equal(ownerHistory[1].myVote, 'none');
+    assert.equal((await call('member', 'GET', '/api/dj/history')).body.history[1].myVote, 'like');
+    assert.equal((await call('member', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'meh' })).status, 400);
+    assert.equal((await call('member', 'POST', '/api/dj/history/999999/vote', { vote: 'like' })).status, 404);
+    assert.equal((await call('member', 'POST', '/api/dj/history/1;x/vote', { vote: 'like' })).status, 404);
+    // Put the votes back as they were for the checks further down.
+    await call('other', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'none' });
+    await call('member', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'dislike' });
+    await call('owner', 'POST', `/api/dj/history/${pastId}/vote`, { vote: 'like' });
+    assert.equal((await call('owner', 'POST', `/api/dj/history/${history[0].id}/vote`, { vote: 'like' })).status, 200);
+    assert.deepEqual((await call('member', 'GET', '/api/dj/state')).body.state.current.likes, [String(ownerId)]);
+    assert.equal((await call('owner', 'GET', '/api/dj/history')).body.history[0].myVote, 'like');
+    assert.equal((await call('owner', 'POST', `/api/dj/history/${history[0].id}/vote`, { vote: 'none' })).status, 200);
+
     // The queuer may skip their own song. With the queue empty and an
     // autoplay playlist set, the playlist keeps the room going.
     assert.equal((await call('owner', 'PATCH', '/api/dj/settings', { autoplayPlaylistId: playlistId })).status, 200);

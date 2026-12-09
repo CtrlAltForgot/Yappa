@@ -20,6 +20,10 @@ a complete semantic-versioning policy.
   and Apple's catalog by recording code, artist and title, including songs
   already in the queue, playlists and history. A cover is only used when
   the artist and title agree.
+- DJ: like or dislike songs in the History tab, so a song you forgot to rate
+  while it played can still get a rating. Your own rating is highlighted and
+  pressing it again takes it back. Needs the backend update (Server Admin >
+  Server Updates).
 - DJ: the now-playing card is more compact. Back, play/pause and next sit on
   the same line as like, dislike, voteskip, add to playlist, stop and
   volume. The idle list of the server's favourite songs shows five.

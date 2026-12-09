@@ -57,7 +57,7 @@ class DjMiniPlayer extends StatelessWidget {
     final disliked = me != null && current.dislikes.contains(me);
     final skipped = me != null && current.skipVotes.contains(me);
     final ownSong = me != null && current.queuedBy?.id == me;
-    final like = _MiniVoteButton(
+    final like = DjVotePill(
       buttonKey: 'dj-mini-like',
       icon: Icons.thumb_up_alt_rounded,
       label: '${current.likes.length}',
@@ -67,7 +67,7 @@ class DjMiniPlayer extends StatelessWidget {
       onPressed: () =>
           _run(context, () => controller.vote(liked ? 'none' : 'like')),
     );
-    final dislike = _MiniVoteButton(
+    final dislike = DjVotePill(
       buttonKey: 'dj-mini-dislike',
       icon: Icons.thumb_down_alt_rounded,
       label: '${current.dislikes.length}',
@@ -90,7 +90,7 @@ class DjMiniPlayer extends StatelessWidget {
             onNext: () => _run(context, controller.skip),
           )
         else ...[
-          _MiniVoteButton(
+          DjVotePill(
             buttonKey: 'dj-mini-voteskip',
             icon: Icons.skip_next_rounded,
             label: '${current.skipVotes.length}/${room.skipNeeded}',
@@ -101,7 +101,7 @@ class DjMiniPlayer extends StatelessWidget {
           ),
           if (ownSong) ...[
             const SizedBox(width: 8),
-            _MiniVoteButton(
+            DjVotePill(
               buttonKey: 'dj-mini-skip',
               icon: Icons.fast_forward_rounded,
               label: 'Skip',
@@ -338,66 +338,6 @@ class _MiniTimelineState extends State<_MiniTimeline> {
           Expanded(child: bar),
           Text(formatDjDuration(durationMs / 1000), style: style),
         ],
-      ),
-    );
-  }
-}
-
-/// A small icon-and-count pill for like, dislike and voteskip.
-class _MiniVoteButton extends StatelessWidget {
-  final String buttonKey;
-  final IconData icon;
-  final String label;
-  final bool active;
-  final Color color;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  const _MiniVoteButton({
-    required this.buttonKey,
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.color,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: active ? color.withValues(alpha: 0.22) : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          key: ValueKey(buttonKey),
-          borderRadius: BorderRadius.circular(10),
-          onTap: onPressed,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: active ? color : NewChatColors.textMuted,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: active ? Colors.white : NewChatColors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

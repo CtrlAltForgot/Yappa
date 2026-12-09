@@ -139,6 +139,11 @@ song at the front of the queue and advances (`end_reason` `previous`).
 - Voteskip: `ceil(listeners * skipPercent / 100)` votes, at least one. Votes
   count from anyone who can view. The owner, or whoever queued the song, can
   skip it outright. Likes and dislikes are kept in `dj_history`.
+  Who voted is kept in `dj_history_votes` (added by structure within schema
+  15) when a song ends, so `GET /api/dj/history` returns each person's
+  `myVote` and `POST /api/dj/history/:id/vote {vote}` lets them rate a played
+  song or change their rating afterwards; the totals move by the change, and
+  a rating on the playing song's history row becomes a live vote.
 - Queue: 5,000 songs total; each member may have `maxQueuePerUser` songs
   waiting (0 = no limit, shown in Server Admin as an unticked "Limit songs
   per person" checkbox; the default stays 10, the owner is exempt;
