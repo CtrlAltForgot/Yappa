@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Yappa has a new app icon: a black circle with a server, a person and the
+  "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
+  app launcher, and is the icon for the Windows app and installer, the macOS
+  app and the web build. The wordmark in the app's header is unchanged.
 - DJ (backend): far fewer skipped songs. After the strict rules, matching
   now works down through looser tiers and a second round of searches, and
   only skips a song when no upload resembles it. Censored titles

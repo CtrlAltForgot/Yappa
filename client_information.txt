@@ -9,6 +9,10 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New app icon: a black circle with a server, a person and the "YAPPA"
+  wordmark. It
+  replaces the squished "YAPPA" wordmark in the taskbar and app launcher.
+
 - New DJ room: server owners can turn on DJ under Server Admin > DJ, and it
   shows up in the channel list. Everyone who has the server open hears the
   same song at the same moment, no voice channel needed, and you set your

@@ -7,7 +7,7 @@ DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 APP_ID="com.example.Yappa"
 DESKTOP_FILE="$DESKTOP_DIR/${APP_ID}.desktop"
 LEGACY_DESKTOP_FILE="$DESKTOP_DIR/chat.yappa.client.desktop"
-ICON_FILE="$APP_DIR/assets/yappa_logo.png"
+ICON_FILE="$APP_DIR/assets/yappa_icon.png"
 EXEC_FILE="$APP_DIR/Yappa"
 LAUNCHER_FILE="$APP_DIR/run-yappa.sh"
 

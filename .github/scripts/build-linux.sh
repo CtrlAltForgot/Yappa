@@ -107,7 +107,11 @@ archive="$client_root/dist/Yappa-${safe_version}-linux-x64.tar.gz"
 rm -rf -- "$version_dir" "$archive"
 mkdir -p "$version_dir/assets"
 cp -a "$bundle/." "$version_dir/"
-cp "$client_root/assets/branding/yappa_logo.png" \
+cp "$client_root/packaging/linux/yappa_icon.png" \
+  "$version_dir/assets/yappa_icon.png"
+# Launcher entries written by older builds still point at this path, so keep
+# it showing the app icon until run-yappa.sh rewrites them.
+cp "$client_root/packaging/linux/yappa_icon.png" \
   "$version_dir/assets/yappa_logo.png"
 cp "$client_root/packaging/linux/run-yappa.sh" "$version_dir/run-yappa.sh"
 chmod +x "$version_dir/run-yappa.sh"
