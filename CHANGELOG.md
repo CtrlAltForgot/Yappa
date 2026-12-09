@@ -6,6 +6,8 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- The message box placeholder now reads "Message" plus the channel name in
+  text feeds and voice deck chats.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS
