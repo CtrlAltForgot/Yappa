@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Right-clicking a picture or file in chat now offers Edit and Delete next to
+  Download File, for your own messages and wherever your role allows it.
+  Before, the picture's own menu only had Download.
 - The message box placeholder now reads "Message" plus the channel name in
   text feeds and voice deck chats.
 - Server Admin uses the same layout as App Settings: one sidebar with a
