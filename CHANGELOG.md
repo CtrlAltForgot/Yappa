@@ -12,6 +12,12 @@ a complete semantic-versioning policy.
   empty placeholder pages (Emojis, Stickers, Soundboard, Invites, Access)
   were removed, Roles is kept as the place for roles and permissions, and
   the dialog reopens on the last page used. No setting changed behaviour.
+- Enhanced encryption per channel (needs the server update, schema 16).
+  Server owners can switch it on under Edit Channel for any encrypted
+  channel. A voice channel then switches to a new key every time someone
+  joins, so nobody can decode what was said before they arrived. A text
+  channel or voice side chat never copies its earlier messages to another
+  device. Enhanced channels show a small shield in the channel list.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

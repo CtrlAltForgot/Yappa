@@ -88,6 +88,18 @@ old epochs, those epochs cannot be recovered. Account recovery alone does not
 recover old encrypted history. The UI must say this before the last
 history-capable device is removed.
 
+## Channels That Opt Out
+
+A channel with enhanced encryption (`channels.enhanced_encryption`, schema 16)
+has no history recovery. Creating a transfer returns
+`history_recovery_blocked_by_enhanced_encryption`, switching the flag on
+cancels that channel's `uploading` and `ready` transfers and deletes their
+chunks, and the client neither shows the recovery notice nor performs the
+action there. A new or reinstalled device starts readable history at its MLS
+join epoch, exactly as MLS intends. Switching the flag off allows transfers
+again, including for messages sent while it was on, because each device still
+holds its own copy.
+
 ## Key Separation and Authorization
 
 Each installation creates a dedicated X25519 history-recovery key pair. It is

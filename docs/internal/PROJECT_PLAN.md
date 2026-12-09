@@ -2715,6 +2715,30 @@ and `client/lib/features/dj/`). Details and operating notes:
   two-client sync have not been tried yet (the build sandbox cannot reach
   YouTube); not deployed to Unraid as of 2026-12-09.
 
+## Enhanced Encryption Per Channel
+
+Added 2026-12-09 (schema 16). Voice, camera and screen share already use
+client-held frame keys, and new text feeds and voice side chats already use
+MLS, so this is a stricter mode on top rather than a first layer. The owner
+switches it on per channel from Edit Channel (only `e2ee` channels show the
+switch), and enhanced channels carry a small shield in the sidebar.
+
+- Voice channel: a new room key every time someone joins, enforced by the
+  backend and by the leader's client. See `../security/MEDIA_E2EE.md`.
+- Text feed and voice side chat: no device-to-device history recovery. See
+  `../security/ENCRYPTED_HISTORY_RECOVERY.md`.
+- Contract: `enhancedEncryption` (boolean) on every serialized channel, and
+  accepted by `POST /api/admin/channels` and
+  `PATCH /api/admin/channels/:channelId`. A client talking to an older
+  backend reports that the server needs updating instead of showing a
+  switch that did nothing.
+- Considered and left out: disappearing messages. They need an agreed
+  deletion rule for the MLS delivery log, local stores and attachments, and
+  they remove history for everyone, so they are a separate product decision.
+- Not deployed to Unraid and not tested with two real clients as of
+  2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
+  remain outside end-to-end encryption.
+
 ## Release Principle
 
 Repository code, deployed backend behavior, database schema, and client

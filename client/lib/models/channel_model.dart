@@ -13,6 +13,11 @@ class ChatChannel {
   final ChannelEncryptionMode encryptionMode;
   final int encryptionVersion;
 
+  /// Stricter rules on top of end-to-end encryption, chosen per channel by
+  /// the server owner: a voice call takes a fresh key whenever someone joins,
+  /// and the text feed's history is never copied to another device.
+  final bool enhancedEncryption;
+
   /// The sidebar category holding this channel, or null when it sits above
   /// the first category. Always null on servers without categories.
   final String? categoryId;
@@ -27,6 +32,7 @@ class ChatChannel {
     this.createdAt,
     this.encryptionMode = ChannelEncryptionMode.legacy,
     this.encryptionVersion = 0,
+    this.enhancedEncryption = false,
     this.categoryId,
   });
 
@@ -42,6 +48,7 @@ class ChatChannel {
         createdAt: createdAt,
         encryptionMode: encryptionMode,
         encryptionVersion: encryptionVersion,
+        enhancedEncryption: enhancedEncryption,
         categoryId: categoryId,
       );
 
@@ -66,6 +73,7 @@ class ChatChannel {
     'createdAt': createdAt?.toIso8601String(),
     'encryptionMode': encryptionMode.name,
     'encryptionVersion': encryptionVersion,
+    'enhancedEncryption': enhancedEncryption,
     'categoryId': categoryId,
   };
 
@@ -93,6 +101,7 @@ class ChatChannel {
         _ => ChannelEncryptionMode.unsupported,
       },
       encryptionVersion: (json['encryptionVersion'] as num?)?.toInt() ?? 0,
+      enhancedEncryption: json['enhancedEncryption'] == true,
       categoryId: json['categoryId']?.toString(),
     );
   }

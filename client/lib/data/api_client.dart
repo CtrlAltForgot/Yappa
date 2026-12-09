@@ -1850,13 +1850,19 @@ class ApiClient {
     required String channelId,
     required String name,
     String? glyph,
+    bool? enhancedEncryption,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
     final json = await _requestJson(
       'PATCH',
       '$normalized/api/admin/channels/$channelId',
       token: token,
-      body: {'name': name, 'glyph': glyph},
+      body: {
+        'name': name,
+        'glyph': glyph,
+        // Left out when unchanged, so an older server never sees the field.
+        'enhancedEncryption': ?enhancedEncryption,
+      },
     );
 
     final channelJson = Map<String, dynamic>.from(json['channel'] as Map);

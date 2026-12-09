@@ -14,6 +14,8 @@ ChatChannel _channel(
   int position, {
   ChannelType type = ChannelType.text,
   String? categoryId,
+  ChannelEncryptionMode encryptionMode = ChannelEncryptionMode.legacy,
+  bool enhancedEncryption = false,
 }) => ChatChannel(
   id: id,
   serverId: 'srv',
@@ -21,6 +23,9 @@ ChatChannel _channel(
   type: type,
   position: position,
   categoryId: categoryId,
+  encryptionMode: encryptionMode,
+  encryptionVersion: encryptionMode == ChannelEncryptionMode.e2ee ? 1 : 0,
+  enhancedEncryption: enhancedEncryption,
 );
 
 final _channels = [
@@ -320,6 +325,105 @@ void main() {
       expect(log.last, 'delete:10');
     });
 
+    testWidgets('enhanced encryption is a per-channel switch for the owner', (
+      tester,
+    ) async {
+      final log = <String>[];
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildYappaTheme(),
+          home: Scaffold(
+            body: SizedBox(
+              width: 300,
+              child: ChannelSidebar(
+                server: server,
+                channels: [
+                  _channel('1', 'old-plain', 1),
+                  _channel(
+                    '2',
+                    'secrets',
+                    2,
+                    encryptionMode: ChannelEncryptionMode.e2ee,
+                  ),
+                  _channel(
+                    '3',
+                    'War Room',
+                    3,
+                    type: ChannelType.voice,
+                    encryptionMode: ChannelEncryptionMode.e2ee,
+                    enhancedEncryption: true,
+                  ),
+                ],
+                members: const [],
+                voiceDeckStates: const [],
+                selectedChannelId: '1',
+                onChannelSelected: (_) {},
+                canOpenAdminPanel: true,
+                onUpdateChannel:
+                    ({
+                      required channelId,
+                      required name,
+                      glyph,
+                      enhancedEncryption,
+                    }) async => log.add('$channelId:$enhancedEncryption'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Only the enhanced channel carries the badge.
+      expect(find.byTooltip('Enhanced encryption'), findsOneWidget);
+      const toggle = ValueKey('channel-enhanced-encryption');
+
+      // A plaintext channel has nothing to strengthen, so no switch.
+      await tester.tap(find.text('old-plain'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Channel'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(toggle), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      // Saving without touching the switch leaves the setting alone.
+      await tester.tap(find.text('secrets'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Channel'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(find.byKey(toggle)).value, false);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('secrets'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Channel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(toggle));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      // The voice channel opens with the switch already on; turn it off.
+      await tester.tap(find.text('War Room'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Channel'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(find.byKey(toggle)).value, true);
+      expect(
+        find.textContaining('new key every time someone joins'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(toggle));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(log, ['2:null', '2:true', '3:false']);
+    });
+
     testWidgets('the channel icon picker searches emojis and icons', (
       tester,
     ) async {
@@ -342,8 +446,12 @@ void main() {
                 onChannelSelected: (_) {},
                 canOpenAdminPanel: true,
                 onUpdateChannel:
-                    ({required channelId, required name, glyph}) async =>
-                        log.add('$channelId:$glyph'),
+                    ({
+                      required channelId,
+                      required name,
+                      glyph,
+                      enhancedEncryption,
+                    }) async => log.add('$channelId:$glyph'),
               ),
             ),
           ),

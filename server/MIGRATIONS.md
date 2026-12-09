@@ -225,6 +225,12 @@ changes. The DJ app placement is added by `ensureAppPlacements`. Song files
 live outside the database in `<server>/dj/cache` and can be deleted at any
 time. Not deployed to Unraid as of 2026-12-09.
 
+Schema 16 adds `channels.enhanced_encryption` (`0`/`1`, default `0`, with a
+`CHECK`): the per-channel switch for a fresh voice key on every join and no
+history transfer to other devices. It is added by a column check outside the
+version gate. Every existing channel reads `0`, so nothing changes until the
+owner switches it on for a channel. Not deployed to Unraid as of 2026-12-09.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.
