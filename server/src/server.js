@@ -450,6 +450,17 @@ const attachmentDownloadRateLimit = createRateLimiter({
   message: 'Too many attachment downloads. Try again shortly.',
 });
 
+// DJ song files and cover art: a long queue shows a lot of art, and every
+// listener fetches each song, so this is counted per account (after
+// authentication) and kept apart from attachment downloads.
+const djDownloadRateLimit = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: integerEnvironmentValue('DJ_DOWNLOAD_RATE_LIMIT_MAX', 1200),
+  code: 'dj_download_rate_limited',
+  message: 'Too many DJ downloads. Try again shortly.',
+  keyFor: (req) => (req.auth?.user?.id ? `user:${req.auth.user.id}` : null),
+});
+
 const socketEventAttempts = new Map();
 const socketConnectionAttempts = new Map();
 
@@ -7670,10 +7681,10 @@ const djRuntime = registerDjRoutes({
   settingsRateLimit: accountMutationRateLimit,
   contentRateLimit: contentMutationRateLimit,
   lookupRateLimit: expensiveOperationRateLimit,
-  downloadRateLimit: attachmentDownloadRateLimit,
+  downloadRateLimit: djDownloadRateLimit,
   apiError,
   providers: djSources,
-  log: (message) => console.warn(`[dj] ${message}`),
+  log: (...parts) => console.warn(`[dj] ${parts.filter((part) => part != null && part !== '').join(': ')}`),
 });
 
 registerCalendarRoutes({

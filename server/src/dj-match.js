@@ -305,7 +305,15 @@ async function matchCandidates(track, { metadata, searchMusic }) {
     : [];
   const isrcMatched = ranked.filter((x) => x.candidate.spotifyIsrcSearchMatch);
   const ordinary = ranked.filter((x) => !x.candidate.spotifyIsrcSearchMatch);
-  const ordered = track.spotifyExplicit === true ? markedExplicit : [...isrcMatched, ...ordinary];
+  let ordered = track.spotifyExplicit === true ? markedExplicit : [...isrcMatched, ...ordinary];
+  let fallback = false;
+  if (!ordered.length) {
+    // Synopti's rules above refuse anything they cannot prove. For a room
+    // that should keep playing, fall back to the closest same-version upload:
+    // most title words, a close length, and the artist where it is known.
+    ordered = lenientCandidates(track, [...candidates.values()], spotifyTitle, spotifyArtists);
+    fallback = ordered.length > 0;
+  }
   return ordered.map((m) => {
     const source = youtubeTrack(m.candidate);
     return {
@@ -315,9 +323,44 @@ async function matchCandidates(track, { metadata, searchMusic }) {
       duration: source.duration,
       artwork: track.artwork || source.artwork || null,
       matchedTitle: cleanText(m.candidate.title),
-      match: { score: Number(m.score.toFixed(3)), isrcSearch: m.candidate.spotifyIsrcSearchMatch, ytmusicExplicit: m.candidate.ytmusicExplicit === true },
+      match: { score: Number(m.score.toFixed(3)), isrcSearch: m.candidate.spotifyIsrcSearchMatch === true, ytmusicExplicit: m.candidate.ytmusicExplicit === true, fallback },
     };
   });
+}
+
+// Looser second pass, used only when nothing passes Synopti's rules. Still
+// refuses other versions (remix, live, sped up...) and lengths that are far
+// off, and needs most of the title. The artist may be missing from the
+// upload if the length is very close.
+function lenientCandidates(track, candidates, spotifyTitle, spotifyArtists) {
+  const titleWords = contentWords(coreSpotifyTitle(spotifyTitle || String(track.title || '')));
+  if (!titleWords.length) return [];
+  const expected = Number(track.duration) || 0;
+  const primary = artistNames(spotifyArtists)[0] || '';
+  const artistWords = contentWords(primary);
+  const artistCompact = compact(primary);
+  const out = [];
+  for (const candidate of candidates) {
+    const titles = [candidate.title, candidate.ytmusicTitle].filter(Boolean);
+    if (!titles.length || !titles.some((title) => isCleanMatch(title, spotifyTitle))) continue;
+    // Never swap an explicit song for a labelled clean edit.
+    if (track.spotifyExplicit === true && candidateEdit(candidate) === 'clean') continue;
+    const words = new Set(contentWords(titles.join(' ')));
+    const coverage = titleWords.filter((word) => titleWordMatches(word, words)).length / titleWords.length;
+    if (coverage < 0.6) continue;
+    const length = Number(candidate.duration) || 0;
+    const diff = expected && length ? Math.abs(length - expected) : null;
+    if (diff != null && diff > Math.max(20, expected * 0.15)) continue;
+    const publisher = [candidate.title, candidate.artist, candidate.artists, candidate.creator, candidate.channel, candidate.uploader].flat().filter(Boolean).join(' ');
+    const publisherWords = new Set(contentWords(publisher));
+    const artistHit = !primary || (artistCompact && compact(publisher).includes(artistCompact)) ||
+      (artistWords.length && artistWords.filter((word) => publisherWords.has(word)).length / artistWords.length >= 0.5);
+    if (!artistHit && !(diff != null && diff <= 8)) continue;
+    const durationScore = diff == null ? 0.4 : 1 - Math.min(1, diff / Math.max(20, expected * 0.15));
+    const score = coverage * 0.45 + (artistHit ? 0.3 : 0) + durationScore * 0.2 + (candidate.ytmusicSearchMatch ? 0.05 : 0);
+    out.push({ candidate: { ...candidate, spotifyIsrcSearchMatch: false }, score });
+  }
+  return out.sort((a, b) => b.score - a.score);
 }
 
 // ---- Scoring, unchanged from Synopti's music.js ----

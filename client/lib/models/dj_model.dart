@@ -182,6 +182,9 @@ class DjNowPlaying {
 
   /// Server clock, milliseconds since the epoch.
   final int startedAt;
+
+  /// Where the owner paused the song, or null while it plays.
+  final int? pausedAt;
   final DjPerson? queuedBy;
   final bool autoplay;
   final List<String> likes;
@@ -194,6 +197,7 @@ class DjNowPlaying {
     required this.title,
     required this.durationMs,
     required this.startedAt,
+    this.pausedAt,
     this.artist,
     this.artwork,
     this.source,
@@ -227,6 +231,9 @@ class DjNowPlaying {
       startedAt: json['startedAt'] is num
           ? (json['startedAt'] as num).toInt()
           : 0,
+      pausedAt: json['pausedAt'] is num
+          ? (json['pausedAt'] as num).toInt()
+          : null,
       queuedBy: DjPerson.tryParse(json['queuedBy']),
       autoplay: json['autoplay'] == true,
       likes: _ids(json['likes']),
@@ -265,6 +272,7 @@ class DjRoomState {
   static const empty = DjRoomState(status: 'idle', serverTime: 0);
 
   bool get preparing => status == 'preparing';
+  bool get paused => current?.pausedAt != null;
 
   factory DjRoomState.fromJson(Map<String, dynamic> json) {
     final queue = json['queue'];

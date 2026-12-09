@@ -28,7 +28,12 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    the last 20 played), matches it if needed, and prepares it: yt-dlp
    `bestaudio`, FFmpeg to MP3 320 kbps 48 kHz stereo, ffprobe for the exact
    length. Up to five candidates are tried; a song that cannot be prepared is
-   skipped with a `dj:notice`. After ten failures in a row the room pauses
+   skipped with a `dj:notice`. Matching runs Synopti's rules first; when
+   nothing passes, a lenient pass takes the closest same-version upload
+   (title coverage at least 60%, length within max(20 s, 15%), and the
+   artist unless the length is within 8 s; never another version label or a
+   labelled clean edit of an explicit song). Those candidates carry
+   `match.fallback`. After ten failures in a row the room pauses
    for 15 seconds and then carries on with the rest of the queue, so a run of
    unmatched songs in a big import does not stop playback.
 3. The song starts at `now + 2 s`. `dj:state` gives `current.audioKey`,
@@ -42,6 +47,16 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    client compares the player's position and re-seeks past 600 ms of drift
    (at most every 3 s). The next two songs (`upNext`) are downloaded early,
    and the backend prepares them early too.
+
+## Owner controls
+
+`POST /api/dj/pause {paused}`, `POST /api/dj/seek {positionMs}` and
+`POST /api/dj/previous` are owner-only. Pausing stores `current.pausedAt`
+(state `paused`, timer stopped); resuming and seeking move `startedAt` to
+`now + 600 ms - position`, so every client re-seeks (the client treats a
+changed `startedAt` as a jump). Back restarts the song when it is more than
+5 s in, otherwise puts the current song and the previous finished history
+song at the front of the queue and advances (`end_reason` `previous`).
 
 ## Rules
 
@@ -125,6 +140,16 @@ idle card ("Popular in this server") with queue and save buttons
 that uses the same route.
 
 ## Operating notes
+
+- 2026-12-09 fix: the default install's `DB_PATH=./data/newchat.db` makes
+  the data root relative, and `res.sendFile` rejects relative paths, so the
+  audio route returned 500 and clients showed "Downloading the song…"
+  forever. `cacheRoot`/`workRoot` are now resolved to absolute paths, and
+  the integration test uses a relative data root to keep it that way.
+- Song and artwork downloads use their own limiter (1,200 a minute per
+  account, `DJ_DOWNLOAD_RATE_LIMIT_MAX`). Lookup, YouTube Music and download
+  failures are logged as `[dj] ...` with links removed:
+  `docker logs newchat-node 2>&1 | grep '\[dj\]'`.
 
 - The backend image's music tools (FFmpeg, Python with yt-dlp and
   ytmusicapi) come from `server/Dockerfile`. Since this release,
