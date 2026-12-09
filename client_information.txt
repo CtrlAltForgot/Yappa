@@ -23,6 +23,12 @@ independent review justify that claim.
   can make the audio; switch "Read my messages aloud" off if you do not
   want that. Channels with enhanced encryption are never read aloud.
 
+- Admins: server owners can now make a friend an admin. Open Server Admin >
+  Roles and switch them from Member to Admin; it applies right away. Admins
+  can open Server Admin, add and arrange channels, kick and ban members, use
+  /clear, and run the calendar, files and DJ. Only the owner can change
+  roles, install server updates, or kick and ban admins. Admins get a shield
+  in the member list. Your server needs the latest Yappa backend for this.
 - Pictures come back by themselves after connection trouble. If your
   internet dropped or the server restarted for an update, the server icon,
   banner, avatars, chat pictures and DJ covers could stay blank until you

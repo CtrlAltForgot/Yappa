@@ -713,7 +713,8 @@ function registerTtsRoutes({
   io,
   dataRoot,
   authRequired,
-  ownerOnly,
+  managerOnly,
+  canManage = (user) => user?.role === 'owner',
   settingsRateLimit,
   contentRateLimit,
   lookupRateLimit,
@@ -742,7 +743,7 @@ function registerTtsRoutes({
 
   function describe(user) {
     const settings = readSettings(db);
-    const owner = user.role === 'owner';
+    const owner = canManage(user);
     const prefs = runtime.prefsFor(user.id);
     const voices = runtime.listVoices({ includeDisabled: owner });
     const usable = voices.some((entry) => entry.enabled);
@@ -785,7 +786,7 @@ function registerTtsRoutes({
     res.json({ ok: true, tts: describe(req.auth.user) });
   });
 
-  app.patch('/api/tts/settings', authRequired, ownerOnly, settingsRateLimit, handle(async (req) => {
+  app.patch('/api/tts/settings', authRequired, managerOnly, settingsRateLimit, handle(async (req) => {
     const before = readSettings(db);
     const after = applySettingsPatch(db, req.body);
     if (before.enabled && !after.enabled) {
@@ -813,7 +814,7 @@ function registerTtsRoutes({
 
   app.post('/api/tts/preview', authRequired, lookupRateLimit, handle(async (req) => {
     const settings = readSettings(db);
-    const owner = req.auth.user.role === 'owner';
+    const owner = canManage(req.auth.user);
     if (!settings.enabled && !owner) throw ttsError(403, 'tts_off', 'TTS is switched off on this server.');
     if (runtime.toolsReady === false) throw ttsError(503, 'tts_tools_missing', 'The speech tools are not installed on this server yet.');
     const row = owner ? runtime.voiceRow(req.body?.voiceKey) : runtime.usableVoice(req.body?.voiceKey);
@@ -849,22 +850,22 @@ function registerTtsRoutes({
     return res.end(clip.buffer);
   });
 
-  app.get('/api/tts/catalog', authRequired, ownerOnly, lookupRateLimit, handle(async () => ({
+  app.get('/api/tts/catalog', authRequired, managerOnly, lookupRateLimit, handle(async () => ({
     voices: await runtime.catalogList(),
   })));
 
-  app.post('/api/tts/voices', authRequired, ownerOnly, settingsRateLimit, handle(async (req) => {
+  app.post('/api/tts/voices', authRequired, managerOnly, settingsRateLimit, handle(async (req) => {
     await runtime.startInstall(req.body?.key);
     return { tts: describe(req.auth.user) };
   }));
 
-  app.patch('/api/tts/voices/:key', authRequired, ownerOnly, settingsRateLimit, handle(async (req) => {
+  app.patch('/api/tts/voices/:key', authRequired, managerOnly, settingsRateLimit, handle(async (req) => {
     runtime.setVoiceEnabled(req.params.key, req.body?.enabled);
     runtime.notifyChanged();
     return { tts: describe(req.auth.user) };
   }));
 
-  app.delete('/api/tts/voices/:key', authRequired, ownerOnly, settingsRateLimit, handle(async (req) => {
+  app.delete('/api/tts/voices/:key', authRequired, managerOnly, settingsRateLimit, handle(async (req) => {
     if (runtime.installs.has(req.params.key) && !runtime.voiceRow(req.params.key)) {
       // Clears a failed download from the list.
       if (runtime.installs.get(req.params.key).state === 'downloading') {

@@ -677,7 +677,7 @@ class _ChatAreaState extends State<ChatArea> {
 
     final clear = widget.onClearMessages;
     if (clear == null) {
-      _showCommandNotice('Only the server owner can clear messages.');
+      _showCommandNotice('Only the owner and admins can clear messages.');
       return;
     }
     final command = result.command;

@@ -22,10 +22,15 @@ class MemberSidebar extends StatelessWidget {
   /// ban.
   final Future<void> Function(Member member, String reason)? onBanMember;
 
+  /// Whether this account may kick or ban admins too (the owner). Admins
+  /// may only act on plain members.
+  final bool canModerateAdmins;
+
   const MemberSidebar({
     super.key,
     required this.members,
     this.currentUserId,
+    this.canModerateAdmins = false,
     this.onKickMember,
     this.onBanMember,
   });
@@ -33,6 +38,7 @@ class MemberSidebar extends StatelessWidget {
   bool _canModerate(Member member) =>
       (onKickMember != null || onBanMember != null) &&
       !member.isOwner &&
+      (canModerateAdmins || !member.isAdmin) &&
       member.id != currentUserId;
 
   void _notify(BuildContext context, String text) {
@@ -362,7 +368,8 @@ class _MemberTile extends StatelessWidget {
       return 'In a voice deck';
     }
     if (member.isOnline) {
-      return member.isOwner ? 'Owner' : 'Online';
+      if (member.isOwner) return 'Owner';
+      return member.isAdmin ? 'Admin' : 'Online';
     }
     return 'Offline';
   }
@@ -417,6 +424,16 @@ class _MemberTile extends StatelessWidget {
                       '👑',
                       style: yappaEmojiTextStyle(13, height: 1),
                     ),
+                  ),
+                ),
+              if (member.isAdmin)
+                Positioned(
+                  left: -5,
+                  top: -8,
+                  child: Text(
+                    '🛡️',
+                    key: ValueKey('admin-badge-${member.id}'),
+                    style: yappaEmojiTextStyle(12, height: 1),
                   ),
                 ),
               Positioned(

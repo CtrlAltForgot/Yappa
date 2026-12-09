@@ -21,6 +21,11 @@ a complete semantic-versioning policy.
   gains Piper; Server Updates rebuilds it. Read-aloud text is sent to the
   server by the sender's client, outside the encrypted chat (see
   SECURITY_PLAN.md).
+- Roles: the server owner can make members admins under Server Admin >
+  Roles. Admins can open Server Admin, manage channels and categories, kick
+  and ban members, use /clear, and run the calendar, files and DJ. Changing
+  roles, server updates, and kicking or banning admins stay with the owner.
+  The member list shows who is an admin. Needs the latest Yappa backend.
 - Pictures that failed to load while a server was unreachable (server icon,
   banner, avatars, chat pictures, calendar pictures, DJ covers) are fetched
   again when the realtime connection returns, and retry on their own a few

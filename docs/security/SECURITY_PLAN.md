@@ -358,6 +358,19 @@ attempts per key. This is a behaviour change in a security boundary that has
 automated truth-table coverage but no native two-client, wrong-key, or
 packet-level validation yet.
 
+Roles, 2026-12-09: authorization is by permission, not role name
+(`server/src/roles.js`). Roles are `owner`, `admin` and `member`; admins hold
+the management permissions (server settings, channels, members, messages,
+calendar, DJ, files) and the owner alone can change roles, install backend
+updates, revoke other accounts' media devices, initialize MLS channel state and
+delete others' encrypted messages. Only `admin` and `member` can be assigned,
+the owner's role cannot be changed, and kick/ban require a strictly higher
+role than the target. HTTP requests read the role from the database on every
+request; a role change also updates that account's live sockets, so promotion
+and demotion take effect without a new session. A kicked or banned account
+drops to `member`. Unknown role names get no permissions. Covered by
+`server/test/roles_integration.js`.
+
 Owner moderation, 2026-12-09: bulk message clearing and member kick are
 owner-only, checked from the account's current role on every request, and use
 the existing content and account mutation rate limits. Bulk clearing is
@@ -1133,7 +1146,8 @@ Current text to speech state (schema 18, 2026-12-09; design in
   only to sockets in that channel. A clip is fetched by a random 144-bit
   key, by any signed-in member, with a fixed `audio/mpeg` or `audio/wav`
   type, `nosniff` and `no-store`. Settings, the voice list, adding,
-  switching and removing voices are owner-only. Members change only their
+  switching and removing voices need the `manageTts` permission (the owner
+  and admins). Members change only their
   own voice and switch.
 - Abuse limits: 60 spoken messages a minute per account, the owner's length
   limit (at most 2,000 characters), 30 queued chunks per voice channel, one
@@ -1146,7 +1160,7 @@ Current text to speech state (schema 18, 2026-12-09; design in
   becomes an argument or a file name. Voice files are opened only from the
   image's `/opt/tts-voices` and the server's own `tts/voices` folder, by
   keys that match a strict pattern.
-- External requests: only the owner can trigger them, and only to Piper's
+- External requests: only an account with `manageTts` can trigger them, and only to Piper's
   voice library on `huggingface.co` (its list, then the two files of the
   chosen voice, by paths from that list that pass a character allowlist).
   Downloads are size-capped, checked against the list's size and MD5, and

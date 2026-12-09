@@ -17,6 +17,14 @@ const { Server } = require('socket.io');
 const { createPinnedLookup } = require('./safe-preview-lookup');
 const { readStorageCapacity } = require('./storage-capacity');
 const { registerModerationRoutes } = require('./moderation');
+const {
+  isOwner,
+  hasPermission,
+  outranks,
+  isAssignableRole,
+  permissionsFor,
+  describeRoles,
+} = require('./roles');
 const { PROFILE_FONT_IDS, parseProfileFont, storedProfileFont } = require('./profile-fonts');
 const {
   parseVoiceSettingsPatch,
@@ -1604,9 +1612,6 @@ function initialsFromName(name) {
   );
 }
 
-function isOwner(user) {
-  return user?.role === 'owner';
-}
 
 function serializeServerConfig(row) {
   const branding = safeJsonParse(row.branding_json, {});
@@ -2898,6 +2903,22 @@ function ownerOnly(req, res, next) {
   next();
 }
 
+// Route guard for anything a role may be allowed to do. Owner-only routes
+// keep using ownerOnly above.
+function requirePermission(permission) {
+  return (req, res, next) => {
+    if (!hasPermission(req.auth?.user, permission)) {
+      return apiError(
+        res,
+        403,
+        'permission_required',
+        'Your role on this server does not allow that.',
+      );
+    }
+    next();
+  };
+}
+
 function classifyAttachmentKind(mimeType) {
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/')) return 'video';
@@ -3379,18 +3400,18 @@ app.get('/api/server', (_req, res) => {
 });
 
 app.get('/api/server/settings', authRequired, (req, res) => {
-  if (!isOwner(req.auth.user)) {
+  if (!hasPermission(req.auth.user, 'manageServer')) {
     return apiError(
       res,
       403,
-      'owner_required',
-      'Only the server owner can do that.',
+      'permission_required',
+      'Your role on this server does not allow that.',
     );
   }
   res.json({ ok: true, settings: currentSettings() });
 });
 
-app.get('/api/server/storage', authRequired, ownerOnly, (_req, res) => {
+app.get('/api/server/storage', authRequired, requirePermission('manageServer'), (_req, res) => {
   const storage = currentStorageCapacity({ includeBackupSize: true });
   if (!storage.available) {
     return apiError(
@@ -3408,7 +3429,7 @@ app.get('/api/server/storage', authRequired, ownerOnly, (_req, res) => {
 app.patch(
   '/api/server/settings',
   authRequired,
-  ownerOnly,
+  requirePermission('manageServer'),
   accountMutationRateLimit,
   (req, res) => {
   const current = getServerSettings(db);
@@ -3898,15 +3919,8 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
     layout: currentLayout(),
                        settings: currentSettings(),
                        voice: getVoiceState(),
-                       permissions: {
-                         isOwner: refreshedUser.role === 'owner',
-                         canManageServer: refreshedUser.role === 'owner',
-                         canManageChannels: refreshedUser.role === 'owner',
-                         canManageInvites: refreshedUser.role === 'owner',
-                         canManageBranding: refreshedUser.role === 'owner',
-                         canManageMedia: refreshedUser.role === 'owner',
-                       },
-                       bans: refreshedUser.role === 'owner' ? currentBans() : [],
+                       permissions: permissionsFor(refreshedUser),
+                       bans: hasPermission(refreshedUser, 'manageMembers') ? currentBans() : [],
   });
 });
 
@@ -3934,16 +3948,9 @@ app.get('/api/auth/me', authRequired, (req, res) => {
            channels: currentChannels(),
     layout: currentLayout(),
            settings: currentSettings(),
-           bans: req.auth.user.role === 'owner' ? currentBans() : [],
+           bans: hasPermission(req.auth.user, 'manageMembers') ? currentBans() : [],
            voice: getVoiceState(),
-           permissions: {
-             isOwner: user.role === 'owner',
-             canManageServer: user.role === 'owner',
-             canManageChannels: user.role === 'owner',
-             canManageInvites: user.role === 'owner',
-             canManageBranding: user.role === 'owner',
-             canManageMedia: user.role === 'owner',
-           },
+           permissions: permissionsFor(user),
   });
 });
 
@@ -7197,14 +7204,14 @@ app.delete(
   }
 
   const canDelete =
-    Number(existing.user_id) === Number(req.auth.user.id) || isOwner(req.auth.user);
+    Number(existing.user_id) === Number(req.auth.user.id) || hasPermission(req.auth.user, 'manageMessages');
 
   if (!canDelete) {
     return apiError(
       res,
       403,
       'message_delete_forbidden',
-      'You can only delete your own messages unless you are the owner.',
+      'You can only delete your own messages unless you manage messages here.',
     );
   }
 
@@ -7260,7 +7267,7 @@ app.get('/api/presence', authRequired, (_req, res) => {
 app.patch(
   '/api/admin/server',
   authRequired,
-  ownerOnly,
+  requirePermission('manageServer'),
   accountMutationRateLimit,
   (req, res) => {
   const current = getServerConfig(db);
@@ -7315,7 +7322,7 @@ app.patch(
 app.post(
   '/api/admin/server/:slot',
   authRequired,
-  ownerOnly,
+  requirePermission('manageServer'),
   uploadRateLimit,
   brandingUpload.single('file'),
          (req, res) => {
@@ -7374,7 +7381,7 @@ app.post(
 app.post(
   '/api/admin/channels',
   authRequired,
-  ownerOnly,
+  requirePermission('manageChannels'),
   accountMutationRateLimit,
   (req, res) => {
   const name = String(req.body?.name || '').trim();
@@ -7479,7 +7486,7 @@ app.post(
 app.patch(
   '/api/admin/channels/:channelId',
   authRequired,
-  ownerOnly,
+  requirePermission('manageChannels'),
   accountMutationRateLimit,
   (req, res) => {
   const channelId = Number(req.params.channelId);
@@ -7680,7 +7687,7 @@ app.patch(
 app.delete(
   '/api/admin/channels/:channelId',
   authRequired,
-  ownerOnly,
+  requirePermission('manageChannels'),
   accountMutationRateLimit,
   (req, res) => {
   const channelId = Number(req.params.channelId);
@@ -7764,7 +7771,7 @@ registerModerationRoutes({
   db,
   io,
   authRequired,
-  ownerOnly,
+  requirePermission,
   contentRateLimit: contentMutationRateLimit,
   accountRateLimit: accountMutationRateLimit,
   apiError,
@@ -7798,7 +7805,7 @@ registerChannelLayoutRoutes({
   app,
   db,
   authRequired,
-  ownerOnly,
+  managerOnly: requirePermission('manageChannels'),
   rateLimit: accountMutationRateLimit,
   apiError,
   onLayoutChanged: emitServerUpdated,
@@ -7831,7 +7838,7 @@ registerFileLibraryRoutes({
   storageRoot: sharedStorageRoot,
   incomingRoot: path.join(serverRoot, 'storage', 'incoming'),
   authRequired,
-  ownerOnly,
+  managerOnly: requirePermission('manageFiles'),
   settingsRateLimit: accountMutationRateLimit,
   contentRateLimit: contentMutationRateLimit,
   uploadRateLimit,
@@ -7847,7 +7854,7 @@ const djRuntime = registerDjRoutes({
   io,
   dataRoot: serverRoot,
   authRequired,
-  ownerOnly,
+  managerOnly: requirePermission('manageDj'),
   settingsRateLimit: accountMutationRateLimit,
   contentRateLimit: contentMutationRateLimit,
   lookupRateLimit: expensiveOperationRateLimit,
@@ -7863,7 +7870,8 @@ registerTtsRoutes({
   io,
   dataRoot: serverRoot,
   authRequired,
-  ownerOnly,
+  managerOnly: requirePermission('manageTts'),
+  canManage: (user) => hasPermission(user, 'manageTts'),
   settingsRateLimit: accountMutationRateLimit,
   contentRateLimit: ttsSpeakRateLimit,
   lookupRateLimit: expensiveOperationRateLimit,
@@ -7904,7 +7912,7 @@ registerCalendarRoutes({
   app,
   db,
   authRequired,
-  ownerOnly,
+  managerOnly: requirePermission('manageCalendar'),
   settingsRateLimit: accountMutationRateLimit,
   contentRateLimit: contentMutationRateLimit,
   requireDurableStorage,
@@ -8043,7 +8051,7 @@ registerBackendUpdateRoutes({
   apiError,
 });
 
-app.get('/api/admin/bans', authRequired, ownerOnly, (_req, res) => {
+app.get('/api/admin/bans', authRequired, requirePermission('manageMembers'), (_req, res) => {
   res.json({
     ok: true,
     bans: currentBans(),
@@ -8053,7 +8061,7 @@ app.get('/api/admin/bans', authRequired, ownerOnly, (_req, res) => {
 app.post(
   '/api/admin/bans',
   authRequired,
-  ownerOnly,
+  requirePermission('manageMembers'),
   accountMutationRateLimit,
   (req, res) => {
   const targetUserId = Number(req.body?.userId);
@@ -8099,6 +8107,14 @@ app.post(
       'The server owner cannot be banned.',
     );
   }
+  if (!outranks(req.auth.user, targetUser)) {
+    return apiError(
+      res,
+      403,
+      'cannot_ban_equal_role',
+      'Only the server owner can ban an admin.',
+    );
+  }
 
   const ban = createBan(db, {
     userId: targetUser.id,
@@ -8114,6 +8130,8 @@ app.post(
       canceledAt: ban.created_at,
     });
   })();
+  // A banned account loses its role and is a plain member if ever unbanned.
+  db.prepare("UPDATE users SET role = 'member' WHERE id = ?").run(targetUser.id);
   clearSessionsForUser(targetUser.id);
   disconnectUserSockets(targetUser.id, {
     reason: 'banned',
@@ -8133,7 +8151,7 @@ app.post(
 app.delete(
   '/api/admin/bans/:banId',
   authRequired,
-  ownerOnly,
+  requirePermission('manageMembers'),
   accountMutationRateLimit,
   (req, res) => {
   const banId = Number(req.params?.banId);
@@ -8164,6 +8182,76 @@ app.delete(
     ban: serializeBan(revoked),
     bans: currentBans(),
   });
+  },
+);
+
+// Roles. Everyone signed in may read the role list (names and what each role
+// can do); only the owner may change which role an account has.
+app.get('/api/roles', authRequired, (_req, res) => {
+  res.json({ ok: true, roles: describeRoles() });
+});
+
+app.patch(
+  '/api/admin/members/:userId/role',
+  authRequired,
+  ownerOnly,
+  accountMutationRateLimit,
+  (req, res) => {
+    const raw = String(req.params.userId || '');
+    const target = /^[0-9]{1,15}$/.test(raw)
+      ? db
+          .prepare('SELECT id, username, role FROM users WHERE id = ?')
+          .get(Number(raw))
+      : null;
+    if (!target) {
+      return apiError(
+        res,
+        404,
+        'user_not_found',
+        'That member could not be found.',
+      );
+    }
+    const role = String(req.body?.role || '').trim().toLowerCase();
+    if (!isAssignableRole(role)) {
+      return apiError(
+        res,
+        400,
+        'invalid_role',
+        'That role cannot be given to a member.',
+      );
+    }
+    if (target.role === 'owner') {
+      return apiError(
+        res,
+        403,
+        'cannot_change_owner_role',
+        'The server owner always stays the owner.',
+      );
+    }
+
+    if (target.role !== role) {
+      db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, target.id);
+      // Sockets keep the role they connected with, so bring this member's
+      // live connections up to date and tell their apps what they may do now.
+      const updated = { id: target.id, role };
+      for (const liveSocket of io.sockets.sockets.values()) {
+        if (Number(liveSocket.user?.id) !== Number(target.id)) continue;
+        liveSocket.user.role = role;
+        liveSocket.emit('permissions:update', {
+          role,
+          permissions: permissionsFor(updated),
+          bans: hasPermission(updated, 'manageMembers') ? currentBans() : [],
+        });
+      }
+      emitPresence();
+    }
+
+    return res.json({
+      ok: true,
+      userId: toId(target.id),
+      role,
+      members: getMemberList(),
+    });
   },
 );
 
@@ -8235,7 +8323,7 @@ io.on('connection', (socket) => {
               voiceState: getVoiceMediaStateForUser(socket.user.id),
               },
               members: getMemberList(),
-              bans: socket.user.role === 'owner' ? currentBans() : [],
+              bans: hasPermission(socket.user, 'manageMembers') ? currentBans() : [],
   });
 
   registerDjSocket(socket, djRuntime, db);
@@ -8288,10 +8376,11 @@ io.on('connection', (socket) => {
     }
 
     // Member limit: counts distinct other people already in the deck. The
-    // owner can always get in, and someone already inside (rejoining, or on
-    // a second device) is never locked out.
+    // owner and admins (anyone who manages channels) can always get in, and
+    // someone already inside (rejoining, or on a second device) is never
+    // locked out.
     const { userLimit } = storedVoiceSettings(channel.voice_settings);
-    if (userLimit > 0 && socket.user.role !== 'owner') {
+    if (userLimit > 0 && !hasPermission(socket.user, 'manageChannels')) {
       const occupants = new Set();
       for (const presence of socketPresence.values()) {
         if (Number(presence.voiceChannelId) === channelId) {

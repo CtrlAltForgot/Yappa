@@ -143,6 +143,9 @@ class RealtimeClient {
   /// The shared files or this account's access to them changed.
   final RealtimeLifecycleCallback? onFilesChanged;
 
+  /// This account's role on the server changed; carries its new permissions.
+  final void Function(Map<String, dynamic> permissions)? onPermissionsChanged;
+
   /// The DJ room changed: the song, votes, queue or listeners.
   final void Function(Map<String, dynamic> state)? onDjState;
 
@@ -205,6 +208,7 @@ class RealtimeClient {
     this.onHistoryRecoveryReady,
     this.onCalendarChanged,
     this.onFilesChanged,
+    this.onPermissionsChanged,
     this.onDjState,
     this.onDjNotice,
     this.onDjChanged,
@@ -471,6 +475,17 @@ class RealtimeClient {
 
     socket.on('calendar:changed', (_) {
       onCalendarChanged?.call();
+    });
+
+    socket.on('permissions:update', (payload) {
+      try {
+        final permissions = _asMap(payload)['permissions'];
+        if (permissions is Map) {
+          onPermissionsChanged?.call(Map<String, dynamic>.from(permissions));
+        }
+      } catch (error) {
+        onError('Failed to parse role update: $error');
+      }
     });
 
     socket.on('files:changed', (_) {

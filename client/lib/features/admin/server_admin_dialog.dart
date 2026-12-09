@@ -59,7 +59,7 @@ enum ServerAdminPage {
     hint: 'Admins and permissions',
     icon: Icons.shield_outlined,
     description:
-        'Give people roles, such as Admin, and choose what each role can do.',
+        'See everyone\'s role and choose who is an admin.',
   ),
   bans(
     group: 'People',
@@ -133,6 +133,9 @@ class ServerAdminPanel extends StatelessWidget {
   final VoidCallback onClose;
   final Widget Function(ServerAdminPage page) pageBuilder;
 
+  /// Server Updates is for the owner only; admins do not see the page.
+  final bool showUpdates;
+
   const ServerAdminPanel({
     super.key,
     required this.serverName,
@@ -140,6 +143,7 @@ class ServerAdminPanel extends StatelessWidget {
     required this.onSelect,
     required this.onClose,
     required this.pageBuilder,
+    this.showUpdates = true,
   });
 
   @override
@@ -150,14 +154,15 @@ class ServerAdminPanel extends StatelessWidget {
       icon: Icons.admin_panel_settings_outlined,
       pages: [
         for (final page in ServerAdminPage.values)
-          SettingsNavEntry(
-            id: page.name,
-            group: page.group,
-            label: page.label,
-            hint: page.hint,
-            icon: page.icon,
-            description: page.description,
-          ),
+          if (showUpdates || page != ServerAdminPage.updates)
+            SettingsNavEntry(
+              id: page.name,
+              group: page.group,
+              label: page.label,
+              hint: page.hint,
+              icon: page.icon,
+              description: page.description,
+            ),
       ],
       selectedId: selected.name,
       onSelect: (id) => onSelect(ServerAdminPage.values.byName(id)),
@@ -358,8 +363,14 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final showUpdates =
+        widget.appState.selectedServerPermissions.canManageUpdates;
+    if (!showUpdates && _selectedPage == ServerAdminPage.updates) {
+      _selectedPage = ServerAdminPage.branding;
+    }
     return ServerAdminPanel(
       serverName: widget.appState.selectedServer.name,
+      showUpdates: showUpdates,
       selected: _selectedPage,
       onSelect: (page) {
         _lastServerAdminPage = page;
@@ -378,7 +389,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
         appState: widget.appState,
       ),
       ServerAdminPage.members => MembersAdminSection(appState: widget.appState),
-      ServerAdminPage.roles => const RolesAdminSection(),
+      ServerAdminPage.roles => RolesAdminSection(appState: widget.appState),
       ServerAdminPage.bans => BansAdminSection(appState: widget.appState),
       ServerAdminPage.calendar => CalendarAdminSection(
         appState: widget.appState,

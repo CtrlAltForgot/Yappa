@@ -260,7 +260,7 @@ void main() {
         await send(tester, '/clear all');
         expect(chat.sent, isEmpty);
         expect(
-          find.text('Only the server owner can clear messages.'),
+          find.text('Only the owner and admins can clear messages.'),
           findsOneWidget,
         );
       });

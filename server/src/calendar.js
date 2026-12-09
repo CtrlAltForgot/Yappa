@@ -6,6 +6,8 @@
 // stored as calendar dates. The server does every time-zone conversion so the
 // desktop client needs no time-zone database.
 
+const { accessRole, hasPermission } = require('./roles');
+
 const CALENDAR_ROLES = Object.freeze(['owner', 'member']);
 const DEFAULT_VIEW_ROLES = Object.freeze(['owner', 'member']);
 const DEFAULT_EDIT_ROLES = Object.freeze(['owner']);
@@ -300,8 +302,9 @@ function readSettings(db) {
 }
 
 function accessFor(user, settings) {
-  const role = String(user?.role || '');
-  const owner = role === 'owner';
+  const role = accessRole(user);
+  // Managers of the calendar see and edit all of it whatever the lists say.
+  const owner = hasPermission(user, 'manageCalendar');
   const canView =
     settings.enabled && (owner || settings.viewRoles.includes(role));
   const canEdit =
@@ -868,7 +871,7 @@ function registerCalendarRoutes({
   app,
   db,
   authRequired,
-  ownerOnly,
+  managerOnly,
   settingsRateLimit,
   contentRateLimit,
   requireDurableStorage,
@@ -961,14 +964,14 @@ function registerCalendarRoutes({
     });
   });
 
-  app.get('/api/calendar/timezones', authRequired, ownerOnly, (_req, res) => {
+  app.get('/api/calendar/timezones', authRequired, managerOnly, (_req, res) => {
     res.json({ ok: true, timezones: listTimeZones() });
   });
 
   app.patch(
     '/api/calendar/settings',
     authRequired,
-    ownerOnly,
+    managerOnly,
     settingsRateLimit,
     (req, res) => {
       let settings;

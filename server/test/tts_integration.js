@@ -251,7 +251,7 @@ async function checkFlow() {
   const pass = (req, res, next) => next();
   const apiError = (res, status, code, message) => res.status(status).json({ ok: false, error: { code, message } });
   const runtime = tts.registerTtsRoutes({
-    app, db, io, dataRoot: path.relative(process.cwd(), path.join(testDir, 'data')), authRequired, ownerOnly,
+    app, db, io, dataRoot: path.relative(process.cwd(), path.join(testDir, 'data')), authRequired, managerOnly: ownerOnly,
     settingsRateLimit: pass, contentRateLimit: pass, lookupRateLimit: pass, downloadRateLimit: pass,
     apiError, voice, engine, encode: async () => null, fetchImpl, log: () => {},
   });

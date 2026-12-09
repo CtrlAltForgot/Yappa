@@ -102,6 +102,12 @@ key looks like `en_US-lessac-medium`.
 
 ## Settings and data
 
+Managing TTS (settings, voices, the not-read list) needs the `manageTts`
+permission from `roles.js`, which the owner and admins hold. Speaking and
+picking a voice are open to every member; per-role voice permissions are
+for stage 2.
+
+
 `tts_settings` (one row): `enabled` (default on), `announce_names`,
 `voice_choice`, `max_chars`, `default_voice`, `ignored_users_json`.
 `tts_voices`: one row per installed voice with its `enabled` switch.
