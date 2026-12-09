@@ -1408,7 +1408,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                 ),
         );
       } else if (index == 0 && visible.isNotEmpty) {
-        widgets.add(const SizedBox(height: 10));
+        widgets.add(const SizedBox(height: 8));
       }
 
       for (final item in visible) {
@@ -1500,7 +1500,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       }
 
       if (!collapsed) widgets.add(_sectionEndDropZone(sectionIndex));
-      widgets.add(const SizedBox(height: 6));
+      widgets.add(const SizedBox(height: 2));
     }
     return widgets;
   }
@@ -1749,7 +1749,7 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
         onTap: widget.onToggle,
         onSecondaryTapDown: widget.onSecondaryTapDown,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 14, 14, 6),
+          padding: const EdgeInsets.fromLTRB(8, 14, 10, 4),
           child: Row(
             children: [
               AnimatedRotation(
@@ -1821,7 +1821,7 @@ class _AppTileState extends State<_AppTile> {
         : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
     final foreground = widget.selected ? Colors.white : NewChatColors.textMuted;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovering = true),
@@ -1830,11 +1830,11 @@ class _AppTileState extends State<_AppTile> {
           onSecondaryTapDown: widget.onSecondaryTapDown,
           child: InkWell(
             onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(8),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(8),
                 color: background,
                 border: Border.all(
                   color: widget.selected
@@ -2050,7 +2050,7 @@ class _ChannelTileState extends State<_ChannelTile> {
         : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovering = true),
@@ -2059,11 +2059,11 @@ class _ChannelTileState extends State<_ChannelTile> {
           onSecondaryTapDown: widget.onSecondaryTapDown,
           child: InkWell(
             onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(8),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(8),
                 color: hoverColor,
                 border: Border.all(
                   color: widget.selected
@@ -2160,7 +2160,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
         : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovering = true),
@@ -2169,7 +2169,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
           onSecondaryTapDown: widget.onSecondaryTapDown,
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(8),
               color: hoverColor,
               border: Border.all(
                 color: widget.selected
@@ -2179,9 +2179,9 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
             ),
             child: InkWell(
               onTap: widget.onTap,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(8),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
                 child: Column(
                   children: [
                     Row(
@@ -2253,7 +2253,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                       ],
                     ),
                     if (showMembers) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 6),
                       Column(
                         children: [
                           for (final member in widget.members)
@@ -2284,14 +2284,14 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                                               )
                                         : null,
                                     child: Container(
-                                      margin: const EdgeInsets.only(top: 6),
+                                      margin: const EdgeInsets.only(top: 3),
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 9,
+                                        horizontal: 8,
+                                        vertical: 5,
                                       ),
                                       decoration: BoxDecoration(
                                         color: const Color(0xFF131923),
-                                        borderRadius: BorderRadius.circular(14),
+                                        borderRadius: BorderRadius.circular(8),
                                         border: Border.all(
                                           color: NewChatColors.outline,
                                         ),

@@ -1313,10 +1313,43 @@ class ApiClient {
     return _parseCalendarResponse(
       () => (json['events'] as List)
           .map(
-            (event) =>
-                CalendarEvent.fromJson(Map<String, dynamic>.from(event as Map)),
+            (event) => CalendarEvent.fromJson(
+              Map<String, dynamic>.from(event as Map),
+            ).resolvedAgainst(normalized),
           )
           .toList(growable: false),
+    );
+  }
+
+  /// Uploads a file for an event being written. Its id goes in the event's
+  /// `attachmentIds` when the event is saved.
+  Future<CalendarAttachment> uploadCalendarAttachment({
+    required String baseUrl,
+    required String token,
+    required File file,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final request =
+        http.MultipartRequest(
+            'POST',
+            Uri.parse('$normalized/api/calendar/attachments'),
+          )
+          ..headers['Accept'] = 'application/json'
+          ..headers['Authorization'] = 'Bearer $token'
+          ..files.add(
+            await http.MultipartFile.fromPath(
+              'file',
+              file.path,
+              filename: file.uri.pathSegments.isNotEmpty
+                  ? file.uri.pathSegments.last
+                  : 'upload.bin',
+            ),
+          );
+    final decoded = await _sendMultipartJson(request, failureLabel: 'Upload');
+    return _parseCalendarResponse(
+      () => CalendarAttachment.fromJson(
+        Map<String, dynamic>.from(decoded['attachment'] as Map),
+      ).resolvedAgainst(normalized),
     );
   }
 
@@ -1344,7 +1377,7 @@ class ApiClient {
     return _parseCalendarResponse(
       () => CalendarEvent.fromJson(
         Map<String, dynamic>.from(json['event'] as Map),
-      ),
+      ).resolvedAgainst(normalized),
     );
   }
 

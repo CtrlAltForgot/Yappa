@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Calendar events can be colour coded, carry up to ten pictures or files, and
+  have formatted details with bold, italics and links. Requires backend
+  schema 11.
+- Flipping calendar months now slides smoothly instead of flashing, and
+  nearby months load ahead of time.
+- Denser layout: shorter channel list rows, a tighter calendar, and the
+  calendar header now lines up with the member list heading.
+
 - `/clear` slash command for server owners (count, today, week, all, optional
   `@name`), right-click Kick and Ban in the member list, and a working Bans
   page with Unban.

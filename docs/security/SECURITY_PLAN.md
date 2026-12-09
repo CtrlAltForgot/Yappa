@@ -935,6 +935,26 @@ lists, reminders, links to channels or voice decks, per-event ownership,
 audit records, retention, export, and real multi-client validation. The list
 below remains the gate for a public release.
 
+Calendar colours, formatting and attachments, 2026-12-09 (schema 11): event
+colours (`#rrggbb` only) and formatted details are plaintext like the rest of
+calendar content. Details stay plain text on the server; the client renders a
+small markup (bold, italics, `[text](url)` and bare links) and opens only
+http, https and mailto links, in the system browser, so a stored
+`javascript:` or `file:` link is shown as text. Event files are stored
+unencrypted under `data/<server>/calendar-attachments/` (inside the backup
+boundary) and readable by the operator. Uploading requires calendar edit
+access and applies the chat attachment size limit, MIME allow-list, total
+storage limit (calendar files now count toward it, and chat uploads count
+calendar files), upload rate limit and durable-storage guard. A pending upload
+can be attached to an event only by the account that uploaded it, and is
+deleted after 24 hours if no event claims it; removing a file from an event or
+deleting the event deletes the file. Downloads use short-lived HMAC-signed
+links in their own signing context (`yappa-calendar-attachment-v1`), so a
+chat attachment link cannot be replayed for a calendar file; each download
+re-checks that the account still exists, is not banned and can still view the
+calendar, and is served with `nosniff`. Covered by
+`server/test/calendar_integration.js`.
+
 Channel layout, 2026-12-09 (schema 9): category names and the placement of
 apps in the channel list are plaintext server metadata, sent to every
 signed-in account with the channel list (like channel names). The calendar's

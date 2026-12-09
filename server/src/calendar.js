@@ -16,7 +16,11 @@ const MAX_STORED_EVENTS = 5000;
 const MAX_QUERY_RANGE_DAYS = 100;
 const MAX_QUERY_EVENTS = 1000;
 const MAX_EVENT_SPAN_DAYS = 366;
+const MAX_EVENT_ATTACHMENTS = 10;
+// Uploads that never made it onto an event are removed after this long.
+const ORPHAN_ATTACHMENT_MS = 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const EVENT_COLOR_PATTERN = /^#[0-9a-f]{6}$/;
 
 const formatterCache = new Map();
 
@@ -227,7 +231,51 @@ function createCalendarTables(db) {
 
   CREATE INDEX IF NOT EXISTS idx_calendar_events_range
     ON calendar_events (all_day, starts_at, ends_at);
+
+  -- Schema 11: files and pictures attached to events. A row with no event is
+  -- an upload waiting for its event to be saved.
+  CREATE TABLE IF NOT EXISTS calendar_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER,
+    uploader_user_id INTEGER,
+    kind TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    relative_path TEXT NOT NULL UNIQUE,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (event_id) REFERENCES calendar_events(id) ON DELETE SET NULL,
+    FOREIGN KEY (uploader_user_id) REFERENCES users(id) ON DELETE SET NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_calendar_attachments_event
+    ON calendar_attachments (event_id, position);
   `);
+
+  // Schema 11: an optional colour per event. Checked by structure so a
+  // database that reached a later number on a parallel branch still gets it.
+  const eventColumns = db
+    .prepare('PRAGMA table_info(calendar_events)')
+    .all()
+    .map((column) => column.name);
+  if (!eventColumns.includes('color')) {
+    db.exec(
+      "ALTER TABLE calendar_events ADD COLUMN color TEXT NOT NULL DEFAULT ''",
+    );
+  }
+}
+
+// Bytes held by calendar attachments, counted against the server's file
+// storage limit together with chat attachments.
+function calendarAttachmentBytes(db) {
+  return Number(
+    db
+      .prepare(
+        'SELECT COALESCE(SUM(size_bytes), 0) AS total FROM calendar_attachments',
+      )
+      .get().total || 0,
+  );
 }
 
 function readSettings(db) {
@@ -417,6 +465,34 @@ function normalizeEventInput(body, timeZone) {
     field: 'location',
   }).replace(/\s*\n\s*/g, ' ');
 
+  let color = '';
+  if (body?.color !== undefined && body?.color !== null && body?.color !== '') {
+    color = typeof body.color === 'string' ? body.color.trim().toLowerCase() : '';
+    if (!EVENT_COLOR_PATTERN.test(color)) {
+      throw calendarError(
+        400,
+        'invalid_event_color',
+        'Choose one of the event colours.',
+      );
+    }
+  }
+
+  let attachmentIds = null;
+  if (body?.attachmentIds !== undefined) {
+    if (
+      !Array.isArray(body.attachmentIds) ||
+      body.attachmentIds.length > MAX_EVENT_ATTACHMENTS ||
+      !body.attachmentIds.every((value) => /^[0-9]{1,15}$/.test(String(value)))
+    ) {
+      throw calendarError(
+        400,
+        'invalid_event_attachments',
+        `An event can have at most ${MAX_EVENT_ATTACHMENTS} files.`,
+      );
+    }
+    attachmentIds = [...new Set(body.attachmentIds.map((value) => Number(value)))];
+  }
+
   if (typeof body?.allDay !== 'boolean') {
     throw calendarError(
       400,
@@ -454,6 +530,8 @@ function normalizeEventInput(body, timeZone) {
       title,
       description,
       location,
+      color,
+      attachmentIds,
       allDay: true,
       startsAt: formatDate(start),
       endsAt: formatDate(end),
@@ -489,6 +567,8 @@ function normalizeEventInput(body, timeZone) {
     title,
     description,
     location,
+    color,
+    attachmentIds,
     allDay: false,
     startsAt: new Date(startMs).toISOString(),
     endsAt: new Date(endMs).toISOString(),
@@ -504,13 +584,47 @@ const EVENT_SELECT = `
     ON creators.id = calendar_events.created_by_user_id
 `;
 
-function serializeEvent(row, timeZone) {
+function serializeAttachment(row, viewerUserId, signUrl) {
+  return {
+    id: String(row.id),
+    kind: row.kind,
+    name: row.original_name,
+    mimeType: row.mime_type,
+    sizeBytes: Number(row.size_bytes),
+    url: signUrl ? signUrl(row.id, viewerUserId) : null,
+  };
+}
+
+function attachmentsByEvent(db, eventIds) {
+  const map = new Map();
+  if (eventIds.length === 0) return map;
+  const placeholders = eventIds.map(() => '?').join(', ');
+  const rows = db
+    .prepare(`
+      SELECT * FROM calendar_attachments
+      WHERE event_id IN (${placeholders})
+      ORDER BY event_id ASC, position ASC, id ASC
+    `)
+    .all(...eventIds);
+  for (const row of rows) {
+    const list = map.get(Number(row.event_id)) || [];
+    list.push(row);
+    map.set(Number(row.event_id), list);
+  }
+  return map;
+}
+
+function serializeEvent(row, timeZone, attachments = [], viewer = {}) {
   const allDay = Number(row.all_day) === 1;
   const base = {
     id: String(row.id),
     title: row.title,
     description: row.description,
     location: row.location,
+    color: row.color || '',
+    attachments: attachments.map((attachment) =>
+      serializeAttachment(attachment, viewer.userId, viewer.signUrl),
+    ),
     allDay,
     createdBy: row.created_by_user_id
       ? {
@@ -540,13 +654,20 @@ function serializeEvent(row, timeZone) {
   };
 }
 
-function getEvent(db, id, timeZone) {
+function getEvent(db, id, timeZone, viewer = {}) {
   const row = db.prepare(`${EVENT_SELECT} WHERE calendar_events.id = ?`).get(id);
-  return row ? serializeEvent(row, timeZone) : null;
+  if (!row) return null;
+  const attachments = attachmentsByEvent(db, [Number(row.id)]);
+  return serializeEvent(
+    row,
+    timeZone,
+    attachments.get(Number(row.id)) || [],
+    viewer,
+  );
 }
 
 // Events that touch the inclusive calendar-date range [from, to].
-function listEvents(db, { from, to, timeZone }) {
+function listEvents(db, { from, to, timeZone, viewer = {} }) {
   const fromDate = parseDate(from);
   const toDate = parseDate(to);
   if (!fromDate || !toDate) {
@@ -592,10 +713,74 @@ function listEvents(db, { from, to, timeZone }) {
       formatDate(fromDate),
       MAX_QUERY_EVENTS,
     );
-  return rows.map((row) => serializeEvent(row, timeZone));
+  const attachments = attachmentsByEvent(
+    db,
+    rows.map((row) => Number(row.id)),
+  );
+  return rows.map((row) =>
+    serializeEvent(row, timeZone, attachments.get(Number(row.id)) || [], viewer),
+  );
 }
 
-function createEvent(db, { input, userId, timeZone }) {
+// Points the event's attachments at exactly [attachmentIds], in that order.
+// New ones must be this account's own pending uploads. Returns the stored
+// paths of attachments that were taken off, for the caller to delete.
+function setEventAttachments(db, { eventId, attachmentIds, userId }) {
+  if (attachmentIds === null) return [];
+  const current = db
+    .prepare('SELECT * FROM calendar_attachments WHERE event_id = ?')
+    .all(eventId);
+  const currentIds = new Set(current.map((row) => Number(row.id)));
+  for (const id of attachmentIds) {
+    if (currentIds.has(id)) continue;
+    const pending = db
+      .prepare(`
+        SELECT id FROM calendar_attachments
+        WHERE id = ? AND event_id IS NULL AND uploader_user_id = ?
+      `)
+      .get(id, userId);
+    if (!pending) {
+      throw calendarError(
+        400,
+        'invalid_event_attachments',
+        'One of those files is no longer available. Attach it again.',
+      );
+    }
+  }
+  const link = db.prepare(`
+    UPDATE calendar_attachments SET event_id = ?, position = ? WHERE id = ?
+  `);
+  attachmentIds.forEach((id, index) => link.run(eventId, index, id));
+  const keep = new Set(attachmentIds);
+  const removed = current.filter((row) => !keep.has(Number(row.id)));
+  const drop = db.prepare('DELETE FROM calendar_attachments WHERE id = ?');
+  for (const row of removed) drop.run(row.id);
+  return removed.map((row) => row.relative_path);
+}
+
+function eventAttachmentPaths(db, eventId) {
+  return db
+    .prepare('SELECT relative_path FROM calendar_attachments WHERE event_id = ?')
+    .all(eventId)
+    .map((row) => row.relative_path);
+}
+
+// Pending uploads older than a day, and attachments whose event is gone.
+function takeOrphanedAttachments(db, now = Date.now()) {
+  const cutoff = new Date(now - ORPHAN_ATTACHMENT_MS).toISOString();
+  const rows = db
+    .prepare(`
+      SELECT id, relative_path FROM calendar_attachments
+      WHERE event_id IS NULL AND created_at < ?
+      LIMIT 500
+    `)
+    .all(cutoff);
+  const drop = db.prepare('DELETE FROM calendar_attachments WHERE id = ?');
+  for (const row of rows) drop.run(row.id);
+  return rows.map((row) => row.relative_path);
+}
+
+function createEvent(db, { input, userId, timeZone, viewer = {} }) {
   const total = db
     .prepare('SELECT COUNT(*) AS value FROM calendar_events')
     .get().value;
@@ -610,15 +795,16 @@ function createEvent(db, { input, userId, timeZone }) {
   const result = db
     .prepare(`
       INSERT INTO calendar_events (
-        title, description, location, all_day, starts_at, ends_at,
+        title, description, location, color, all_day, starts_at, ends_at,
         created_by_user_id, updated_by_user_id, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       input.title,
       input.description,
       input.location,
+      input.color || '',
       input.allDay ? 1 : 0,
       input.startsAt,
       input.endsAt,
@@ -627,14 +813,22 @@ function createEvent(db, { input, userId, timeZone }) {
       now,
       now,
     );
-  return getEvent(db, result.lastInsertRowid, timeZone);
+  const eventId = Number(result.lastInsertRowid);
+  setEventAttachments(db, {
+    eventId,
+    attachmentIds: input.attachmentIds,
+    userId,
+  });
+  return getEvent(db, eventId, timeZone, viewer);
 }
 
-function updateEvent(db, { id, input, userId, timeZone }) {
+// Returns the updated event and the stored paths of removed attachments, or
+// null when the event does not exist.
+function updateEvent(db, { id, input, userId, timeZone, viewer = {} }) {
   const result = db
     .prepare(`
       UPDATE calendar_events
-      SET title = ?, description = ?, location = ?, all_day = ?,
+      SET title = ?, description = ?, location = ?, color = ?, all_day = ?,
           starts_at = ?, ends_at = ?, updated_by_user_id = ?, updated_at = ?
       WHERE id = ?
     `)
@@ -642,6 +836,7 @@ function updateEvent(db, { id, input, userId, timeZone }) {
       input.title,
       input.description,
       input.location,
+      input.color || '',
       input.allDay ? 1 : 0,
       input.startsAt,
       input.endsAt,
@@ -650,11 +845,22 @@ function updateEvent(db, { id, input, userId, timeZone }) {
       id,
     );
   if (result.changes === 0) return null;
-  return getEvent(db, id, timeZone);
+  const removedPaths = setEventAttachments(db, {
+    eventId: id,
+    attachmentIds: input.attachmentIds,
+    userId,
+  });
+  return { event: getEvent(db, id, timeZone, viewer), removedPaths };
 }
 
+// Returns the stored paths of the event's attachments, or null when the event
+// does not exist.
 function deleteEvent(db, id) {
-  return db.prepare('DELETE FROM calendar_events WHERE id = ?').run(id).changes > 0;
+  const paths = eventAttachmentPaths(db, id);
+  db.prepare('DELETE FROM calendar_attachments WHERE event_id = ?').run(id);
+  const deleted =
+    db.prepare('DELETE FROM calendar_events WHERE id = ?').run(id).changes > 0;
+  return deleted ? paths : null;
 }
 
 // Registers the calendar HTTP API on an Express app.
@@ -668,7 +874,38 @@ function registerCalendarRoutes({
   requireDurableStorage,
   apiError,
   notifyCalendarChanged,
+  attachments,
 }) {
+  const fs = require('fs');
+  const path = require('path');
+
+  function removeStoredFiles(relativePaths) {
+    if (!attachments) return;
+    const root = path.resolve(attachments.root);
+    for (const relativePath of relativePaths) {
+      const absolute = path.resolve(attachments.dataRoot, relativePath);
+      if (!absolute.startsWith(`${root}${path.sep}`)) continue;
+      fs.unlink(absolute, () => {});
+    }
+  }
+
+  function viewerFor(req) {
+    return { userId: req.auth.user.id, signUrl: attachments?.sign };
+  }
+
+  if (attachments) {
+    const sweep = () => {
+      try {
+        removeStoredFiles(takeOrphanedAttachments(db));
+      } catch {
+        // Retried on the next sweep.
+      }
+    };
+    const timer = setInterval(sweep, 60 * 60 * 1000);
+    timer.unref?.();
+    setImmediate(sweep);
+  }
+
   function fail(res, error) {
     if (error?.calendar) {
       return apiError(
@@ -758,6 +995,7 @@ function registerCalendarRoutes({
           from: String(req.query.from || ''),
           to: String(req.query.to || ''),
           timeZone: req.calendar.timezone,
+          viewer: viewerFor(req),
         });
         return res.json({
           ok: true,
@@ -778,11 +1016,15 @@ function registerCalendarRoutes({
     (req, res) => {
       if (!requireDurableStorage(req, res)) return undefined;
       try {
-        const event = createEvent(db, {
-          input: normalizeEventInput(req.body, req.calendar.timezone),
-          userId: req.auth.user.id,
-          timeZone: req.calendar.timezone,
-        });
+        const input = normalizeEventInput(req.body, req.calendar.timezone);
+        const event = db.transaction(() =>
+          createEvent(db, {
+            input,
+            userId: req.auth.user.id,
+            timeZone: req.calendar.timezone,
+            viewer: viewerFor(req),
+          }),
+        )();
         notifyCalendarChanged({ everyone: false });
         return res.status(201).json({ ok: true, event });
       } catch (error) {
@@ -801,13 +1043,17 @@ function registerCalendarRoutes({
       if (id === null) return undefined;
       if (!requireDurableStorage(req, res)) return undefined;
       try {
-        const event = updateEvent(db, {
-          id,
-          input: normalizeEventInput(req.body, req.calendar.timezone),
-          userId: req.auth.user.id,
-          timeZone: req.calendar.timezone,
-        });
-        if (!event) {
+        const input = normalizeEventInput(req.body, req.calendar.timezone);
+        const updated = db.transaction(() =>
+          updateEvent(db, {
+            id,
+            input,
+            userId: req.auth.user.id,
+            timeZone: req.calendar.timezone,
+            viewer: viewerFor(req),
+          }),
+        )();
+        if (!updated) {
           return apiError(
             res,
             404,
@@ -815,8 +1061,9 @@ function registerCalendarRoutes({
             'That event could not be found.',
           );
         }
+        removeStoredFiles(updated.removedPaths);
         notifyCalendarChanged({ everyone: false });
-        return res.json({ ok: true, event });
+        return res.json({ ok: true, event: updated.event });
       } catch (error) {
         return fail(res, error);
       }
@@ -831,7 +1078,8 @@ function registerCalendarRoutes({
     (req, res) => {
       const id = parseEventId(req, res);
       if (id === null) return undefined;
-      if (!deleteEvent(db, id)) {
+      const removedPaths = db.transaction(() => deleteEvent(db, id))();
+      if (removedPaths === null) {
         return apiError(
           res,
           404,
@@ -839,14 +1087,146 @@ function registerCalendarRoutes({
           'That event could not be found.',
         );
       }
+      removeStoredFiles(removedPaths);
       notifyCalendarChanged({ everyone: false });
       return res.json({ ok: true });
+    },
+  );
+
+  if (!attachments) return;
+
+  // Uploads a file for an event that is being written. It stays pending until
+  // an event is saved with its id, and is removed after a day otherwise.
+  app.post(
+    '/api/calendar/attachments',
+    authRequired,
+    requireAccess('edit'),
+    attachments.uploadRateLimit,
+    attachments.upload,
+    (req, res) => {
+      const uploadedFile = req.file;
+      if (!uploadedFile) {
+        return apiError(res, 400, 'missing_file', 'No file was uploaded.');
+      }
+      const discard = () => fs.unlink(uploadedFile.path, () => {});
+      if (!requireDurableStorage(req, res, { uploadedFile, incomingBytes: 0 })) {
+        return undefined;
+      }
+      let checked;
+      try {
+        checked = attachments.validateUpload(uploadedFile, {
+          storedBytes: calendarAttachmentBytes(db),
+        });
+      } catch (error) {
+        discard();
+        return fail(res, error);
+      }
+      const relativePath = path.relative(attachments.dataRoot, uploadedFile.path);
+      let row;
+      try {
+        const name = [...String(uploadedFile.originalname || 'file')]
+          .filter((char) => char >= ' ' && char !== '\u007f')
+          .join('')
+          .slice(0, 200) || 'file';
+        const result = db
+          .prepare(`
+            INSERT INTO calendar_attachments (
+              event_id, uploader_user_id, kind, original_name, relative_path,
+              mime_type, size_bytes, position, created_at
+            )
+            VALUES (NULL, ?, ?, ?, ?, ?, ?, 0, ?)
+          `)
+          .run(
+            req.auth.user.id,
+            checked.kind,
+            name,
+            relativePath,
+            checked.mimeType,
+            uploadedFile.size,
+            new Date().toISOString(),
+          );
+        row = db
+          .prepare('SELECT * FROM calendar_attachments WHERE id = ?')
+          .get(result.lastInsertRowid);
+      } catch (error) {
+        discard();
+        throw error;
+      }
+      return res.status(201).json({
+        ok: true,
+        attachment: serializeAttachment(row, req.auth.user.id, attachments.sign),
+      });
+    },
+  );
+
+  // Serves an attachment through a short-lived signed link, so images can be
+  // loaded without the session token. The account behind the link must still
+  // be able to view the calendar.
+  app.get(
+    '/api/calendar/attachments/:attachmentId/content',
+    attachments.downloadRateLimit,
+    (req, res) => {
+      const denied = () =>
+        apiError(
+          res,
+          403,
+          'attachment_access_denied',
+          'This attachment is not available to that account.',
+        );
+      const raw = String(req.params.attachmentId || '');
+      if (!/^[0-9]{1,15}$/.test(raw)) return denied();
+      const attachmentId = Number(raw);
+      const userId = Number(req.query.user);
+      const expires = Number(req.query.expires);
+      if (
+        !attachments.verifyGrant({
+          attachmentId,
+          userId,
+          expires,
+          signature: String(req.query.signature || ''),
+        })
+      ) {
+        return denied();
+      }
+      const user = attachments.activeUser(userId);
+      if (!user || !accessFor(user, readSettings(db)).canView) {
+        return denied();
+      }
+      const row = db
+        .prepare('SELECT * FROM calendar_attachments WHERE id = ?')
+        .get(attachmentId);
+      if (
+        !row ||
+        (row.event_id === null && Number(row.uploader_user_id) !== userId)
+      ) {
+        return apiError(res, 404, 'attachment_not_found', 'Attachment not found.');
+      }
+      const root = path.resolve(attachments.root);
+      const absolute = path.resolve(attachments.dataRoot, row.relative_path);
+      if (!absolute.startsWith(`${root}${path.sep}`)) return denied();
+      res.setHeader('Content-Type', row.mime_type);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Disposition',
+        `inline; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
+      );
+      res.setHeader(
+        'Cache-Control',
+        `private, max-age=${Math.max(
+          0,
+          Math.min(3600, expires - Math.floor(Date.now() / 1000)),
+        )}`,
+      );
+      return res.sendFile(absolute);
     },
   );
 }
 
 module.exports = {
   CALENDAR_ROLES,
+  MAX_EVENT_ATTACHMENTS,
+  calendarAttachmentBytes,
+  takeOrphanedAttachments,
   MAX_QUERY_RANGE_DAYS,
   accessFor,
   createCalendarTables,

@@ -127,6 +127,210 @@ function checkMigrationFromSchema6() {
   }
 }
 
+// A schema 10 database gains event colours and the attachment table and keeps
+// its events.
+function checkMigrationFromSchema10() {
+  const migrationPath = path.join(testDir, 'schema10.db');
+  const defaults = {
+    serverName: 'Migration test',
+    serverDescription: 'Schema 10 fixture',
+  };
+  let db = createDb(migrationPath, defaults);
+  const now = new Date().toISOString();
+  db.exec(`
+    DROP TABLE calendar_attachments;
+    ALTER TABLE calendar_events DROP COLUMN color;
+    DELETE FROM schema_migrations WHERE version >= 11;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (10, '2026-12-09T00:00:00.000Z');
+  `);
+  db.prepare(`
+    INSERT INTO calendar_events (
+      title, all_day, starts_at, ends_at, created_at, updated_at
+    ) VALUES ('Old event', 1, '2026-12-01', '2026-12-01', ?, ?)
+  `).run(now, now);
+  db.close();
+
+  db = createDb(migrationPath, defaults);
+  try {
+    assert.equal(
+      db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
+        .value,
+      CURRENT_SCHEMA_VERSION,
+    );
+    const row = db.prepare('SELECT title, color FROM calendar_events').get();
+    assert.deepEqual({ ...row }, { title: 'Old event', color: '' });
+    assert.equal(
+      db.prepare('SELECT COUNT(*) AS value FROM calendar_attachments').get()
+        .value,
+      0,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+async function upload(who, name, type, content) {
+  const form = new FormData();
+  form.append('file', new Blob([content], { type }), name);
+  const headers = {};
+  if (who?.token) headers.Authorization = `Bearer ${who.token}`;
+  const response = await fetch(`${baseUrl}/api/calendar/attachments`, {
+    method: 'POST',
+    headers,
+    body: form,
+  });
+  let json = {};
+  try {
+    json = await response.json();
+  } catch (_) {
+    // Some error responses have no JSON body.
+  }
+  return { status: response.status, json };
+}
+
+function storedCalendarFiles() {
+  const roots = fs
+    .readdirSync(testDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory());
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (full.includes(`${path.sep}calendar-attachments${path.sep}`)) {
+        files.push(full);
+      }
+    }
+  };
+  for (const root of roots) walk(path.join(testDir, root.name));
+  return files.sort();
+}
+
+// Colours, linked details and attached files. Members can edit at this point.
+async function checkColorsAndAttachments(owner, member, range) {
+  const base = {
+    title: 'Movie night',
+    description: 'Tickets: [here](https://example.com/tickets) **bring cash**',
+    allDay: true,
+    start: '2026-12-18',
+    end: '2026-12-18',
+  };
+  for (const color of ['red', '#12345', '#GGGGGG', 7, '#1234567']) {
+    const bad = await call(owner, 'POST', '/api/calendar/events', {
+      ...base,
+      color,
+    });
+    assert.equal(bad.status, 400, String(color));
+    assert.equal(bad.json.error.code, 'invalid_event_color');
+  }
+
+  // Uploads need a signed-in account that can edit the calendar.
+  assert.equal((await upload(null, 'a.txt', 'text/plain', 'x')).status, 401);
+  const image = await upload(owner, 'poster.png', 'image/png', 'not-really-a-png');
+  assert.equal(image.status, 201);
+  assert.equal(image.json.attachment.kind, 'image');
+  assert.equal(image.json.attachment.name, 'poster.png');
+  assert.match(
+    image.json.attachment.url,
+    /^\/api\/calendar\/attachments\/\d+\/content\?/,
+  );
+  const notes = await upload(member, 'notes.txt', 'text/plain', 'Seats 4-7');
+  assert.equal(notes.status, 201);
+  const blocked = await upload(owner, 'run.exe', 'application/x-msdownload', 'MZ');
+  assert.equal(blocked.status, 400);
+  assert.equal(blocked.json.error.code, 'attachment_type_not_allowed');
+
+  // A pending upload can be fetched only by the account that uploaded it.
+  const pendingAsOwner = await fetch(`${baseUrl}${image.json.attachment.url}`);
+  assert.equal(pendingAsOwner.status, 200);
+  assert.equal(await pendingAsOwner.text(), 'not-really-a-png');
+  const forged = image.json.attachment.url.replace(/signature=[^&]+/, `signature=${'A'.repeat(43)}`);
+  assert.equal((await fetch(`${baseUrl}${forged}`)).status, 403);
+
+  // Someone else's pending upload cannot be attached.
+  const stolen = await call(owner, 'POST', '/api/calendar/events', {
+    ...base,
+    attachmentIds: [notes.json.attachment.id],
+  });
+  assert.equal(stolen.status, 400);
+  assert.equal(stolen.json.error.code, 'invalid_event_attachments');
+  const tooMany = await call(owner, 'POST', '/api/calendar/events', {
+    ...base,
+    attachmentIds: Array.from({ length: 11 }, (_, index) => String(index + 1)),
+  });
+  assert.equal(tooMany.status, 400);
+
+  const created = await call(owner, 'POST', '/api/calendar/events', {
+    ...base,
+    color: '#3B82F6',
+    attachmentIds: [image.json.attachment.id],
+  });
+  assert.equal(created.status, 201);
+  const event = created.json.event;
+  assert.equal(event.color, '#3b82f6');
+  assert.equal(event.description, base.description);
+  assert.deepEqual(
+    event.attachments.map((item) => item.name),
+    ['poster.png'],
+  );
+
+  // Members read the colour and fetch the file through their own link.
+  const listed = await call(member, 'GET', range);
+  const seen = listed.json.events.find((item) => item.id === event.id);
+  assert.equal(seen.color, '#3b82f6');
+  assert.equal(seen.attachments.length, 1);
+  assert.match(seen.attachments[0].url, new RegExp(`user=${'\\d+'}`));
+  const memberFetch = await fetch(`${baseUrl}${seen.attachments[0].url}`);
+  assert.equal(memberFetch.status, 200);
+  assert.equal(memberFetch.headers.get('x-content-type-options'), 'nosniff');
+
+  // Editing replaces the list: the member swaps the poster for their notes.
+  const posterUrl = seen.attachments[0].url;
+  assert.equal(storedCalendarFiles().length, 2);
+  const edited = await call(member, 'PATCH', `/api/calendar/events/${event.id}`, {
+    ...base,
+    color: '',
+    attachmentIds: [notes.json.attachment.id],
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.json.event.color, '');
+  assert.deepEqual(
+    edited.json.event.attachments.map((item) => item.name),
+    ['notes.txt'],
+  );
+  await settle();
+  assert.equal(storedCalendarFiles().length, 1);
+  assert.equal((await fetch(`${baseUrl}${posterUrl}`)).status, 404);
+
+  // Leaving attachmentIds out keeps the files as they are.
+  const kept = await call(owner, 'PATCH', `/api/calendar/events/${event.id}`, {
+    ...base,
+    title: 'Movie night!',
+  });
+  assert.equal(kept.json.event.attachments.length, 1);
+
+  // Hiding the calendar from members also stops their links working.
+  const notesUrl = (await call(member, 'GET', range)).json.events.find(
+    (item) => item.id === event.id,
+  ).attachments[0].url;
+  await call(owner, 'PATCH', '/api/calendar/settings', { viewRoles: ['owner'] });
+  assert.equal((await fetch(`${baseUrl}${notesUrl}`)).status, 403);
+  assert.equal((await upload(member, 'b.txt', 'text/plain', 'x')).status, 403);
+  await call(owner, 'PATCH', '/api/calendar/settings', {
+    viewRoles: ['owner', 'member'],
+  });
+
+  // Deleting the event deletes its files.
+  assert.equal(
+    (await call(owner, 'DELETE', `/api/calendar/events/${event.id}`)).status,
+    200,
+  );
+  await settle();
+  assert.deepEqual(storedCalendarFiles(), []);
+  assert.equal((await fetch(`${baseUrl}${notesUrl}`)).status, 404);
+}
+
 function identity(username) {
   const mediaKeyPair = crypto.generateKeyPairSync('x25519');
   return {
@@ -266,6 +470,7 @@ function settle() {
 async function run() {
   checkTimeZoneMath();
   checkMigrationFromSchema6();
+  checkMigrationFromSchema10();
   await waitForServer();
 
   const owner = identity('calowner');
@@ -488,6 +693,8 @@ async function run() {
       .status,
     200,
   );
+
+  await checkColorsAndAttachments(owner, member, range);
 
   // Changing the time zone moves wall-clock times, not the instants.
   await call(owner, 'PATCH', '/api/calendar/settings', {
