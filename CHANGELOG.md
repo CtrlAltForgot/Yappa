@@ -6,8 +6,8 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
-- Yappa has a new app icon: a white "Y" with a speech bubble on a black
-  circle. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
+- Yappa has a new app icon: a black circle with a server, a person and the
+  "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS
   app and the web build. The wordmark in the app's header is unchanged.
 - Updates: Yappa now looks for a new release every 5 minutes while it runs,
