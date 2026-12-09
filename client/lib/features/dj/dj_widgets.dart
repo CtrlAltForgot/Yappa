@@ -111,7 +111,7 @@ class _DjProgressState extends State<DjProgress> {
         (current.durationMs <= 0
             ? 0.0
             : (position.inMilliseconds / current.durationMs).clamp(0.0, 1.0));
-    Widget bar = ClipRRect(
+    final track = ClipRRect(
       borderRadius: BorderRadius.circular(4),
       child: LinearProgressIndicator(
         value: fraction,
@@ -120,6 +120,10 @@ class _DjProgressState extends State<DjProgress> {
         valueColor: AlwaysStoppedAnimation(NewChatColors.accentGlow),
       ),
     );
+    // `track` stays the plain bar. The seek wrapper below must wrap that and
+    // never `bar` itself: its builder runs later, when `bar` already names
+    // the wrapper, which would nest it inside itself without end.
+    Widget bar = track;
     final onSeek = widget.onSeek;
     if (onSeek != null && !widget.compact && current.durationMs > 0) {
       double at(Offset local, double width) =>
@@ -146,7 +150,7 @@ class _DjProgressState extends State<DjProgress> {
               },
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: bar,
+                child: track,
               ),
             ),
           );

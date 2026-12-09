@@ -11,6 +11,8 @@ import 'package:yappa/data/dj_controller.dart';
 import 'package:yappa/data/spotify_import.dart';
 import 'package:yappa/features/dj/dj_mini_player.dart';
 import 'package:yappa/features/dj/dj_spotify_setup.dart';
+import 'package:yappa/features/dj/dj_widgets.dart';
+import 'package:yappa/features/dj/server_dj_view.dart';
 import 'package:yappa/models/channel_layout_model.dart';
 import 'package:yappa/models/dj_model.dart';
 
@@ -183,6 +185,113 @@ void main() {
       ),
     );
     expect(find.text('Super Soakers'), findsNothing);
+  });
+
+  // Release .18 froze and closed the app as soon as an owner opened the DJ
+  // with a song playing: the seek bar wrapped itself. These render the
+  // owner's view for real so a layout bug like that fails here first.
+  testWidgets('the owner seek bar renders, and a click or drag seeks', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = ApiClient(
+      clientFactory: (_) =>
+          MockClient((request) async => _json({'ok': false}, 404)),
+    );
+    final controller = DjController(api: api);
+    addTearDown(controller.dispose);
+    controller.debugSetInfo(
+      const ServerDj(
+        enabled: true,
+        canManage: true,
+        canView: true,
+        canQueue: true,
+      ),
+      room: DjRoomState.fromJson(_state()),
+    );
+    final seeks = <Duration>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: DjProgress(controller: controller, onSeek: seeks.add),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    final bar = find.byKey(const ValueKey('dj-seek-bar'));
+    expect(bar, findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.tapAt(tester.getCenter(bar));
+    await tester.pump();
+    expect(seeks.single.inMilliseconds, closeTo(113000, 1500));
+    await tester.dragFrom(tester.getCenter(bar), const Offset(100, 0));
+    await tester.pump();
+    expect(seeks.length, 2);
+    expect(seeks.last.inMilliseconds, closeTo(169500, 3000));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the whole DJ view renders for owners and members', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = ApiClient(
+      clientFactory: (_) =>
+          MockClient((request) async => _json({'ok': false}, 404)),
+    );
+    for (final size in const [Size(1400, 900), Size(520, 700)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final owner in [true, false]) {
+        for (final playing in [true, false]) {
+          final controller = DjController(api: api);
+          final state = _state();
+          if (!playing) state.remove('current');
+          controller.debugSetInfo(
+            ServerDj(
+              enabled: true,
+              canManage: owner,
+              canView: true,
+              canQueue: true,
+            ),
+            room: DjRoomState.fromJson(state),
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: ServerDjView.forController(
+                  key: UniqueKey(),
+                  controller: controller,
+                  currentUserId: '1',
+                ),
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'owner=$owner playing=$playing size=$size',
+          );
+          expect(
+            find.byKey(const ValueKey('dj-seek-bar')),
+            owner && playing ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.text('Super Soakers'),
+            playing ? findsOneWidget : findsNothing,
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          controller.dispose();
+        }
+      }
+    }
   });
 
   test('room state counts the whole queue and settings carry Spotify', () {
