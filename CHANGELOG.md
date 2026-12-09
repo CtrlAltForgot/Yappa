@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ: fixed the app freezing and closing ("Stack Overflow") when a server
+  owner opened the DJ while a song was showing. The click-and-drag seek bar
+  added in the previous build nested itself inside itself without end. Tests
+  now render the whole DJ view as an owner and as a member, playing and
+  idle, wide and narrow.
 - DJ: fixed songs never playing ("Downloading the song from the server…"
   forever). On the default install the server's data path is relative, and
   the song file endpoint refused relative paths, so every download failed.

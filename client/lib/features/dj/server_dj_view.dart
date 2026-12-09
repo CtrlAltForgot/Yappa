@@ -14,9 +14,23 @@ import 'dj_widgets.dart';
 /// sidebar: what everyone is hearing, likes, dislikes and voteskip, a search
 /// and request bar, the queue, server playlists and recent history.
 class ServerDjView extends StatefulWidget {
-  final AppState appState;
+  final AppState? appState;
 
-  const ServerDjView({super.key, required this.appState});
+  /// The room to show without a whole [AppState], so tests can render every
+  /// state of the view (owner controls included) before a release.
+  final DjController? controller;
+  final String? currentUserId;
+
+  const ServerDjView({super.key, required AppState this.appState})
+    : controller = null,
+      currentUserId = null;
+
+  @visibleForTesting
+  const ServerDjView.forController({
+    super.key,
+    required DjController this.controller,
+    this.currentUserId,
+  }) : appState = null;
 
   @override
   State<ServerDjView> createState() => _ServerDjViewState();
@@ -32,8 +46,9 @@ class _ServerDjViewState extends State<ServerDjView> {
   bool _popularLoading = false;
   bool _popularWanted = true;
 
-  DjController get _dj => widget.appState.dj;
-  String? get _me => widget.appState.currentUserIdForSelectedServer;
+  DjController get _dj => widget.controller ?? widget.appState!.dj;
+  String? get _me =>
+      widget.currentUserId ?? widget.appState?.currentUserIdForSelectedServer;
 
   @override
   void initState() {
