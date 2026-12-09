@@ -29,20 +29,41 @@ GitHub attestations replace platform signing or independent security review.
 
 ## Publishing a pretest
 
-1. Run the manual `Build Yappa Linux` and `Build Yappa Windows` workflows on
-   the exact commit and wait for both to succeed.
-2. Either push a pretest tag for that same commit (for example
-   `v0.1.0-dev.20261208`), or run `Publish Pretest Release` manually with a
-   new tag name and that commit; the manual run creates the tag.
-   Each build workflow runs two jobs in parallel, `validate` (the shared
-   client gate and install contract) and `build` (package, evidence,
-   attestation). The run only counts as successful when both pass. Runs are
-   grouped by commit, so builds of different commits never wait for each
-   other; the Flutter SDK and the validation Cargo build are cached.
-3. The `Publish Pretest Release` workflow downloads those two runs' artifacts,
-   verifies their recorded SHA-256 checksums, and creates a GitHub prerelease
-   with the packages and their evidence files. It never rebuilds and never
-   marks the release as stable or latest. It fails if either build is missing.
+Everyday pretests are **Linux-only**. The Windows build is slow and is only
+made for milestone releases, when the project owner asks for one.
+
+Everyday (Linux-only) pretest:
+
+1. Run the manual `Build Yappa Linux` workflow on the exact commit and wait
+   for it to succeed. Do not run `Build Yappa Windows`.
+2. Run `Publish Pretest Release` manually with a new tag name and that commit,
+   leaving `windows` unticked; the run creates the tag.
+
+Milestone (Linux + Windows) release:
+
+1. Run both `Build Yappa Linux` and `Build Yappa Windows` on the exact commit
+   and wait for both to succeed.
+2. Run `Publish Pretest Release` manually with a new tag, that commit, and
+   `windows` ticked. It fails if the Windows build is missing.
+
+Pushing a pretest tag instead of running the workflow manually publishes the
+Linux build, plus the Windows build if a successful one exists for that commit.
+
+Each build workflow runs two jobs in parallel, `validate` (the shared client
+gate and install contract) and `build` (package, evidence, attestation). The
+run only counts as successful when both pass. Runs are grouped by commit, so
+builds of different commits never wait for each other; the Flutter SDK and the
+validation Cargo build are cached.
+
+The publisher downloads the build runs' artifacts, verifies their recorded
+SHA-256 checksums, and creates a GitHub prerelease with the packages and their
+evidence files. It never rebuilds and never marks the release as stable or
+latest.
+
+The in-app updater only offers a release that carries a package for the
+running platform, so Windows clients ignore Linux-only pretests and stay on
+the newest milestone release until the next one. The backend updater installs
+from the release's source commit and is unaffected.
 
 The production `Public Release Gate` also runs for every `v*` tag and is
 expected to reject development tags; that rejection does not affect a pretest.

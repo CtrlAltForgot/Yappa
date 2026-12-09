@@ -2,7 +2,9 @@
 
 Yappa publishes unsigned pre-alpha test builds through
 [GitHub Releases](https://github.com/CtrlAltForgot/Yappa/releases). Current
-public pretest artifacts target Linux x64 and Windows x64. Review the release
+public pretest artifacts target Linux x64 and Windows x64. Most pretests carry
+only the Linux package; Windows packages ship with milestone releases, and
+the in-app updater on Windows waits for those. Review the release
 notes, checksum/evidence files, [project status](../PROJECT_STATUS.md), and
 [known limitations](../KNOWN_LIMITATIONS.md) before using a build.
 
