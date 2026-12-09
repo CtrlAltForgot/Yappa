@@ -82,6 +82,7 @@ try {
     'yappa-server-0.1.0-dev/recover-yappa.sh',
     'yappa-server-0.1.0-dev/verify-yappa-install.sh',
     'yappa-server-0.1.0-dev/docker-compose.yml',
+    'yappa-server-0.1.0-dev/src/calendar.js',
     'yappa-server-0.1.0-dev/src/server.js',
     'yappa-server-0.1.0-dev/src/storage-capacity.js',
     'yappa-server-0.1.0-dev/src/verify-server-identity.js',

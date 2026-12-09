@@ -16,6 +16,11 @@ const mime = require('mime-types');
 const { Server } = require('socket.io');
 const { createPinnedLookup } = require('./safe-preview-lookup');
 const { readStorageCapacity } = require('./storage-capacity');
+const {
+  accessFor: calendarAccessFor,
+  readSettings: readCalendarSettings,
+  registerCalendarRoutes,
+} = require('./calendar');
 const nacl = require('tweetnacl');
 const { AccessToken } = require('livekit-server-sdk');
 const {
@@ -7385,6 +7390,35 @@ app.delete(
   });
   },
 );
+
+// Tells connected clients to refetch the calendar. The signal carries no
+// calendar content. Event changes reach only accounts that may view the
+// calendar; settings changes reach everyone because they can grant or remove
+// that access.
+function notifyCalendarChanged({ everyone }) {
+  const settings = readCalendarSettings(db);
+  const roleLookup = db.prepare('SELECT role FROM users WHERE id = ?');
+  for (const liveSocket of io.sockets.sockets.values()) {
+    if (!liveSocket.user) continue;
+    if (!everyone) {
+      const account = roleLookup.get(liveSocket.user.id);
+      if (!account || !calendarAccessFor(account, settings).canView) continue;
+    }
+    liveSocket.emit('calendar:changed', {});
+  }
+}
+
+registerCalendarRoutes({
+  app,
+  db,
+  authRequired,
+  ownerOnly,
+  settingsRateLimit: accountMutationRateLimit,
+  contentRateLimit: contentMutationRateLimit,
+  requireDurableStorage,
+  apiError,
+  notifyCalendarChanged,
+});
 
 app.get('/api/admin/bans', authRequired, ownerOnly, (_req, res) => {
   res.json({

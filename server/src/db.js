@@ -2,8 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
+const { createCalendarTables } = require('./calendar');
 
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 7;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -369,6 +370,9 @@ function createBaseTables(db) {
     FOREIGN KEY (uploader_device_id) REFERENCES media_devices(id)
   );
   `);
+
+  // Schema 7: the optional server calendar.
+  createCalendarTables(db);
 }
 
 function runMigrations(db) {
