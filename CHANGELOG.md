@@ -10,6 +10,11 @@ a complete semantic-versioning policy.
   circle. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS
   app and the web build. The wordmark in the app's header is unchanged.
+- Updates: Yappa now looks for a new release every 5 minutes while it runs,
+  focused or not, instead of every 20 minutes, so a build in the background
+  no longer waits for you to click back into the window. With automatic
+  updates on, an install postponed by a voice call now happens within half a
+  minute of the call ending.
 - DJ: like or dislike songs in the History tab, so a song you forgot to rate
   while it played can still get a rating. Your own rating is highlighted and
   pressing it again takes it back. Needs the backend update (Server Admin >

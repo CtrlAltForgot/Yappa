@@ -432,6 +432,41 @@ void main() {
       expect(service.prepares, 1);
     });
 
+    testWidgets('checks on a timer and installs after a call ends, without '
+        'the window being focused', (tester) async {
+      var busy = true;
+      final service = _FakeUpdateService();
+      final controller = AppUpdateController(
+        service: service,
+        readBuild: () async => _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+        isBusy: () => busy,
+        loadAutoInstall: () async => true,
+        saveAutoInstall: (_) async {},
+        exitApp: () async {},
+      );
+      await controller.start();
+      expect(service.checks, 1);
+      expect(controller.stage, AppUpdateStage.hidden);
+
+      // A release appears while Yappa sits in the background: the periodic
+      // check finds it with no lifecycle event.
+      service.next = offered();
+      await tester.pump(AppUpdateController.checkInterval);
+      expect(service.checks, 2);
+      expect(controller.stage, AppUpdateStage.available);
+      expect(service.prepares, 0);
+
+      // The call ends; the install follows without another release check.
+      busy = false;
+      await tester.pump(AppUpdateController.busyRetryInterval);
+      expect(service.checks, 2);
+      expect(service.prepares, 1);
+
+      // The periodic timer must be gone before the test binding checks.
+      controller.dispose();
+    });
+
     test('turning automatic updates on saves it and installs', () async {
       final saved = <bool>[];
       final service = _FakeUpdateService()..next = offered();
