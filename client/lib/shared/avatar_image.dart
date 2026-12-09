@@ -39,6 +39,28 @@ class _AvatarImageState extends State<AvatarImage> {
 
   Future<_GifCacheEntry?>? _gifFuture;
   String? _gifFutureKey;
+  String? _gifFailedKey;
+
+  @override
+  void initState() {
+    super.initState();
+    NetworkAssetRetry.signal.addListener(_onConnectionRestored);
+  }
+
+  @override
+  void dispose() {
+    NetworkAssetRetry.signal.removeListener(_onConnectionRestored);
+    super.dispose();
+  }
+
+  /// An animated avatar that failed to download while the server was
+  /// unreachable is fetched again once the connection is back.
+  void _onConnectionRestored() {
+    if (!mounted || _gifFailedKey == null || _gifFailedKey != _gifFutureKey) {
+      return;
+    }
+    setState(_startWarmup);
+  }
 
   @override
   void didChangeDependencies() {
@@ -118,8 +140,10 @@ class _AvatarImageState extends State<AvatarImage> {
         firstFramePng: firstFramePng,
       );
       _storeInCache(cacheKey, entry);
+      if (_gifFailedKey == cacheKey) _gifFailedKey = null;
       return entry;
     } catch (_) {
+      _gifFailedKey = cacheKey;
       return null;
     }
   }

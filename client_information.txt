@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Pictures come back by themselves after connection trouble. If your
+  internet dropped or the server restarted for an update, the server icon,
+  banner, avatars, chat pictures and DJ covers could stay blank until you
+  went to Home and back. Yappa now loads them again as soon as it
+  reconnects.
+
 - Server Admin now looks and works like App Settings: the same sidebar with
   a short hint under each page, grouped into Server (Branding, Storage,
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).

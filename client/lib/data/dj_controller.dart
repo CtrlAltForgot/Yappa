@@ -75,6 +75,7 @@ class DjController extends ChangeNotifier {
   Timer? _calibrateTimer;
   final Map<String, Future<File?>> _downloads = {};
   final Map<String, Future<Uint8List?>> _artwork = {};
+  final Set<String> _failedArtwork = {};
   final Map<String, int> _downloadFailedAt = {};
   final Map<String, String> _downloadErrors = {};
   Directory? _cacheDir;
@@ -226,6 +227,13 @@ class DjController extends ChangeNotifier {
   /// with their sockets, so say again whether this device is listening.
   void handleConnected() {
     _lastSentListen = null;
+    // Covers that failed to load while the server was unreachable are
+    // forgotten so the next build fetches them again.
+    if (_failedArtwork.isNotEmpty) {
+      _failedArtwork.forEach(_artwork.remove);
+      _failedArtwork.clear();
+      notifyListeners();
+    }
     unawaited(refreshInfo());
   }
 
@@ -683,7 +691,10 @@ class DjController extends ChangeNotifier {
     final future = _api
         .downloadDjArtwork(baseUrl: baseUrl, token: token, artworkUrl: url)
         .then<Uint8List?>((bytes) => bytes)
-        .catchError((Object _) => null);
+        .catchError((Object _) {
+          _failedArtwork.add(url);
+          return null;
+        });
     if (_artwork.length > 150) _artwork.remove(_artwork.keys.first);
     _artwork[url] = future;
     return future;
