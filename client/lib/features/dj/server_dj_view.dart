@@ -419,74 +419,108 @@ class _ServerDjViewState extends State<ServerDjView> {
                 ? (position) => _run(() => _dj.seekTo(position))
                 : null,
           ),
-          if (info.canManage) ...[
-            const SizedBox(height: 4),
-            Center(
-              child: DjTransportControls(
-                paused: room.paused,
-                onPrevious: () => _run(_dj.previous),
-                onPlayPause: () => _run(() => _dj.setPaused(!room.paused)),
-                onNext: () => _run(_dj.skip),
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _voteButton(
-                key: 'dj-like',
-                icon: Icons.thumb_up_alt_rounded,
-                label: '${current.likes.length}',
-                active: liked,
-                color: NewChatColors.success,
-                tooltip: 'Woot',
-                onPressed: () => _run(() => _dj.vote(liked ? 'none' : 'like')),
-              ),
-              _voteButton(
-                key: 'dj-dislike',
-                icon: Icons.thumb_down_alt_rounded,
-                label: '${current.dislikes.length}',
-                active: disliked,
-                color: NewChatColors.accentGlow,
-                tooltip: 'Meh',
-                onPressed: () =>
-                    _run(() => _dj.vote(disliked ? 'none' : 'dislike')),
-              ),
-              _voteButton(
-                key: 'dj-voteskip',
-                icon: Icons.skip_next_rounded,
-                label:
-                    'Voteskip ${current.skipVotes.length}/${room.skipNeeded}',
-                active: skipped,
-                color: NewChatColors.warning,
-                tooltip: 'Vote to skip this song',
-                onPressed: () => _run(() => _dj.skipVote(!skipped)),
-              ),
-              if (canSkip && !info.canManage)
-                TextButton.icon(
-                  key: const ValueKey('dj-skip'),
-                  onPressed: () => _run(_dj.skip),
-                  icon: const Icon(Icons.fast_forward_rounded),
-                  label: const Text('Skip'),
+          const SizedBox(height: 6),
+          // One line: votes, then the room's transport, then playlist, stop
+          // and volume at the right. A narrow window wraps instead.
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final leading = <Widget>[
+                _voteButton(
+                  key: 'dj-like',
+                  icon: Icons.thumb_up_alt_rounded,
+                  label: '${current.likes.length}',
+                  active: liked,
+                  color: NewChatColors.success,
+                  tooltip: 'Woot',
+                  onPressed: () =>
+                      _run(() => _dj.vote(liked ? 'none' : 'like')),
                 ),
-              if (info.canQueue)
-                _AddToPlaylistButton(
-                  dj: _dj,
-                  onError: _snack,
-                  add: (playlistId) =>
-                      _dj.addToPlaylist(playlistId, fromCurrent: true),
+                _voteButton(
+                  key: 'dj-dislike',
+                  icon: Icons.thumb_down_alt_rounded,
+                  label: '${current.dislikes.length}',
+                  active: disliked,
+                  color: NewChatColors.accentGlow,
+                  tooltip: 'Meh',
+                  onPressed: () =>
+                      _run(() => _dj.vote(disliked ? 'none' : 'dislike')),
                 ),
-              if (info.canManage)
-                IconButton(
-                  tooltip: 'Stop the room',
-                  onPressed: () => _run(_dj.stopRoom),
-                  icon: const Icon(Icons.stop_circle_outlined),
+                _voteButton(
+                  key: 'dj-voteskip',
+                  icon: Icons.skip_next_rounded,
+                  label:
+                      'Voteskip ${current.skipVotes.length}/${room.skipNeeded}',
+                  active: skipped,
+                  color: NewChatColors.warning,
+                  tooltip: 'Vote to skip this song',
+                  onPressed: () => _run(() => _dj.skipVote(!skipped)),
                 ),
-              DjVolumeControl(controller: _dj),
-            ],
+                if (canSkip && !info.canManage)
+                  TextButton.icon(
+                    key: const ValueKey('dj-skip'),
+                    onPressed: () => _run(_dj.skip),
+                    icon: const Icon(Icons.fast_forward_rounded),
+                    label: const Text('Skip'),
+                  ),
+                if (info.canManage)
+                  DjTransportControls(
+                    medium: true,
+                    paused: room.paused,
+                    onPrevious: () => _run(_dj.previous),
+                    onPlayPause: () => _run(() => _dj.setPaused(!room.paused)),
+                    onNext: () => _run(_dj.skip),
+                  ),
+              ];
+              final tools = <Widget>[
+                if (info.canQueue)
+                  _AddToPlaylistButton(
+                    dj: _dj,
+                    onError: _snack,
+                    add: (playlistId) =>
+                        _dj.addToPlaylist(playlistId, fromCurrent: true),
+                  ),
+                if (info.canManage)
+                  IconButton(
+                    tooltip: 'Stop the room',
+                    onPressed: () => _run(_dj.stopRoom),
+                    icon: const Icon(Icons.stop_circle_outlined),
+                  ),
+              ];
+              if (constraints.maxWidth < 640) {
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ...leading,
+                    ...tools,
+                    DjVolumeControl(controller: _dj),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  for (final widget in leading) ...[
+                    widget,
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        ...tools,
+                        Flexible(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 190),
+                            child: DjVolumeControl(controller: _dj, fill: true),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -510,6 +544,8 @@ class _ServerDjViewState extends State<ServerDjView> {
           foregroundColor: active ? Colors.white : NewChatColors.textMuted,
           backgroundColor: active ? color.withValues(alpha: 0.28) : null,
           side: BorderSide(color: active ? color : NewChatColors.outline),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          visualDensity: VisualDensity.compact,
         ),
         onPressed: onPressed,
         icon: Icon(icon, size: 18, color: active ? color : null),
@@ -542,7 +578,7 @@ class _ServerDjViewState extends State<ServerDjView> {
               style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 8),
-            for (final (index, track) in popular.indexed)
+            for (final (index, track) in popular.take(5).indexed)
               _TrackRow(
                 key: ValueKey('dj-popular-$index'),
                 dj: _dj,
