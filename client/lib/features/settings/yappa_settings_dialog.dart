@@ -734,17 +734,6 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
     return '$fallback ${index + 1}';
   }
 
-  String _modeLabel(YappaVoiceInputMode mode) {
-    switch (mode) {
-      case YappaVoiceInputMode.pushToTalk:
-        return 'Push to Talk';
-      case YappaVoiceInputMode.alwaysOn:
-        return 'Always On';
-      case YappaVoiceInputMode.voiceActivityDetection:
-        return 'Voice Activity Detection';
-    }
-  }
-
   String? _labelForPointerButtons(int buttons) {
     if ((buttons & kPrimaryMouseButton) != 0) {
       return 'Mouse 1';
@@ -862,7 +851,9 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
     final appState = widget.appState;
     final level = appState.micInputLevel.clamp(0.0, 1.0);
     final peak = appState.micInputPeak.clamp(0.0, 1.0);
-    final threshold = YappaAudioPreferences.manualSensitivity.clamp(0.0, 0.95);
+    final threshold = appState.micInputThreshold.clamp(0.0, 0.95);
+    final automatic = YappaAudioPreferences.automaticSensitivity;
+    final talking = appState.micCaptureActive && appState.micVoiceDetected;
     final isVad =
         YappaAudioPreferences.voiceInputMode ==
         YappaVoiceInputMode.voiceActivityDetection;
@@ -1038,50 +1029,99 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         ],
         const SizedBox(height: 18),
         _SettingsCard(
-          title: 'Input tuning',
-          subtitle:
-              'Your microphone stays live here so you can visually tune your settings the same way TeamSpeak users expect.',
+          title: 'Microphone',
+          headerTrailing: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: talking ? const Color(0x2643C083) : NewChatColors.panelAlt,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: talking ? NewChatColors.success : NewChatColors.outline,
+              ),
+            ),
+            child: Text(
+              !appState.micCaptureActive
+                  ? 'Mic off'
+                  : talking
+                  ? 'Talking'
+                  : 'Quiet',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 12,
+                color: talking ? Colors.white : NewChatColors.textMuted,
+              ),
+            ),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
+              const SizedBox(height: 12),
+              _LevelBar(value: level, peak: peak, threshold: threshold),
+              if (appState.micInputError?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 8),
+                Text(
+                  appState.micInputError!,
+                  style: const TextStyle(color: Color(0xFFFFB4BF)),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Row(
                 children: [
-                  _StatusPill(
-                    label: appState.micPermissionGranted
-                        ? 'Mic ready'
-                        : 'Waiting for OS permission',
-                    active: appState.micPermissionGranted,
+                  const SizedBox(
+                    width: 92,
+                    child: Text(
+                      'Sensitivity',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                  _StatusPill(
-                    label: appState.micCaptureActive
-                        ? 'Live monitor running'
-                        : 'Live monitor stopped',
-                    active: appState.micCaptureActive,
-                  ),
-                  _StatusPill(
-                    label: _modeLabel(YappaAudioPreferences.voiceInputMode),
-                    active: true,
+                  SegmentedButton<bool>(
+                    key: const ValueKey('mic-sensitivity-mode'),
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment<bool>(
+                        value: true,
+                        label: Text('Automatic'),
+                      ),
+                      ButtonSegment<bool>(value: false, label: Text('Manual')),
+                    ],
+                    selected: {automatic},
+                    onSelectionChanged: (selection) async {
+                      await _run(() async {
+                        await YappaAudioPreferences.setAutomaticSensitivity(
+                          selection.first,
+                        );
+                      });
+                    },
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              _LevelBar(value: level, peak: peak, threshold: threshold),
-              const SizedBox(height: 8),
-              Text(
-                appState.micInputError?.trim().isNotEmpty == true
-                    ? appState.micInputError!
-                    : isVad
-                    ? 'Input ${(level * 100).round()}% • Peak ${(peak * 100).round()}% • VAD ${(threshold * 100).round()}%'
-                    : 'Input ${(level * 100).round()}% • Peak ${(peak * 100).round()}% • Threshold ${(threshold * 100).round()}%',
-                style: TextStyle(
-                  color: appState.micInputError?.trim().isNotEmpty == true
-                      ? const Color(0xFFFFB4BF)
-                      : NewChatColors.textMuted,
-                ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: automatic
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: _LabeledSliderRow(
+                          label: 'Level',
+                          value: YappaAudioPreferences.manualSensitivity,
+                          min: 0.0,
+                          max: 0.95,
+                          displayText:
+                              '${(YappaAudioPreferences.manualSensitivity * 100).round()}%',
+                          onChanged: (value) async {
+                            await _run(() async {
+                              await YappaAudioPreferences.setManualSensitivity(
+                                value,
+                              );
+                            });
+                          },
+                        ),
+                      ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 10),
               _LabeledSliderRow(
                 label: 'Gain',
                 value: YappaAudioPreferences.inputGain,
@@ -1092,30 +1132,8 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
                 onChanged: (value) async {
                   await _run(() async {
                     await YappaAudioPreferences.setInputGain(value);
-                    await _restartMicMonitor();
                   });
                 },
-              ),
-              const SizedBox(height: 8),
-              _LabeledSliderRow(
-                label: 'Threshold',
-                value: YappaAudioPreferences.manualSensitivity,
-                min: 0.0,
-                max: 0.95,
-                displayText:
-                    '${(YappaAudioPreferences.manualSensitivity * 100).round()}%',
-                onChanged: (value) async {
-                  await _run(() async {
-                    await YappaAudioPreferences.setAutomaticSensitivity(false);
-                    await YappaAudioPreferences.setManualSensitivity(value);
-                    await _restartMicMonitor();
-                  });
-                },
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Green is comfortable, yellow means you are getting hot, and red means your mic is very loud. Keep the threshold marker above room noise but below normal speech.',
-                style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
               ),
             ],
           ),

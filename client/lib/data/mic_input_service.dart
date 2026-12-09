@@ -5,12 +5,19 @@ import 'package:flutter/services.dart';
 import 'package:record/record.dart';
 
 import 'audio_preferences.dart';
+import 'voice_activity_gate.dart';
 
 class MicInputSnapshot {
   final bool hasPermission;
   final bool isCapturing;
   final double level;
   final double peak;
+
+  /// Whether the voice gate currently hears someone talking.
+  final bool voiceDetected;
+
+  /// The level the voice gate opens at right now.
+  final double threshold;
   final String? error;
 
   const MicInputSnapshot({
@@ -18,6 +25,8 @@ class MicInputSnapshot {
     required this.isCapturing,
     required this.level,
     required this.peak,
+    this.voiceDetected = false,
+    this.threshold = VoiceActivityGate.minAutomaticThreshold,
     this.error,
   });
 
@@ -26,6 +35,8 @@ class MicInputSnapshot {
         isCapturing = false,
         level = 0,
         peak = 0,
+        voiceDetected = false,
+        threshold = VoiceActivityGate.minAutomaticThreshold,
         error = null;
 
   MicInputSnapshot copyWith({
@@ -33,6 +44,8 @@ class MicInputSnapshot {
     bool? isCapturing,
     double? level,
     double? peak,
+    bool? voiceDetected,
+    double? threshold,
     String? error,
     bool clearError = false,
   }) {
@@ -41,6 +54,8 @@ class MicInputSnapshot {
       isCapturing: isCapturing ?? this.isCapturing,
       level: level ?? this.level,
       peak: peak ?? this.peak,
+      voiceDetected: voiceDetected ?? this.voiceDetected,
+      threshold: threshold ?? this.threshold,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -52,6 +67,7 @@ class MicInputService extends ChangeNotifier {
   StreamSubscription<Amplitude>? _amplitudeSubscription;
   StreamSubscription<Uint8List>? _audioStreamSubscription;
   Timer? _peakDecayTimer;
+  final VoiceActivityGate _gate = VoiceActivityGate();
 
   MicInputSnapshot _snapshot = const MicInputSnapshot.idle();
 
@@ -60,6 +76,8 @@ class MicInputService extends ChangeNotifier {
   bool get isCapturing => _snapshot.isCapturing;
   double get level => _snapshot.level;
   double get peak => _snapshot.peak;
+  bool get voiceDetected => _snapshot.voiceDetected;
+  double get threshold => _snapshot.threshold;
   String? get error => _snapshot.error;
 
   Future<bool> ensurePermission() async {
@@ -129,12 +147,15 @@ class MicInputService extends ChangeNotifier {
         (_) => _decayPeak(),
       );
 
+      _gate.reset();
       _updateSnapshot(
         _snapshot.copyWith(
           hasPermission: true,
           isCapturing: true,
           level: 0,
           peak: 0,
+          voiceDetected: false,
+          threshold: _gate.openThreshold,
           clearError: true,
         ),
       );
@@ -169,11 +190,13 @@ class MicInputService extends ChangeNotifier {
       }
     } catch (_) {}
 
+    _gate.reset();
     _updateSnapshot(
       _snapshot.copyWith(
         isCapturing: false,
         level: 0,
         peak: 0,
+        voiceDetected: false,
       ),
     );
   }
@@ -208,37 +231,29 @@ class MicInputService extends ChangeNotifier {
   }
 
   void _handleAmplitude(Amplitude amplitude) {
-    final rawLevel = _normalizeDb(amplitude.current);
-    final processedLevel = _processLevel(rawLevel);
-    final nextPeak =
-        processedLevel > _snapshot.peak ? processedLevel : _snapshot.peak;
+    // The level is reported as heard, after gain. The voice gate decides
+    // separately whether it counts as talking, so the meter always shows
+    // what the microphone is really picking up.
+    final level = (_normalizeDb(amplitude.current) *
+            YappaAudioPreferences.inputGain)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final voiceDetected = _gate.update(
+      level,
+      automatic: YappaAudioPreferences.automaticSensitivity,
+      manualThreshold: YappaAudioPreferences.manualSensitivity,
+    );
+    final nextPeak = level > _snapshot.peak ? level : _snapshot.peak;
 
     _updateSnapshot(
       _snapshot.copyWith(
-        level: processedLevel,
+        level: level,
         peak: nextPeak,
+        voiceDetected: voiceDetected,
+        threshold: _gate.openThreshold,
         clearError: true,
       ),
     );
-  }
-
-  double _processLevel(double rawLevel) {
-    final gained =
-        (rawLevel * YappaAudioPreferences.inputGain).clamp(0.0, 1.0);
-
-    if (YappaAudioPreferences.automaticSensitivity) {
-      return gained;
-    }
-
-    final threshold =
-        YappaAudioPreferences.manualSensitivity.clamp(0.0, 0.95);
-
-    if (gained <= threshold) {
-      return 0.0;
-    }
-
-    final scaled = (gained - threshold) / (1 - threshold);
-    return scaled.clamp(0.0, 1.0);
   }
 
   void _decayPeak() {

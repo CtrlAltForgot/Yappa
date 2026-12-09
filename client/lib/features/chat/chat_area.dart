@@ -23,6 +23,20 @@ import 'message_list.dart';
 import 'slash_commands.dart';
 import 'history_recovery_notice.dart';
 
+/// How many columns the call grid uses for [count] people in a space of
+/// [width] by [height].
+int voiceGridColumns(
+  int count, {
+  required double width,
+  required double height,
+}) {
+  if (count <= 1) return 1;
+  if (count == 2) return width >= height ? 2 : 1;
+  if (count <= 4) return 2;
+  if (count <= 9) return 3;
+  return 4;
+}
+
 class ChatArea extends StatefulWidget {
   final ChatChannel channel;
   final List<ChatMessage> messages;
@@ -244,6 +258,9 @@ class _ChatAreaState extends State<ChatArea> {
   Timer? _ticker;
   DateTime _now = DateTime.now();
   String? _focusedVoiceMemberId;
+
+  /// The person this viewer clicked to see large, if any.
+  String? _pinnedVoiceMemberId;
   bool _pttPressed = false;
   bool _pttKeyboardDown = false;
   bool _pttMouseDown = false;
@@ -795,25 +812,58 @@ class _ChatAreaState extends State<ChatArea> {
     });
   }
 
+  bool _memberHasLiveScreenShare(Member member) {
+    if (member.id == widget.currentUserId) {
+      return widget.screenShareEnabled && widget.localScreenShareTrack != null;
+    }
+    return member.voiceState.screenShareEnabled &&
+        widget.remoteScreenShareTracks.containsKey(member.id);
+  }
+
+  /// Whether one person fills the call view, with everyone else in a strip
+  /// under them. Otherwise everyone gets an equal tile.
+  bool get _voiceSpotlight {
+    final focused = _focusedMember;
+    if (focused == null) return false;
+    return focused.id == _pinnedVoiceMemberId ||
+        _memberHasLiveScreenShare(focused);
+  }
+
+  void _toggleVoicePin(Member member) {
+    setState(() {
+      if (_pinnedVoiceMemberId == member.id) {
+        _pinnedVoiceMemberId = null;
+        _syncFocusedParticipant();
+      } else {
+        _pinnedVoiceMemberId = member.id;
+        _focusedVoiceMemberId = member.id;
+      }
+    });
+  }
+
   void _syncFocusedParticipant() {
     if (!_isVoiceDeck) {
       _focusedVoiceMemberId = null;
+      _pinnedVoiceMemberId = null;
       return;
     }
 
     if (widget.voiceMembers.isEmpty) {
       _focusedVoiceMemberId = null;
+      _pinnedVoiceMemberId = null;
       return;
     }
 
-    bool hasLiveScreenShare(Member member) {
-      if (member.id == widget.currentUserId) {
-        return widget.screenShareEnabled &&
-            widget.localScreenShareTrack != null;
+    final pinnedId = _pinnedVoiceMemberId;
+    if (pinnedId != null) {
+      if (widget.voiceMembers.any((member) => member.id == pinnedId)) {
+        _focusedVoiceMemberId = pinnedId;
+        return;
       }
-      return member.voiceState.screenShareEnabled &&
-          widget.remoteScreenShareTracks.containsKey(member.id);
+      _pinnedVoiceMemberId = null;
     }
+
+    final hasLiveScreenShare = _memberHasLiveScreenShare;
 
     bool hasLiveCamera(Member member) {
       if (member.id == widget.currentUserId) {
@@ -1143,11 +1193,8 @@ class _ChatAreaState extends State<ChatArea> {
                     remoteCameraTracks: widget.remoteCameraTracks,
                     remoteScreenShareTracks: widget.remoteScreenShareTracks,
                     onPttChanged: _isVoiceDeck ? _setSpeakingPressed : null,
-                    onFocusMember: (member) {
-                      setState(() {
-                        _focusedVoiceMemberId = member.id;
-                      });
-                    },
+                    spotlight: _voiceSpotlight,
+                    onFocusMember: _toggleVoicePin,
                   ),
                 )
               else ...[
@@ -1518,6 +1565,9 @@ class _VoiceDeckRoom extends StatelessWidget {
   final List<Member> voiceMembers;
   final Member? focusedMember;
   final List<Member> otherMembers;
+
+  /// Whether [focusedMember] fills the view with the rest in a strip.
+  final bool spotlight;
   final String elapsedLabel;
   final bool micMuted;
   final bool audioMuted;
@@ -1563,6 +1613,7 @@ class _VoiceDeckRoom extends StatelessWidget {
     required this.voiceMembers,
     required this.focusedMember,
     required this.otherMembers,
+    required this.spotlight,
     required this.elapsedLabel,
     required this.micMuted,
     required this.audioMuted,
@@ -1696,140 +1747,151 @@ class _VoiceDeckRoom extends StatelessWidget {
       return remoteScreenShareTracks[member.id];
     }
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const outerGap = 16.0;
-        const stripHeight = 136.0;
-        final hasStrip = otherMembers.isNotEmpty;
+    Widget tileFor(Member member) {
+      final isLocal = member.id == currentUserId;
+      final volume = _volumeFor(member);
+      return _VoiceStageTile(
+        key: ValueKey('voice-tile-${member.id}'),
+        member: member,
+        isLocalUser: isLocal,
+        localMicMuted: micMuted,
+        localAudioMuted: audioMuted,
+        localSpeaking: speaking,
+        cameraTrack: cameraTrackFor(member),
+        screenShareTrack: screenShareTrackFor(member),
+        volumeLabel: isLocal || (volume - 1.0).abs() < 0.001
+            ? null
+            : '${(volume * 100).round()}%',
+        onTap: voiceMembers.length > 1 ? () => onFocusMember(member) : null,
+        onSecondaryTapDown: isLocal
+            ? null
+            : (details) => _showVolumeMenu(context, member, details),
+      );
+    }
 
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(18, outerGap, 18, outerGap),
-          child: Column(
-            children: [
-              if (isInSelectedVoiceDeck) ...[
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: _MediaEncryptionBadge(
-                    status: mediaE2eeStatus,
-                    failureReason: mediaE2eeFailureReason,
-                    onRejoin: onRejoinVoiceDeck,
-                  ),
-                ),
-                const SizedBox(height: 10),
-              ],
-              Expanded(
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: NewChatColors.panelAlt,
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: NewChatColors.outline),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: focusedMember == null
-                        ? _VoiceDeckEmptyState(
-                            channelName: channel.name,
-                            isInSelectedVoiceDeck: isInSelectedVoiceDeck,
-                          )
-                        : _VoiceStageTile(
-                            member: focusedMember!,
-                            isFocused: true,
-                            isLocalUser: focusedMember!.id == currentUserId,
-                            localMicMuted: micMuted,
-                            localAudioMuted: audioMuted,
-                            localCameraEnabled: cameraEnabled,
-                            localScreenShareEnabled: screenShareEnabled,
-                            localSpeaking: speaking,
-                            localMicCaptureActive: micCaptureActive,
-                            cameraTrack: cameraTrackFor(focusedMember!),
-                            screenShareTrack: screenShareTrackFor(
-                              focusedMember!,
-                            ),
-                            elapsedLabel: elapsedLabel,
-                            onSecondaryTapDown:
-                                focusedMember!.id == currentUserId
-                                ? null
-                                : (details) => _showVolumeMenu(
-                                    context,
-                                    focusedMember!,
-                                    details,
-                                  ),
-                          ),
+    final spotlightMember = spotlight ? focusedMember : null;
+    final Widget stage;
+    if (voiceMembers.isEmpty) {
+      stage = _VoiceDeckEmptyState(
+        key: const ValueKey('voice-empty'),
+        channelName: channel.name,
+        isInSelectedVoiceDeck: isInSelectedVoiceDeck,
+      );
+    } else if (spotlightMember != null) {
+      stage = Column(
+        key: const ValueKey('voice-spotlight'),
+        children: [
+          Expanded(child: tileFor(spotlightMember)),
+          if (otherMembers.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 104,
+              child: Center(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  scrollDirection: Axis.horizontal,
+                  itemCount: otherMembers.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(width: 12),
+                  itemBuilder: (context, index) => SizedBox(
+                    width: 168,
+                    child: tileFor(otherMembers[index]),
                   ),
                 ),
               ),
-              if (hasStrip) ...[
-                const SizedBox(height: 16),
-                SizedBox(
-                  height: stripHeight,
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: NewChatColors.panelAlt,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: NewChatColors.outline),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.view_carousel_rounded,
-                              color: NewChatColors.textMuted,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Other people in ${channel.name}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: otherMembers.length,
-                            separatorBuilder: (context, index) =>
-                                const SizedBox(width: 12),
-                            itemBuilder: (context, index) {
-                              final member = otherMembers[index];
-                              return _MiniVoiceTile(
-                                member: member,
-                                cameraTrack: cameraTrackFor(member),
-                                screenShareTrack: screenShareTrackFor(member),
-                                onTap: () => onFocusMember(member),
-                                onSecondaryTapDown: member.id == currentUserId
-                                    ? null
-                                    : (details) => _showVolumeMenu(
-                                        context,
-                                        member,
-                                        details,
-                                      ),
-                                volumeLabel:
-                                    member.id == currentUserId ||
-                                        (_volumeFor(member) - 1.0).abs() < 0.001
-                                    ? null
-                                    : '${(_volumeFor(member) * 100).round()}%',
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ],
+            ),
+          ],
+        ],
+      );
+    } else {
+      stage = _VoiceTileGrid(
+        key: const ValueKey('voice-grid'),
+        children: [for (final member in voiceMembers) tileFor(member)],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                fit: StackFit.expand,
+                children: [...previousChildren, ?currentChild],
+              ),
+              child: stage,
+            ),
           ),
+          if (isInSelectedVoiceDeck)
+            Positioned(
+              top: 10,
+              right: 10,
+              child: _MediaEncryptionBadge(
+                status: mediaE2eeStatus,
+                failureReason: mediaE2eeFailureReason,
+                onRejoin: onRejoinVoiceDeck,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Lays call tiles out as an even grid that fills the space.
+class _VoiceTileGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _VoiceTileGrid({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 12.0;
+        final count = children.length;
+        final columns = voiceGridColumns(
+          count,
+          width: constraints.maxWidth,
+          height: constraints.maxHeight,
+        );
+        final rows = (count / columns).ceil();
+        final tileWidth =
+            ((constraints.maxWidth - gap * (columns - 1)) / columns)
+                .clamp(0.0, double.infinity)
+                .floorToDouble();
+        final tileHeight = ((constraints.maxHeight - gap * (rows - 1)) / rows)
+            .clamp(0.0, double.infinity)
+            .floorToDouble();
+
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            for (var row = 0; row < rows; row += 1) ...[
+              if (row > 0) const SizedBox(height: gap),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (
+                    var index = row * columns;
+                    index < count && index < (row + 1) * columns;
+                    index += 1
+                  ) ...[
+                    if (index > row * columns) const SizedBox(width: gap),
+                    SizedBox(
+                      width: tileWidth,
+                      height: tileHeight,
+                      child: children[index],
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
         );
       },
     );
@@ -1841,6 +1903,7 @@ class _VoiceDeckEmptyState extends StatelessWidget {
   final bool isInSelectedVoiceDeck;
 
   const _VoiceDeckEmptyState({
+    super.key,
     required this.channelName,
     required this.isInSelectedVoiceDeck,
   });
@@ -1870,16 +1933,10 @@ class _VoiceDeckEmptyState extends StatelessWidget {
               const SizedBox(height: 18),
               Text(
                 isInSelectedVoiceDeck
-                    ? 'Waiting for more people in $channelName'
-                    : 'Join $channelName to enter the deck',
+                    ? 'Nobody else is in $channelName yet'
+                    : 'Nobody is in $channelName',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Camera feeds and screen shares appear here automatically once someone enables them in the deck.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
               ),
             ],
           ),
@@ -1929,7 +1986,10 @@ class _MediaEncryptionBadge extends StatelessWidget {
     final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.11),
+        color: Color.alphaBlend(
+          color.withValues(alpha: 0.16),
+          Colors.black.withValues(alpha: 0.6),
+        ),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: color.withValues(alpha: 0.34)),
       ),
@@ -1937,15 +1997,19 @@ class _MediaEncryptionBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 14, color: color),
-          const SizedBox(width: 6),
-          Text(
-            rejoin == null ? label : '$label · Rejoin',
-            style: TextStyle(
-              color: color,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
+          // A working call only needs the lock; the words appear when there
+          // is something to say.
+          if (status != MediaE2eeStatus.encrypted) ...[
+            const SizedBox(width: 6),
+            Text(
+              rejoin == null ? label : '$label · Rejoin',
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -1960,49 +2024,43 @@ class _MediaEncryptionBadge extends StatelessWidget {
               child: badge,
             ),
           );
+    if (status == MediaE2eeStatus.encrypted) {
+      return Tooltip(message: label, child: tappable);
+    }
     if (status != MediaE2eeStatus.failed || reason.isEmpty) return tappable;
     return Tooltip(message: reason, child: tappable);
   }
 }
 
+/// One person in a call: their video if they have any, otherwise their
+/// avatar, with their name in the corner and a green ring while they talk.
 class _VoiceStageTile extends StatelessWidget {
   final Member member;
-  final bool isFocused;
   final bool isLocalUser;
   final bool localMicMuted;
   final bool localAudioMuted;
-  final bool localCameraEnabled;
-  final bool localScreenShareEnabled;
   final bool localSpeaking;
-  final bool localMicCaptureActive;
   final livekit.VideoTrack? cameraTrack;
   final livekit.VideoTrack? screenShareTrack;
-  final String elapsedLabel;
+
+  /// This viewer's own volume setting for the person, when it is not 100%.
+  final String? volumeLabel;
+  final VoidCallback? onTap;
   final ValueChanged<TapDownDetails>? onSecondaryTapDown;
 
   const _VoiceStageTile({
+    super.key,
     required this.member,
-    required this.isFocused,
     required this.isLocalUser,
     required this.localMicMuted,
     required this.localAudioMuted,
-    required this.localCameraEnabled,
-    required this.localScreenShareEnabled,
     required this.localSpeaking,
-    required this.localMicCaptureActive,
     required this.cameraTrack,
     required this.screenShareTrack,
-    required this.elapsedLabel,
+    this.volumeLabel,
+    this.onTap,
     this.onSecondaryTapDown,
   });
-
-  bool get _cameraActive => isLocalUser
-      ? (localCameraEnabled && cameraTrack != null)
-      : (cameraTrack != null || member.voiceState.cameraEnabled);
-
-  bool get _screenShareActive => isLocalUser
-      ? (localScreenShareEnabled && screenShareTrack != null)
-      : (member.voiceState.screenShareEnabled && screenShareTrack != null);
 
   bool get _micMutedActive =>
       isLocalUser ? localMicMuted : member.voiceState.micMuted;
@@ -2011,460 +2069,114 @@ class _VoiceStageTile extends StatelessWidget {
       isLocalUser ? localAudioMuted : member.voiceState.audioMuted;
 
   bool get _speakingActive =>
-      isLocalUser ? localSpeaking : member.voiceState.speaking;
+      (isLocalUser ? localSpeaking : member.voiceState.speaking) &&
+      !_micMutedActive;
 
-  bool get _mutedVisualActive => _micMutedActive || _audioMutedActive;
+  @override
+  Widget build(BuildContext context) {
+    final screenShare = screenShareTrack;
+    final activeTrack = screenShare ?? cameraTrack;
 
-  Color get _activeBorderColor {
-    if (_mutedVisualActive) {
-      return const Color(0xFFFF667E);
-    }
-    if (_speakingActive) {
-      return const Color(0xFF54D17A);
-    }
-    return Colors.transparent;
-  }
+    return MouseRegion(
+      cursor: onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onSecondaryTapDown: onSecondaryTapDown,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final shortest = constraints.biggest.shortestSide;
+            final compact = shortest < 150;
+            final avatarSize = shortest.isFinite
+                ? (shortest * 0.44).clamp(36.0, 168.0).toDouble()
+                : 168.0;
+            final inset = compact ? 6.0 : 12.0;
 
-  List<BoxShadow>? get _activeBorderShadow {
-    if (_mutedVisualActive) {
-      return const [
-        BoxShadow(
-          color: Color(0x22FF667E),
-          blurRadius: 18,
-          offset: Offset(0, 0),
-          spreadRadius: 1,
-        ),
-      ];
-    }
-    if (_speakingActive) {
-      return const [
-        BoxShadow(
-          color: Color(0x2254D17A),
-          blurRadius: 18,
-          offset: Offset(0, 0),
-          spreadRadius: 1,
-        ),
-      ];
-    }
-    return null;
-  }
-
-  Widget _buildPrimaryMedia() {
-    final activeTrack = screenShareTrack ?? cameraTrack;
-    final isLiveScreenShare = screenShareTrack != null;
-    final isLiveCamera = cameraTrack != null;
-    final avatarSize = _screenShareActive ? 146.0 : 180.0;
-
-    if (activeTrack != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(_screenShareActive ? 24 : 92),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            livekit.VideoTrackRenderer(
-              activeTrack,
-              fit: isLiveScreenShare
-                  ? livekit.VideoViewFit.contain
-                  : livekit.VideoViewFit.cover,
-              mirrorMode: isLocalUser && isLiveCamera
-                  ? livekit.VideoViewMirrorMode.mirror
-                  : livekit.VideoViewMirrorMode.auto,
-            ),
-            DecoratedBox(
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.06),
-                    Colors.black.withValues(alpha: 0.0),
-                    Colors.black.withValues(alpha: 0.28),
-                  ],
+                color: NewChatColors.surface,
+                borderRadius: BorderRadius.circular(compact ? 16 : 22),
+                border: Border.all(
+                  color: _speakingActive
+                      ? const Color(0xFF54D17A)
+                      : Colors.transparent,
+                  width: 2.5,
                 ),
               ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    if (_screenShareActive) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.screen_share_rounded,
-            size: 40,
-            color: Color(0xFF54D17A),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '${member.name} sharing',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-          ),
-        ],
-      );
-    }
-
-    if (_cameraActive) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.videocam_rounded,
-            size: 42,
-            color: Color(0xFF54D17A),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '${member.name} camera',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-          ),
-        ],
-      );
-    }
-
-    return _VoiceAvatarBubble(
-      member: member,
-      size: avatarSize,
-      animate: true,
-      borderRadius: BorderRadius.circular(avatarSize / 2),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final activeTrack = screenShareTrack ?? cameraTrack;
-    final hasLiveMedia = activeTrack != null;
-
-    return MouseRegion(
-      cursor: onSecondaryTapDown != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: onSecondaryTapDown,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          width: double.infinity,
-          height: double.infinity,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF10161E), Color(0xFF141A22), Color(0xFF10151D)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            border: Border.all(
-              color: _activeBorderColor,
-              width: _activeBorderColor == Colors.transparent ? 0.9 : 1.6,
-            ),
-            boxShadow: _activeBorderShadow,
-          ),
-          child: Stack(
-            children: [
-              if (hasLiveMedia)
-                Positioned.fill(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Container(color: Colors.black),
-                        livekit.VideoTrackRenderer(
-                          activeTrack,
-                          fit: screenShareTrack != null
-                              ? livekit.VideoViewFit.contain
-                              : livekit.VideoViewFit.cover,
-                          mirrorMode: isLocalUser && screenShareTrack == null
-                              ? livekit.VideoViewMirrorMode.mirror
-                              : livekit.VideoViewMirrorMode.auto,
-                        ),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.black.withValues(alpha: 0.08),
-                                Colors.black.withValues(alpha: 0.0),
-                                Colors.black.withValues(alpha: 0.36),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (activeTrack != null) ...[
+                    const ColoredBox(color: Colors.black),
+                    livekit.VideoTrackRenderer(
+                      activeTrack,
+                      fit: screenShare != null
+                          ? livekit.VideoViewFit.contain
+                          : livekit.VideoViewFit.cover,
+                      mirrorMode: isLocalUser && screenShare == null
+                          ? livekit.VideoViewMirrorMode.mirror
+                          : livekit.VideoViewMirrorMode.auto,
                     ),
-                  ),
-                )
-              else
-                Positioned.fill(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Center(
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        width: _screenShareActive ? 230 : 184,
-                        height: _screenShareActive ? 150 : 184,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            _screenShareActive ? 24 : 92,
-                          ),
-                          color: _screenShareActive
-                              ? const Color(0xFF17202B)
-                              : const Color(0xFF1E2630),
-                          border: Border.all(color: Colors.transparent),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x26000000),
-                              blurRadius: 24,
-                              offset: Offset(0, 10),
-                            ),
-                          ],
+                  ] else
+                    Center(
+                      child: SizedBox(
+                        width: avatarSize,
+                        height: avatarSize,
+                        child: _VoiceAvatarBubble(
+                          member: member,
+                          size: avatarSize,
+                          animate: true,
+                          borderRadius: BorderRadius.circular(avatarSize / 2),
                         ),
-                        child: Center(child: _buildPrimaryMedia()),
+                      ),
+                    ),
+                  Positioned(
+                    left: inset,
+                    right: inset,
+                    bottom: inset,
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: _StageIdentityPill(
+                        label: member.name,
+                        micMuted: _micMutedActive,
+                        audioMuted: _audioMutedActive,
+                        sharing:
+                            screenShare == null &&
+                            !isLocalUser &&
+                            member.voiceState.screenShareEnabled,
                       ),
                     ),
                   ),
-                ),
-              Positioned(
-                left: 20,
-                right: 20,
-                bottom: 18,
-                child: Center(
-                  child: _StageIdentityPill(
-                    label: member.name,
-                    micMuted: _micMutedActive,
-                    audioMuted: _audioMutedActive,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniVoiceTile extends StatelessWidget {
-  final Member member;
-  final livekit.VideoTrack? cameraTrack;
-  final livekit.VideoTrack? screenShareTrack;
-  final VoidCallback onTap;
-  final ValueChanged<TapDownDetails>? onSecondaryTapDown;
-  final String? volumeLabel;
-
-  const _MiniVoiceTile({
-    required this.member,
-    required this.cameraTrack,
-    required this.screenShareTrack,
-    required this.onTap,
-    this.onSecondaryTapDown,
-    this.volumeLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final activeTrack = screenShareTrack ?? cameraTrack;
-
-    return MouseRegion(
-      cursor: onSecondaryTapDown != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: onSecondaryTapDown,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            width: 148,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: NewChatColors.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color:
-                    member.voiceState.micMuted || member.voiceState.audioMuted
-                    ? const Color(0xFFFF667E)
-                    : member.voiceState.speaking
-                    ? const Color(0xFF54D17A)
-                    : Colors.transparent,
-              ),
-              boxShadow:
-                  member.voiceState.micMuted || member.voiceState.audioMuted
-                  ? const [
-                      BoxShadow(
-                        color: Color(0x18FF667E),
-                        blurRadius: 14,
-                        offset: Offset(0, 0),
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : member.voiceState.speaking
-                  ? const [
-                      BoxShadow(
-                        color: Color(0x1854D17A),
-                        blurRadius: 14,
-                        offset: Offset(0, 0),
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: activeTrack != null
-                                ? Colors.black
-                                : member.role == 'owner'
-                                ? const Color(0xFF2C2214)
-                                : NewChatColors.panelAlt,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color:
-                                  member.voiceState.micMuted ||
-                                      member.voiceState.audioMuted
-                                  ? const Color(0xFFFF667E)
-                                  : member.voiceState.speaking
-                                  ? const Color(0xFF54D17A)
-                                  : Colors.transparent,
-                            ),
-                          ),
-                          child: activeTrack != null
-                              ? livekit.VideoTrackRenderer(
-                                  activeTrack,
-                                  fit: screenShareTrack != null
-                                      ? livekit.VideoViewFit.cover
-                                      : livekit.VideoViewFit.cover,
-                                  mirrorMode: livekit.VideoViewMirrorMode.auto,
-                                )
-                              : _VoiceAvatarBubble(
-                                  member: member,
-                                  size: 42,
-                                  animate: true,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                        ),
-                        if (member.isOwner)
-                          Positioned(
-                            left: -4,
-                            top: -9,
-                            child: Transform.rotate(
-                              angle: -0.42,
-                              alignment: Alignment.bottomRight,
-                              child: Text(
-                                '👑',
-                                style: yappaEmojiTextStyle(13, height: 1),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const Spacer(),
-                    if (member.voiceState.speaking)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.graphic_eq_rounded,
-                        color: Color(0xFF54D17A),
-                      )
-                    else if (member.voiceState.screenShareEnabled)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.screen_share_rounded,
-                        color: Color(0xFF54D17A),
-                      )
-                    else if (member.voiceState.cameraEnabled)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.videocam_rounded,
-                        color: Color(0xFF54D17A),
-                      ),
-                  ],
-                ),
-                const Spacer(),
-                Text(
-                  member.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (member.voiceState.speaking)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.graphic_eq_rounded,
-                        color: Color(0xFF54D17A),
-                      ),
-                    if (member.voiceState.micMuted)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.mic_off_rounded,
-                        color: Color(0xFFFF667E),
-                      ),
-                    if (member.voiceState.audioMuted)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.volume_off_rounded,
-                        color: Color(0xFFFF667E),
-                      ),
-                    if (member.voiceState.cameraEnabled)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.videocam_rounded,
-                        color: Color(0xFF54D17A),
-                      ),
-                    if (member.voiceState.screenShareEnabled)
-                      const _MiniTileStatusIcon(
-                        icon: Icons.screen_share_rounded,
-                        color: Color(0xFF54D17A),
-                      ),
-                    if (!member.voiceState.speaking &&
-                        !member.voiceState.micMuted &&
-                        !member.voiceState.audioMuted &&
-                        !member.voiceState.cameraEnabled &&
-                        !member.voiceState.screenShareEnabled)
-                      Text(
-                        'Click to focus',
-                        style: TextStyle(
-                          color: NewChatColors.textMuted,
-                          fontSize: 11,
-                        ),
-                      ),
-                    if (volumeLabel != null)
-                      Container(
+                  if (volumeLabel != null)
+                    Positioned(
+                      top: inset,
+                      left: inset,
+                      child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: NewChatColors.panelAlt,
+                          color: Colors.black.withValues(alpha: 0.55),
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: NewChatColors.outline),
                         ),
                         child: Text(
                           volumeLabel!,
-                          style: TextStyle(
-                            color: NewChatColors.textMuted,
+                          style: const TextStyle(
                             fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -2510,68 +2222,64 @@ class _VoiceAvatarBubble extends StatelessWidget {
   }
 }
 
-class _MiniTileStatusIcon extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-
-  const _MiniTileStatusIcon({required this.icon, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 22,
-      height: 22,
-      decoration: BoxDecoration(
-        color: NewChatColors.panelAlt,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: NewChatColors.outline),
-      ),
-      child: Icon(icon, size: 13, color: color),
-    );
-  }
-}
-
 class _StageIdentityPill extends StatelessWidget {
   final String label;
   final bool micMuted;
   final bool audioMuted;
 
+  /// They are sharing their screen but it is not showing here yet.
+  final bool sharing;
+
   const _StageIdentityPill({
     required this.label,
     required this.micMuted,
     required this.audioMuted,
+    this.sharing = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: NewChatColors.surface,
+        color: Colors.black.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: NewChatColors.outline),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+            ),
           ),
-          if (micMuted || audioMuted) const SizedBox(width: 10),
-          if (micMuted)
+          if (micMuted) ...[
+            const SizedBox(width: 6),
             const Icon(
               Icons.mic_off_rounded,
               size: 15,
               color: Color(0xFFFF667E),
             ),
-          if (micMuted && audioMuted) const SizedBox(width: 8),
-          if (audioMuted)
+          ],
+          if (audioMuted) ...[
+            const SizedBox(width: 6),
             const Icon(
               Icons.volume_off_rounded,
               size: 15,
-              color: Color(0xFFFFD37A),
+              color: Color(0xFFFF667E),
             ),
+          ],
+          if (sharing) ...[
+            const SizedBox(width: 6),
+            const Icon(
+              Icons.screen_share_rounded,
+              size: 15,
+              color: Color(0xFF54D17A),
+            ),
+          ],
         ],
       ),
     );

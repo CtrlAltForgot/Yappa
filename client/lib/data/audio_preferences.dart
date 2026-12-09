@@ -29,7 +29,7 @@ class YappaAudioPreferences {
       YappaVoiceInputMode.voiceActivityDetection;
   static String pushToTalkKeyLabel = 'Mouse 4';
   static double inputGain = 1.0;
-  static bool automaticSensitivity = false;
+  static bool automaticSensitivity = true;
   static double manualSensitivity = 0.12;
   static bool echoCancellation = true;
   static bool noiseSuppression = true;
@@ -55,7 +55,7 @@ class YappaAudioPreferences {
             : 'Mouse 4';
 
     inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(0.5, 3.0);
-    automaticSensitivity = prefs.getBool(_automaticSensitivityKey) ?? false;
+    automaticSensitivity = prefs.getBool(_automaticSensitivityKey) ?? true;
     manualSensitivity =
         (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(0.0, 0.95);
     echoCancellation = prefs.getBool(_echoCancellationKey) ?? true;
