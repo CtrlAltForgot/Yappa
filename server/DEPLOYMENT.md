@@ -163,6 +163,23 @@ verifies the older installation. The newer directory is retained as
 `.pre-rollback`. Activity created after the upgrade is therefore preserved but
 is not present in the active older snapshot. Never merge the two databases.
 
+## In-place code update for a Compose deployment
+
+A deployment that runs directly from a folder containing this directory's
+`Dockerfile`, `docker-compose.yml`, `src/`, `.env`, and `data/` (the layout of
+the project's Unraid host) can take a backend-code update without a bundle:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CtrlAltForgot/Yappa/main/server/update-in-place.sh | bash
+```
+
+`update-in-place.sh` replaces only `src/`, `package.json`, and
+`package-lock.json`, builds before stopping the backend, copies the previous
+code and the stopped `data/` folder to a sibling `*-update-backups/<timestamp>`
+folder, and puts both back if the new backend does not become healthy. It does
+not apply changes to Compose, Caddy, LiveKit, or `.env`, and it is not a
+replacement for the encrypted backup and verified upgrade path above.
+
 ## Data-preserving uninstall
 
 Uninstall requires two new absolute destinations and preserves server state by

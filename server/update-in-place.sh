@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Updates the backend code of an in-place Docker Compose deployment of Yappa,
+# such as the project's Unraid host, to a revision of the GitHub repository.
+#
+# Run as the deployment's administrator on the server itself:
+#
+#   curl -fsSL https://raw.githubusercontent.com/CtrlAltForgot/Yappa/main/server/update-in-place.sh | bash
+#
+# To install a specific revision instead of main, end the line with
+# "| bash -s -- REVISION".
+#
+# It replaces only src/, package.json and package-lock.json. It never touches
+# .env, livekit.yaml, data/, docker-compose.yml, Caddyfile or the Dockerfile.
+# The new image is built before the running backend is stopped, the data
+# folder is copied while the backend is stopped, and the previous code and
+# data are put back automatically if the new backend does not become healthy.
+#
+#   YAPPA_DEPLOY_DIR   deployment folder (default /mnt/user/appdata/yappa)
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+# Everything runs inside main so that a piped copy of this script is read in
+# full before the first command starts, and no command can swallow the rest.
+main() {
+  local REF="${1:-main}"
+  DEPLOY_DIR="${YAPPA_DEPLOY_DIR:-/mnt/user/appdata/yappa}"
+  REPOSITORY="CtrlAltForgot/Yappa"
+  BACKEND_CONTAINER="newchat-node"
+  SOURCE_URL="${YAPPA_UPDATE_SOURCE_URL:-https://codeload.github.com/$REPOSITORY/tar.gz/$REF}"
+
+  say() { printf '\n==> %s\n' "$*"; }
+  die() { printf '\nYappa update stopped: %s\n' "$*" >&2; exit 1; }
+
+  [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || die "the revision name is not valid."
+  for tool in curl tar docker diff cmp cp mv du df mktemp date; do
+    command -v "$tool" >/dev/null 2>&1 || die "this server has no '$tool' command."
+  done
+  if docker compose version >/dev/null 2>&1; then
+    compose() { docker compose "$@"; }
+  elif command -v docker-compose >/dev/null 2>&1; then
+    compose() { docker-compose "$@"; }
+  else
+    die "Docker Compose is not installed."
+  fi
+
+  [[ -d "$DEPLOY_DIR" ]] || die "$DEPLOY_DIR does not exist."
+  cd "$DEPLOY_DIR"
+  for required in docker-compose.yml Dockerfile package.json package-lock.json .env; do
+    [[ -f "$required" ]] || die "$DEPLOY_DIR/$required is missing; this is not the expected Yappa deployment."
+  done
+  for required in src data; do
+    [[ -d "$required" ]] || die "$DEPLOY_DIR/$required is missing; this is not the expected Yappa deployment."
+  done
+  [[ -f src/server.js ]] || die "$DEPLOY_DIR/src/server.js is missing."
+
+  WORK="$(mktemp -d)"
+  trap 'rm -rf -- "$WORK"' EXIT
+
+  say "Downloading Yappa ($REF)"
+  curl -fsSL --retry 2 "$SOURCE_URL" -o "$WORK/source.tar.gz" \
+    || die "the download from GitHub failed. Nothing was changed."
+  mkdir "$WORK/source"
+  tar -xzf "$WORK/source.tar.gz" -C "$WORK/source" \
+    || die "the download could not be unpacked. Nothing was changed."
+  NEW=""
+  for candidate in "$WORK"/source/*/server; do
+    [[ -d "$candidate" ]] && NEW="$candidate"
+  done
+  [[ -n "$NEW" && -f "$NEW/src/server.js" && -f "$NEW/package.json" \
+    && -f "$NEW/package-lock.json" ]] \
+    || die "the download does not contain the Yappa backend. Nothing was changed."
+
+  if diff -rq "$NEW/src" src >/dev/null 2>&1 \
+    && cmp -s "$NEW/package.json" package.json \
+    && cmp -s "$NEW/package-lock.json" package-lock.json; then
+    say "The backend code is already up to date. Nothing was changed."
+    exit 0
+  fi
+
+  for unmanaged in docker-compose.yml Dockerfile Caddyfile; do
+    if [[ -f "$NEW/$unmanaged" && -f "$unmanaged" ]] \
+      && ! cmp -s "$NEW/$unmanaged" "$unmanaged"; then
+      echo "Note: $unmanaged here differs from the repository and is left as it is."
+    fi
+  done
+
+  STAMP="$(date +%Y%m%d-%H%M%S)"
+  BACKUP="$(dirname -- "$DEPLOY_DIR")/$(basename -- "$DEPLOY_DIR")-update-backups/$STAMP"
+  data_kb="$(du -sk data | cut -f1)"
+  free_kb="$(df -Pk "$(dirname -- "$DEPLOY_DIR")" | tail -n 1 | tr -s ' ' | cut -d ' ' -f4)"
+  if [[ "$free_kb" =~ ^[0-9]+$ ]] && (( free_kb < data_kb * 2 + 1048576 )); then
+    die "there is not enough free disk space to back up the data folder first."
+  fi
+  mkdir -p "$BACKUP/code"
+  cp -a src package.json package-lock.json "$BACKUP/code/"
+
+  install_code() {
+    local from="$1"
+    rm -rf -- "$DEPLOY_DIR/src.incoming"
+    cp -a "$from/src" "$DEPLOY_DIR/src.incoming"
+    rm -rf -- "$DEPLOY_DIR/src.replaced"
+    mv "$DEPLOY_DIR/src" "$DEPLOY_DIR/src.replaced"
+    mv "$DEPLOY_DIR/src.incoming" "$DEPLOY_DIR/src"
+    rm -rf -- "$DEPLOY_DIR/src.replaced"
+    cp "$from/package.json" "$DEPLOY_DIR/package.json"
+    cp "$from/package-lock.json" "$DEPLOY_DIR/package-lock.json"
+    chown -R --reference="$DEPLOY_DIR/docker-compose.yml" \
+      "$DEPLOY_DIR/src" "$DEPLOY_DIR/package.json" \
+      "$DEPLOY_DIR/package-lock.json" 2>/dev/null || true
+    chmod -R u+rwX,go+rX "$DEPLOY_DIR/src" 2>/dev/null || true
+  }
+
+  backend_healthy() {
+    local attempt status
+    for attempt in $(seq 1 60); do
+      status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+        "$BACKEND_CONTAINER" 2>/dev/null || true)"
+      if [[ "$status" == "healthy" || "$status" == "running" ]]; then
+        return 0
+      fi
+      sleep 3
+    done
+    return 1
+  }
+
+  say "Building the new backend (the current one keeps running)"
+  install_code "$NEW"
+  if ! compose build; then
+    install_code "$BACKUP/code"
+    die "the new backend did not build. The previous code was put back and the server was never stopped."
+  fi
+
+  say "Stopping the backend and copying its data to $BACKUP/data"
+  compose stop "$BACKEND_CONTAINER"
+  if ! cp -a data "$BACKUP/data"; then
+    install_code "$BACKUP/code"
+    compose up -d || true
+    die "the data folder could not be backed up. The previous backend was started again."
+  fi
+
+  say "Starting the updated backend"
+  if compose up -d && backend_healthy; then
+    say "Yappa's backend is updated to $REF and healthy."
+    echo "The previous code and data are kept in $BACKUP"
+    compose ps || true
+    exit 0
+  fi
+
+  say "The updated backend did not become healthy. Putting the previous version back."
+  docker logs --tail 40 "$BACKEND_CONTAINER" 2>&1 || true
+  compose stop "$BACKEND_CONTAINER" || true
+  install_code "$BACKUP/code"
+  mv data "data.failed-update-$STAMP"
+  cp -a "$BACKUP/data" data
+  compose build || true
+  compose up -d || true
+  if backend_healthy; then
+    die "the update failed and the previous backend is running again. The data from the failed attempt is in $DEPLOY_DIR/data.failed-update-$STAMP."
+  fi
+  die "the update failed and the previous backend did not come back either. Code and data backups are in $BACKUP."
+}
+
+main "$@" </dev/null

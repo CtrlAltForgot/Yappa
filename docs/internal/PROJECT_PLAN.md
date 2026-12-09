@@ -632,6 +632,24 @@ that the repository is ahead of the deployed server.
 
 ### Safe update procedure
 
+For a backend-code-only change (`server/src/**`, `package.json`,
+`package-lock.json`), the owner can run `server/update-in-place.sh` on the
+Unraid host itself, with no SSH access from a workstation:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CtrlAltForgot/Yappa/main/server/update-in-place.sh | bash
+```
+
+It downloads the requested revision, builds the new image while the current
+backend keeps running, stops the backend, copies `data/` and the previous code
+to `/mnt/user/appdata/yappa-update-backups/<timestamp>`, starts the new
+backend, and restores the previous code and data if the container does not
+become healthy. It never changes `.env`, `livekit.yaml`, `docker-compose.yml`,
+`Caddyfile`, or the `Dockerfile`; changes to those still need the manual
+procedure below. Added 2026-12-08 and exercised only against a simulated
+deployment with a stand-in Docker command (success, build failure, unhealthy
+rollback, already-current); it has not yet been run on the Unraid host.
+
 1. Inspect container status and the current deployment.
 2. Back up material data before a risky migration:
 
