@@ -6,6 +6,17 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Talk over music (client only): the DJ music on a device fades to 35% (a
+  setting) while someone else in its voice deck is speaking and back up
+  0.7 s after they stop. Local to each device. Half as deep for the person
+  the room is singing along with. `DjController.setSpeechPlaying` gives
+  text to speech the same dip. Settings > Audio > Talk over music.
+- Sing along (client only): while in a voice deck with the DJ playing, the
+  music is held within about 35 ms of the server clock instead of 600 ms,
+  and when one person holds a voice for a few seconds every other device
+  plays its music later by that person's measured voice delay, so they are
+  heard on the beat. Automatic; Settings > Audio > Sing along has an off
+  switch and a fine-tune slider. The singer still hears others late.
 - Server Admin uses the same layout as App Settings: one sidebar with a
   hint under each page, grouped into Server (Branding, Storage, Server
   Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ). The
@@ -18,6 +29,12 @@ a complete semantic-versioning policy.
   joins, so nobody can decode what was said before they arrived. A text
   channel or voice side chat never copies its earlier messages to another
   device. Enhanced channels show a small shield in the channel list.
+- Linux: Yappa comes back the way you left it. It remembers its window size
+  and whether it was maximized (and its position on X11; Wayland desktops
+  place windows themselves), and after an update restart it stays minimized
+  if it was minimized and does not take focus if you were in another app. It
+  also reopens the app tab you were on (DJ, Calendar, Files), not just the
+  server and channel. Windows does not restore its window yet.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

@@ -24,6 +24,7 @@ import '../data/mls_channel_runtime.dart';
 import '../data/mls_delivery_models.dart';
 import '../data/realtime_client.dart';
 import '../data/secret_storage.dart';
+import '../data/sing_along.dart';
 import '../data/voice_transport_service.dart';
 import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
@@ -57,6 +58,7 @@ class AppState extends ChangeNotifier {
   static const _currentUsernameKey = 'yappa_current_username';
   static const _selectedServerIdKey = 'yappa_selected_server_id';
   static const _selectedChannelIdKey = 'yappa_selected_channel_id';
+  static const _selectedAppKey = 'yappa_selected_app';
   static const _localProfilesKey = 'yappa_local_profiles';
   static const _globalYuidKey = 'yappa_global_yuid';
   static const _voiceMemberVolumesKey = 'yappa_voice_member_volumes';
@@ -72,6 +74,25 @@ class AppState extends ChangeNotifier {
   late final DjController dj = DjController(api: _api)
     ..addListener(_handleDjChanged);
   bool _djVisible = false;
+
+  /// Keeps DJ music and voice together while in a call (sing_along.dart).
+  late final SingAlongCoordinator _singAlong = SingAlongCoordinator(
+    voice: _voiceTransport,
+    apply: dj.setVoiceSync,
+    fineTuneMs: () => YappaAudioPreferences.singAlongFineTuneMs,
+    followSinger: () => YappaAudioPreferences.singAlongFollow,
+    duck: (level) => dj.setDuck('voice', level),
+    duckLevel: () => YappaAudioPreferences.duckForVoice
+        ? YappaAudioPreferences.duckLevel
+        : null,
+  );
+
+  /// Who the DJ music is lined up to right now (this account's own id when
+  /// it is the one singing), or null.
+  String? get singAlongSingerId => _singAlong.singerId;
+
+  void _syncSingAlong() =>
+      _singAlong.setActive(_voiceTransport.joined && dj.audible);
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -963,6 +984,7 @@ class AppState extends ChangeNotifier {
   // The sidebar only needs rebuilding when the DJ app appears or disappears;
   // the DJ widgets listen to [dj] themselves.
   void _handleDjChanged() {
+    _syncSingAlong();
     final visible = dj.info.canView;
     if (visible == _djVisible) return;
     _djVisible = visible;
@@ -990,6 +1012,40 @@ class AppState extends ChangeNotifier {
     if (selectedServerId.isEmpty) return;
     _selectedApp = (serverId: selectedServerId, appId: appId);
     notifyListeners();
+    unawaited(_persistSelectedApp());
+  }
+
+  // Remembers the open app tab on its own, so that Yappa comes back on it
+  // after a restart without rewriting everything else it stores.
+  Future<void> _persistSelectedApp() async {
+    final selected = _selectedApp;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (selected == null) {
+        await prefs.remove(_selectedAppKey);
+      } else {
+        await prefs.setString(
+          _selectedAppKey,
+          jsonEncode({'serverId': selected.serverId, 'appId': selected.appId}),
+        );
+      }
+    } catch (_) {}
+  }
+
+  void _restoreSelectedApp(String? raw) {
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final serverId = decoded['serverId'];
+      final appId = decoded['appId'];
+      if (serverId is String &&
+          serverId.isNotEmpty &&
+          appId is String &&
+          appId.isNotEmpty) {
+        _selectedApp = (serverId: serverId, appId: appId);
+      }
+    } catch (_) {}
   }
 
   List<ChatChannel> get channelsForSelectedServer {
@@ -1415,6 +1471,7 @@ class AppState extends ChangeNotifier {
   Future<void> selectChannel(String channelId) async {
     if (_selectedApp != null) {
       _selectedApp = null;
+      unawaited(_persistSelectedApp());
       if (channelId == selectedChannelId) {
         notifyListeners();
         _retryEncryptedChannelIfNotReady(channelId);
@@ -2534,6 +2591,7 @@ class AppState extends ChangeNotifier {
       }
       _selectedChannelId = result.channel.id;
       _selectedApp = null;
+      unawaited(_persistSelectedApp());
       if (result.channel.encryptionMode == ChannelEncryptionMode.e2ee &&
           result.channel.encryptionVersion == 1) {
         await _synchronizeEncryptedChannel(
@@ -2930,6 +2988,7 @@ class AppState extends ChangeNotifier {
     _voiceTransport.removeListener(_handleVoiceTransportChanged);
     _micInput.dispose();
     _voiceTransport.dispose();
+    _singAlong.dispose();
     dj.removeListener(_handleDjChanged);
     dj.dispose();
     for (final runtime in _mlsRuntimesByServerId.values) {
@@ -4576,6 +4635,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _handleVoiceTransportChanged() {
+    _syncSingAlong();
     _syncVoiceActivityFromMic();
     _syncScreenShareStateFromTransport();
     notifyListeners();
@@ -4985,6 +5045,7 @@ class AppState extends ChangeNotifier {
     _currentUsername = prefs.getString(_currentUsernameKey);
     _selectedServerId = prefs.getString(_selectedServerIdKey);
     _selectedChannelId = prefs.getString(_selectedChannelIdKey);
+    _restoreSelectedApp(prefs.getString(_selectedAppKey));
     _globalYuid = prefs.getString(_globalYuidKey);
 
     _localDisplayNamesByAccount.clear();
