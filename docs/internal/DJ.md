@@ -47,6 +47,47 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    (at most every 3 s). The next two songs (`upNext`) are downloaded early,
    and the backend prepares them early too.
 
+## Sing along (voice and music together)
+
+Added 2026-12-09, client only (`client/lib/data/sing_along.dart`, wired in
+`AppState._singAlong`). Active while this device is in a voice deck and
+playing the DJ. Nothing to switch on; the owner asked for no buttons.
+
+- Tight clock: `DjController.setVoiceSync(tight: true)` holds the player
+  within 35 ms of `serverNow - startedAt` instead of 600 ms
+  (`PlaybackAligner`). It learns how far this player's seeks miss and aims
+  off by that; after five misses in a row the tolerance doubles (up to
+  600 ms) so a player that cannot be placed precisely is not skipped every
+  1.5 s. Entering a call takes five quick clock readings, and in a call only
+  a round trip within 5 ms of the best replaces the clock offset.
+- Singer: `SingerTracker` reads LiveKit's speaking flags four times a
+  second. Someone on for 70% of three seconds becomes the singer and stays
+  it until quiet for 12 s or gone. Ties go to the lower user id so every
+  device agrees. It cannot tell singing from a long stretch of talking.
+- Shift: every device except the singer's plays its music later by
+  `send + receive + fine-tune`. `send` (30 ms capture and encode + half the
+  singer's round trip to LiveKit) is published by each device every 5 s as
+  an unreliable LiveKit data message, topic `yappa.sing.delay`,
+  `{"v":1,"sendDelayMs":n}`. `receive` is half this device's round trip +
+  the jitter buffer average over the last 2 s (`inbound-rtp`
+  `jitterBufferDelay / jitterBufferEmittedCount`) + 25 ms for the speakers.
+  The 30 and 25 ms are typical figures, not measurements; the fine-tune
+  slider (Settings > Audio > Sing along, ±250 ms, per device) covers the
+  difference. `MusicDelaySmoother` applies the median of five readings and
+  moves only on a change over 30 ms, because each move is a small skip.
+- The limit: voice takes time to travel, so only one direction can be
+  exact. The singer hears everyone else about two trips late. Not fixable.
+- Not verified with real audio: the sandbox has no sound device or second
+  client. Covered by `client/test/sing_along_test.dart` (stats parsing,
+  singer choice, smoothing, aligner, coordinator with a fake call). To
+  check on real devices: whether `audioplayers` on Linux (GStreamer) can
+  be placed within 35 ms, and whether shifts are audible as skips.
+- Not done: voice processing is unchanged (noise suppression and voice
+  isolation can dull singing; the DJ plays outside WebRTC so echo
+  cancellation does not remove it from a microphone near speakers), no
+  jitter buffer target (the WebRTC plugin exposes none), no lining up of
+  two singers for a listener, no measured calibration of device delay.
+
 ## Matching tiers
 
 `matchCandidates` returns every acceptable upload, best first, and the room

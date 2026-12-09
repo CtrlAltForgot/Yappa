@@ -1,10 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum YappaVoiceInputMode {
-  pushToTalk,
-  alwaysOn,
-  voiceActivityDetection,
-}
+enum YappaVoiceInputMode { pushToTalk, alwaysOn, voiceActivityDetection }
 
 class YappaAudioPreferences {
   static const _preferredInputDeviceIdKey =
@@ -14,12 +10,13 @@ class YappaAudioPreferences {
   static const _voiceInputModeKey = 'yappa_audio_voice_input_mode';
   static const _pushToTalkKeyLabelKey = 'yappa_audio_push_to_talk_key_label';
   static const _inputGainKey = 'yappa_audio_input_gain';
-  static const _automaticSensitivityKey =
-      'yappa_audio_automatic_sensitivity';
+  static const _automaticSensitivityKey = 'yappa_audio_automatic_sensitivity';
   static const _manualSensitivityKey = 'yappa_audio_manual_sensitivity';
   static const _echoCancellationKey = 'yappa_audio_echo_cancellation';
   static const _noiseSuppressionKey = 'yappa_audio_noise_suppression';
   static const _autoGainControlKey = 'yappa_audio_auto_gain_control';
+  static const _singAlongFollowKey = 'yappa_audio_sing_along_follow';
+  static const _singAlongFineTuneKey = 'yappa_audio_sing_along_fine_tune_ms';
 
   static bool _loaded = false;
 
@@ -34,6 +31,13 @@ class YappaAudioPreferences {
   static bool echoCancellation = true;
   static bool noiseSuppression = true;
   static bool autoGainControl = true;
+
+  /// Sing along: shift DJ music to line up with whoever is singing in the
+  /// call, and a manual correction in milliseconds for this device's
+  /// microphone and speakers (positive plays the music later).
+  static bool singAlongFollow = true;
+  static int singAlongFineTuneMs = 0;
+  static const int singAlongFineTuneLimitMs = 250;
 
   static Future<void> load() async {
     if (_loaded) return;
@@ -51,16 +55,23 @@ class YappaAudioPreferences {
 
     pushToTalkKeyLabel =
         prefs.getString(_pushToTalkKeyLabelKey)?.trim().isNotEmpty == true
-            ? prefs.getString(_pushToTalkKeyLabelKey)!.trim()
-            : 'Mouse 4';
+        ? prefs.getString(_pushToTalkKeyLabelKey)!.trim()
+        : 'Mouse 4';
 
     inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(0.5, 3.0);
     automaticSensitivity = prefs.getBool(_automaticSensitivityKey) ?? true;
-    manualSensitivity =
-        (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(0.0, 0.95);
+    manualSensitivity = (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(
+      0.0,
+      0.95,
+    );
     echoCancellation = prefs.getBool(_echoCancellationKey) ?? true;
     noiseSuppression = prefs.getBool(_noiseSuppressionKey) ?? true;
     autoGainControl = prefs.getBool(_autoGainControlKey) ?? true;
+    singAlongFollow = prefs.getBool(_singAlongFollowKey) ?? true;
+    singAlongFineTuneMs = (prefs.getInt(_singAlongFineTuneKey) ?? 0).clamp(
+      -singAlongFineTuneLimitMs,
+      singAlongFineTuneLimitMs,
+    );
 
     _loaded = true;
   }
@@ -68,8 +79,9 @@ class YappaAudioPreferences {
   static Future<void> setPreferredInputDeviceId(String? value) async {
     await load();
 
-    preferredInputDeviceId =
-        (value == null || value.trim().isEmpty) ? null : value.trim();
+    preferredInputDeviceId = (value == null || value.trim().isEmpty)
+        ? null
+        : value.trim();
 
     final prefs = await SharedPreferences.getInstance();
     if (preferredInputDeviceId == null) {
@@ -85,8 +97,9 @@ class YappaAudioPreferences {
   static Future<void> setPreferredOutputDeviceId(String? value) async {
     await load();
 
-    preferredOutputDeviceId =
-        (value == null || value.trim().isEmpty) ? null : value.trim();
+    preferredOutputDeviceId = (value == null || value.trim().isEmpty)
+        ? null
+        : value.trim();
 
     final prefs = await SharedPreferences.getInstance();
     if (preferredOutputDeviceId == null) {
@@ -156,6 +169,23 @@ class YappaAudioPreferences {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_noiseSuppressionKey, value);
+  }
+
+  static Future<void> setSingAlongFollow(bool value) async {
+    await load();
+    singAlongFollow = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_singAlongFollowKey, value);
+  }
+
+  static Future<void> setSingAlongFineTuneMs(int value) async {
+    await load();
+    singAlongFineTuneMs = value.clamp(
+      -singAlongFineTuneLimitMs,
+      singAlongFineTuneLimitMs,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_singAlongFineTuneKey, singAlongFineTuneMs);
   }
 
   static Future<void> setAutoGainControl(bool value) async {

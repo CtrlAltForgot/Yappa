@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Sing along (client only): while in a voice deck with the DJ playing, the
+  music is held within about 35 ms of the server clock instead of 600 ms,
+  and when one person holds a voice for a few seconds every other device
+  plays its music later by that person's measured voice delay, so they are
+  heard on the beat. Automatic; Settings > Audio > Sing along has an off
+  switch and a fine-tune slider. The singer still hears others late.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

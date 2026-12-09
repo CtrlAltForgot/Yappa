@@ -11,6 +11,7 @@ import 'dart:convert';
 
 import '../models/dj_model.dart';
 import 'api_client.dart';
+import 'sing_along.dart';
 
 /// The DJ app on the client: what the selected server's DJ room is doing,
 /// and the local player that keeps this device in sync with it.
@@ -27,7 +28,6 @@ import 'api_client.dart';
 class DjController extends ChangeNotifier {
   static const _volumeKey = 'yappa_dj_volume';
   static const _listeningKey = 'yappa_dj_listening';
-  static const _driftToleranceMs = 600;
 
   final ApiClient _api;
 
@@ -57,6 +57,11 @@ class DjController extends ChangeNotifier {
   int? _loadedStartedAt;
   bool _playing = false;
   int _lastSeekAt = 0;
+  // In a voice call the music is held much closer to the clock, so people
+  // singing along are on the same beat (see sing_along.dart).
+  final PlaybackAligner _aligner = PlaybackAligner();
+  int _musicDelayMs = 0;
+  bool _calibrating = false;
   bool _syncing = false;
   bool _syncAgain = false;
   Timer? _syncTimer;
@@ -84,6 +89,47 @@ class DjController extends ChangeNotifier {
 
   /// True when sound is coming out right now.
   bool get audible => shouldListen && _playing;
+
+  /// How far behind the room this device plays, to line the music up with
+  /// someone singing in the voice call. Zero most of the time.
+  int get musicDelayMs => _musicDelayMs;
+
+  /// True while the music is being held tight to the clock for a call.
+  bool get tightSync => _aligner.tight;
+
+  /// Called by sing along. [tight] while this device is in a voice call;
+  /// [musicDelayMs] is how much later than the room to play.
+  void setVoiceSync({required bool tight, required int musicDelayMs}) {
+    final delay = tight ? musicDelayMs.clamp(0, 1500) : 0;
+    if (tight == _aligner.tight && delay == _musicDelayMs) return;
+    final becameTight = tight && !_aligner.tight;
+    _aligner.tight = tight;
+    _musicDelayMs = delay;
+    _aligner.targetMoved();
+    // Move now instead of waiting out the pause between corrections.
+    _lastSeekAt = 0;
+    if (becameTight) unawaited(_calibrateClock());
+    notifyListeners();
+    _sync();
+  }
+
+  /// Several quick round trips; the fastest gives the best clock reading.
+  Future<void> _calibrateClock() async {
+    if (_calibrating) return;
+    _calibrating = true;
+    try {
+      for (var i = 0; i < 5 && _aligner.tight && _serverId != null; i += 1) {
+        await refreshState();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+    } finally {
+      _calibrating = false;
+    }
+  }
+
+  /// Where the player should be in the current song, in milliseconds.
+  int _expectedMs(DjNowPlaying current) =>
+      serverNow - current.startedAt - _musicDelayMs;
 
   /// Milliseconds since the epoch on the server's clock.
   int get serverNow => DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
@@ -129,6 +175,7 @@ class DjController extends ChangeNotifier {
       _room = DjRoomState.empty;
       _clockOffsetMs = 0;
       _bestRttMs = 1 << 30;
+      _aligner.reset();
       _downloads.clear();
       _downloadFailedAt.clear();
       _cacheDir = null;
@@ -247,7 +294,9 @@ class DjController extends ChangeNotifier {
       );
       final rtt = receivedAt - sentAt;
       // The fastest round trip gives the best clock estimate.
-      if (rtt <= _bestRttMs + 50) {
+      // A reading is off by at most half its round trip, so in a call only
+      // one about as fast as the best so far may replace it.
+      if (rtt <= _bestRttMs + (_aligner.tight ? 5 : 50)) {
         _bestRttMs = rtt < _bestRttMs ? rtt : _bestRttMs;
         _clockOffsetMs = state.serverTime + rtt ~/ 2 - receivedAt;
       }
@@ -477,7 +526,7 @@ class DjController extends ChangeNotifier {
         _setProblem(null);
         return;
       }
-      var expected = serverNow - current.startedAt;
+      var expected = _expectedMs(current);
       if (expected >= current.durationMs - 250) {
         await _stopPlayer();
         return;
@@ -496,22 +545,26 @@ class DjController extends ChangeNotifier {
       // The owner moved the song (seek, restart or resume): jump right away.
       final moved = _loadedStartedAt != current.startedAt;
       if (!_playing || moved) {
-        await player.seek(Duration(milliseconds: expected)).timeout(step);
+        await _seekTo(player, current, step);
         if (!_playing) await player.resume().timeout(step);
         _playing = true;
         _loadedStartedAt = current.startedAt;
-        _lastSeekAt = now;
+        _lastSeekAt = DateTime.now().millisecondsSinceEpoch;
+        _aligner.targetMoved();
         _setProblem(null);
         notifyListeners();
         return;
       }
+      if (now - _lastSeekAt < _aligner.minIntervalMs) return;
+      // Reading the position takes a moment; compare it with where the
+      // song should have been halfway through the read.
+      final before = _expectedMs(current);
       final actual = await player.getCurrentPosition().timeout(step);
-      if (actual == null || now - _lastSeekAt < 3000) return;
-      expected = serverNow - current.startedAt;
-      if ((actual.inMilliseconds - expected).abs() > _driftToleranceMs) {
-        await player.seek(Duration(milliseconds: expected)).timeout(step);
-        _lastSeekAt = now;
-      }
+      if (actual == null) return;
+      expected = (before + _expectedMs(current)) ~/ 2;
+      if (!_aligner.shouldCorrect(actual.inMilliseconds - expected)) return;
+      await _seekTo(player, current, step);
+      _lastSeekAt = DateTime.now().millisecondsSinceEpoch;
     } catch (error) {
       _playing = false;
       _loadedPlayId = null;
@@ -529,6 +582,18 @@ class DjController extends ChangeNotifier {
       _player = null;
       if (stuck != null) unawaited(stuck.dispose().catchError((_) {}));
     }
+  }
+
+  Future<void> _seekTo(
+    AudioPlayer player,
+    DjNowPlaying current,
+    Duration step,
+  ) async {
+    final target = (_expectedMs(current) + _aligner.seekBiasMs).clamp(
+      0,
+      current.durationMs,
+    );
+    await player.seek(Duration(milliseconds: target)).timeout(step);
   }
 
   void _setProblem(String? problem) {
