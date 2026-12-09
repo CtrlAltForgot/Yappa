@@ -11,6 +11,7 @@ import 'package:http/io_client.dart';
 
 import 'attachment_secretstream.dart';
 import 'mls_delivery_models.dart';
+import '../models/calendar_model.dart';
 import '../models/channel_model.dart';
 import '../models/link_preview_model.dart';
 import '../models/member_model.dart';
@@ -1215,6 +1216,134 @@ class ApiClient {
         code: 'invalid_storage_response',
       );
     }
+  }
+
+  T _parseCalendarResponse<T>(T Function() parse) {
+    try {
+      return parse();
+    } on Object {
+      throw ApiException(
+        'The server returned incomplete calendar data.',
+        code: 'invalid_calendar_response',
+      );
+    }
+  }
+
+  Future<ServerCalendar> fetchCalendar({
+    required String baseUrl,
+    required String token,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'GET',
+      '$normalized/api/calendar',
+      token: token,
+    );
+    return _parseCalendarResponse(
+      () => ServerCalendar.fromJson(
+        Map<String, dynamic>.from(json['calendar'] as Map),
+      ),
+    );
+  }
+
+  Future<ServerCalendar> updateCalendarSettings({
+    required String baseUrl,
+    required String token,
+    required Map<String, dynamic> patch,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'PATCH',
+      '$normalized/api/calendar/settings',
+      token: token,
+      body: patch,
+    );
+    return _parseCalendarResponse(
+      () => ServerCalendar.fromJson(
+        Map<String, dynamic>.from(json['calendar'] as Map),
+      ),
+    );
+  }
+
+  Future<List<String>> fetchCalendarTimezones({
+    required String baseUrl,
+    required String token,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'GET',
+      '$normalized/api/calendar/timezones',
+      token: token,
+    );
+    return _parseCalendarResponse(
+      () => (json['timezones'] as List)
+          .map((zone) => zone.toString())
+          .toList(growable: false),
+    );
+  }
+
+  /// Events touching the inclusive range of calendar days [from]..[to].
+  Future<List<CalendarEvent>> fetchCalendarEvents({
+    required String baseUrl,
+    required String token,
+    required CalendarDay from,
+    required CalendarDay to,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'GET',
+      '$normalized/api/calendar/events?from=${from.toIso()}&to=${to.toIso()}',
+      token: token,
+    );
+    return _parseCalendarResponse(
+      () => (json['events'] as List)
+          .map(
+            (event) =>
+                CalendarEvent.fromJson(Map<String, dynamic>.from(event as Map)),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  /// Creates an event, or replaces the event [eventId] when it is given.
+  Future<CalendarEvent> saveCalendarEvent({
+    required String baseUrl,
+    required String token,
+    required Map<String, dynamic> event,
+    String? eventId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = eventId == null
+        ? await _requestJson(
+            'POST',
+            '$normalized/api/calendar/events',
+            token: token,
+            body: event,
+          )
+        : await _requestJson(
+            'PATCH',
+            '$normalized/api/calendar/events/${Uri.encodeComponent(eventId)}',
+            token: token,
+            body: event,
+          );
+    return _parseCalendarResponse(
+      () => CalendarEvent.fromJson(
+        Map<String, dynamic>.from(json['event'] as Map),
+      ),
+    );
+  }
+
+  Future<void> deleteCalendarEvent({
+    required String baseUrl,
+    required String token,
+    required String eventId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'DELETE',
+      '$normalized/api/calendar/events/${Uri.encodeComponent(eventId)}',
+      token: token,
+    );
   }
 
   Future<ServerSettings> updateServerSettings({

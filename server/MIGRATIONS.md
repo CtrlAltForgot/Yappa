@@ -148,6 +148,15 @@ the signed manifest, hashes, and ciphertext chunks only. Source and destination
 authorization, exact-retry conflict detection, finalization, expiry,
 cancellation, and consumption are enforced by the API.
 
+Schema 7 adds `calendar_settings` (one row: enabled flag, IANA time zone, and
+the role lists allowed to view and edit) and `calendar_events` for the optional
+server calendar. Both are new tables; no existing table or row changes. Event
+titles, descriptions, locations, and times are stored as plaintext. The
+calendar integration test rebuilds a schema-6 database, reopens it, and
+confirms schema 7, preserved users and channels, an empty event table, and a
+calendar that starts switched off. Schema 7 has not been deployed to Unraid as
+of 2026-12-09.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

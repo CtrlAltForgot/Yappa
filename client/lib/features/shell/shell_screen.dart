@@ -10,6 +10,7 @@ import '../../models/server_model.dart';
 import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../admin/server_admin_dialog.dart';
+import '../calendar/server_calendar_dialog.dart';
 import '../channels/channel_sidebar.dart';
 import '../chat/chat_area.dart';
 import '../connect/connect_screen.dart';
@@ -262,6 +263,9 @@ class _ShellScreenState extends State<ShellScreen> {
             onOpenSettings: () => _showSettingsDialog(context),
             onOpenAdminPanel: widget.appState.isSelectedServerOwner
                 ? () => _showOwnerPanel(context)
+                : null,
+            onOpenCalendar: widget.appState.selectedServerCalendar.canView
+                ? () => showServerCalendarDialog(context, widget.appState)
                 : null,
           ),
           if (widget.appState.isSelectedServerUnreachable)
@@ -948,12 +952,14 @@ class _TopFrameBar extends StatelessWidget {
   final VoidCallback onOpenUserSettings;
   final VoidCallback onOpenSettings;
   final VoidCallback? onOpenAdminPanel;
+  final VoidCallback? onOpenCalendar;
 
   const _TopFrameBar({
     required this.appState,
     required this.onOpenUserSettings,
     required this.onOpenSettings,
     required this.onOpenAdminPanel,
+    required this.onOpenCalendar,
   });
 
   Widget _iconAction({
@@ -1035,6 +1041,14 @@ class _TopFrameBar extends StatelessWidget {
               tooltip: 'Admin Panel',
               icon: Icons.admin_panel_settings_rounded,
               onTap: onOpenAdminPanel!,
+            ),
+          ],
+          if (onOpenCalendar != null) ...[
+            const SizedBox(width: 10),
+            _iconAction(
+              tooltip: 'Calendar',
+              icon: Icons.calendar_month_rounded,
+              onTap: onOpenCalendar!,
             ),
           ],
           const Spacer(),

@@ -6,7 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
-- Nothing yet.
+- Server calendar: an optional per-server calendar with a server time zone,
+  role-based view and edit permissions, timed and all-day events, a month
+  view, and realtime refresh. Requires backend schema 7.
+- `server/update-in-place.sh` for one-command backend updates of an in-place
+  Compose deployment.
 
 ## Current pre-alpha prerelease
 

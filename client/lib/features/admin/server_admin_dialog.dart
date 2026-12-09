@@ -8,6 +8,7 @@ import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../shared/pick_and_adjust_image.dart';
 import '../../shared/network_asset_scope.dart';
+import '../calendar/calendar_admin_section.dart';
 
 Future<void> showServerAdminDialog(
   BuildContext context, {
@@ -23,6 +24,7 @@ Future<void> showServerAdminDialog(
 enum _AdminSection {
   branding,
   storage,
+  calendar,
   emojis,
   stickers,
   soundboard,
@@ -276,6 +278,8 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
         return _buildBrandingSection();
       case _AdminSection.storage:
         return _buildStorageSection();
+      case _AdminSection.calendar:
+        return CalendarAdminSection(appState: widget.appState);
       case _AdminSection.emojis:
         return _buildPlaceholderSection(
           icon: Icons.emoji_emotions_outlined,
@@ -1471,7 +1475,11 @@ class _AdminSidebar extends StatelessWidget {
               children: [
                 _AdminCategorySection(
                   title: 'SERVER',
-                  items: const [_AdminSection.branding, _AdminSection.storage],
+                  items: const [
+                    _AdminSection.branding,
+                    _AdminSection.storage,
+                    _AdminSection.calendar,
+                  ],
                   selectedSection: selectedSection,
                   onSectionSelected: onSectionSelected,
                 ),
@@ -1630,6 +1638,12 @@ _AdminSectionMeta _sectionMeta(_AdminSection section) {
         label: 'Storage',
         description: 'Inspect durable history capacity and safety headroom.',
         icon: Icons.storage_rounded,
+      );
+    case _AdminSection.calendar:
+      return const _AdminSectionMeta(
+        label: 'Calendar',
+        description: 'Turn on the server calendar and choose who can use it.',
+        icon: Icons.calendar_month_rounded,
       );
     case _AdminSection.emojis:
       return const _AdminSectionMeta(

@@ -15,6 +15,9 @@
 - **Open sign-up by default:** anyone who can reach a server can create an
   account unless the operator sets `ACCOUNT_REGISTRATION=closed`; there are no
   invitations or in-app access controls yet.
+- **Calendar is basic and plaintext:** server calendar events are stored
+  unencrypted on the server, anyone with edit access can change any event, and
+  there are no repeating events, reminders, or RSVPs yet.
 - **At-rest exposure:** Yappa does not encrypt its server database/files at
   rest. Operators must protect disks, backups, credentials, and host access.
 - **Deployment complexity:** public hosting requires correct TLS, firewall,

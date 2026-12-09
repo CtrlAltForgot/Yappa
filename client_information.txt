@@ -1,4 +1,4 @@
-📝 Yappa Update — December 8, 2026 📝
+📝 Yappa Update — December 9, 2026 📝
 
 This release brings Yappa’s client and self-hosted server back into sync and
 makes major progress toward a dependable first public release.
@@ -46,6 +46,14 @@ independent review justify that claim.
   avoiding unnecessary signing setup when you are alone in a voice deck.
   Encryption errors now identify the setup stage that failed instead of only
   showing a generic stack-overflow message.
+- Servers can now have a shared calendar. The server owner turns it on in
+  Server Admin → Calendar, picks the calendar's time zone, and chooses who can
+  see it and who can add or change events. A Calendar button then appears at
+  the top of the window with a month view; pick a day to see its events.
+  Events can have a time or last all day, plus a place and details. Times are
+  shown on the calendar's clock, with your own local time beside them when it
+  differs. Calendar events are stored on the server and are not end-to-end
+  encrypted. The server needs the current Yappa backend for this.
 - Yappa can now update itself. When a newer version is published, a strip
   appears at the top of the window: press Update now and Yappa downloads the
   new version, checks it, replaces the old one, and restarts. Your saved
