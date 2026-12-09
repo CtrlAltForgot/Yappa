@@ -304,6 +304,103 @@ void main() {
       expect(find.text('general'), findsNothing);
     });
 
+    Future<void> drag(WidgetTester tester, Offset from, Offset to) async {
+      final gesture = await tester.startGesture(from);
+      await tester.pump();
+      for (var i = 1; i <= 12; i++) {
+        await gesture.moveTo(Offset.lerp(from, to, i / 12)!);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    Rect entryRect(WidgetTester tester, String text) => tester.getRect(
+      find
+          .ancestor(
+            of: find.text(text),
+            matching: find.byType(Draggable<String>),
+          )
+          .first,
+    );
+
+    testWidgets('dropping on the bottom half of an entry puts it below', (
+      tester,
+    ) async {
+      final saved = <SidebarLayout>[];
+      await pump(tester, owner: true, saved: saved);
+      // general onto the lower part of ideas: general goes after ideas.
+      final ideas = entryRect(tester, 'ideas');
+      await drag(
+        tester,
+        tester.getCenter(find.text('general')),
+        Offset(ideas.center.dx, ideas.bottom - 4),
+      );
+      expect(_keys(saved.single)[1], ['channel:2', 'channel:1']);
+
+      // Upper part of general (now unchanged in the widget): above it.
+      saved.clear();
+      final general = entryRect(tester, 'general');
+      await drag(
+        tester,
+        tester.getCenter(find.text('ideas')),
+        Offset(general.center.dx, general.top + 4),
+      );
+      expect(_keys(saved.single)[1], ['channel:2', 'channel:1']);
+
+      // Bottom half of the last entry in a category: last in it.
+      saved.clear();
+      final lobby = entryRect(tester, 'Lobby');
+      await drag(
+        tester,
+        tester.getCenter(find.text('loose')),
+        Offset(lobby.center.dx, lobby.bottom - 4),
+      );
+      expect(_keys(saved.single).last, ['channel:3', 'channel:4']);
+    });
+
+    testWidgets('categories drop above or below other categories', (
+      tester,
+    ) async {
+      final saved = <SidebarLayout>[];
+      await pump(tester, owner: true, saved: saved);
+      final voice = entryRect(tester, 'VOICE DECKS');
+      await drag(
+        tester,
+        tester.getCenter(find.text('TEXT FEEDS')),
+        Offset(voice.center.dx, voice.bottom - 3),
+      );
+      expect(saved.single.sections.map((s) => s.category?.id), [
+        null,
+        '20',
+        '10',
+      ]);
+
+      saved.clear();
+      final text = entryRect(tester, 'TEXT FEEDS');
+      await drag(
+        tester,
+        tester.getCenter(find.text('VOICE DECKS')),
+        Offset(text.center.dx, text.top + 3),
+      );
+      expect(saved.single.sections.map((s) => s.category?.id), [
+        null,
+        '20',
+        '10',
+      ]);
+
+      // A category dropped on a channel goes right after that channel's
+      // category.
+      saved.clear();
+      final general = entryRect(tester, 'general');
+      await drag(
+        tester,
+        tester.getCenter(find.text('VOICE DECKS')),
+        general.center,
+      );
+      expect(saved, isEmpty, reason: 'already right after Text Feeds');
+    });
+
     testWidgets('the owner drags the calendar into a category', (tester) async {
       final saved = <SidebarLayout>[];
       await pump(tester, owner: true, saved: saved);
