@@ -168,10 +168,14 @@ class _ServerDjViewState extends State<ServerDjView> {
         ),
       );
     }
+    // One column at every width: the queue, playlists and history sit under
+    // the player and search, which Tristan preferred over a side column.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 920;
-        final stage = ListView(
+        final panelHeight = constraints.maxHeight.isFinite
+            ? (constraints.maxHeight - 120).clamp(420.0, 900.0)
+            : 520.0;
+        return ListView(
           padding: const EdgeInsets.all(20),
           children: [
             if (!info.toolsReady)
@@ -198,18 +202,11 @@ class _ServerDjViewState extends State<ServerDjView> {
               const SizedBox(height: 10),
               _buildResults(_results!),
             ],
-            if (!wide) ...[
-              const SizedBox(height: 16),
-              SizedBox(height: 520, child: _DjSidePanel(state: this)),
-            ],
-          ],
-        );
-        if (!wide) return stage;
-        return Row(
-          children: [
-            Expanded(child: stage),
-            VerticalDivider(width: 1, color: NewChatColors.outline),
-            SizedBox(width: 380, child: _DjSidePanel(state: this)),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: panelHeight,
+              child: _DjSidePanel(state: this),
+            ),
           ],
         );
       },
@@ -750,7 +747,7 @@ class _AddToPlaylistButton extends StatelessWidget {
   }
 }
 
-/// Queue, playlists and history beside (or below) the stage.
+/// Queue, playlists and history below the stage.
 class _DjSidePanel extends StatefulWidget {
   final _ServerDjViewState state;
 

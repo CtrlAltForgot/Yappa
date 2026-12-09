@@ -44,6 +44,8 @@ a complete semantic-versioning policy.
   developer dashboard, gives every value to copy, and finishes with "Log in
   with Spotify", which checks the app works before saving it. Signing in
   once covers every import until Yappa is closed. Client-only.
+- DJ: the queue, playlists and history now sit under the player and search
+  at every window size instead of in a right-hand column. Client-only.
 - Server Updates now also replace the backend Dockerfile, so the DJ's music
   tools get installed by the in-app updater.
 - Reordering the channel list is less fiddly: drop anywhere on a channel or
