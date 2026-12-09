@@ -51,7 +51,9 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
 ## Owner controls
 
 `POST /api/dj/pause {paused}`, `POST /api/dj/seek {positionMs}` and
-`POST /api/dj/previous` are owner-only. Pausing stores `current.pausedAt`
+`POST /api/dj/previous` are owner-only. `POST /api/dj/start` (anyone who can queue) starts an idle room
+that has songs waiting or an autoplay playlist; the client shows it as a Play
+button and turns listening on first. Pausing stores `current.pausedAt`
 (state `paused`, timer stopped); resuming and seeking move `startedAt` to
 `now + 600 ms - position`, so every client re-seeks (the client treats a
 changed `startedAt` as a jump). Back restarts the song when it is more than

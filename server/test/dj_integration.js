@@ -359,6 +359,23 @@ async function checkHttpFlow() {
     assert.equal(state.current.title, 'Video ddddddddddd');
     assert.ok(memberSocket.received.some((m) => m.event === 'dj:notice' && /Broken/.test(m.payload.message)));
 
+    // Stop leaves the room idle with songs waiting; Play starts it again.
+    await call('owner', 'POST', '/api/dj/queue', { input: 'https://youtu.be/eeeeeeeeeee' });
+    await call('owner', 'POST', '/api/dj/stop');
+    await runtime.chain;
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.status, 'idle');
+    assert.equal((await call('member', 'POST', '/api/dj/start')).status, 200);
+    await runtime.chain;
+    await settle();
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.status, 'playing');
+    assert.equal(state.current.title, 'Video eeeeeeeeeee');
+    await call('owner', 'POST', '/api/dj/queue', { input: 'https://youtu.be/ddddddddddd' });
+    await call('owner', 'POST', '/api/dj/skip');
+    await runtime.chain;
+    await settle();
+
     // Owner controls: pause keeps the spot, seek moves it, back restarts the
     // song or returns to the one before.
     assert.equal((await call('member', 'POST', '/api/dj/pause', { paused: true })).status, 403);

@@ -646,6 +646,13 @@ class DjController extends ChangeNotifier {
 
   Future<void> skip() => _request('POST', '/api/dj/skip');
 
+  /// Starts the queue when the room is idle (turning listening on first,
+  /// because the room only plays while someone listens).
+  Future<void> startRoom() async {
+    if (!_listeningEnabled) await setListeningEnabled(true);
+    await _request('POST', '/api/dj/start');
+  }
+
   /// Owner controls.
   Future<void> setPaused(bool paused) =>
       _request('POST', '/api/dj/pause', body: {'paused': paused});

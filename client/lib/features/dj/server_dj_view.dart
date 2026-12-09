@@ -241,8 +241,14 @@ class _ServerDjViewState extends State<ServerDjView> {
     final listenerText =
         '$listeners ${listeners == 1 ? 'person' : 'people'} listening';
     if (current == null) {
+      final canStart =
+          info.canQueue &&
+          !room.preparing &&
+          (room.queueLength > 0 || room.autoplayPlaylist != null);
       final idleText = room.preparing
           ? 'Getting the next song ready…'
+          : canStart
+          ? '${room.queueLength} ${room.queueLength == 1 ? 'song is' : 'songs are'} waiting. Press Play to start the music.'
           : room.queue.isNotEmpty && listeners == 0
           ? 'The queue starts as soon as someone is listening.'
           : room.autoplayPlaylist != null
@@ -278,6 +284,15 @@ class _ServerDjViewState extends State<ServerDjView> {
                 ],
               ),
             ),
+            if (canStart) ...[
+              FilledButton.icon(
+                key: const ValueKey('dj-start'),
+                onPressed: () => _run(_dj.startRoom),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Play'),
+              ),
+              const SizedBox(width: 12),
+            ],
             DjVolumeControl(controller: _dj),
           ],
         ),
