@@ -65,18 +65,30 @@ function npmPackages() {
 }
 
 function cargoPackages() {
-  const content = fs.readFileSync(
-    path.join(repositoryRoot, 'client/native/yappa_mls/Cargo.lock'),
-    'utf8',
-  );
-  return content
-    .split(/\n\[\[package\]\]\n/)
+  // Every native Rust library shipped in the client: the MLS bridge and the
+  // microphone noise suppressor.
+  const seen = new Set();
+  return [
+    'client/native/yappa_mls/Cargo.lock',
+    'client/native/yappa_denoise/Cargo.lock',
+  ]
+    .flatMap((lockfile) =>
+      fs
+        .readFileSync(path.join(repositoryRoot, lockfile), 'utf8')
+        .split(/\n\[\[package\]\]\n/),
+    )
     .map((block) => ({
       name: block.match(/^name = "([^"]+)"$/m)?.[1],
       version: block.match(/^version = "([^"]+)"$/m)?.[1],
       source: block.match(/^source = "([^"]+)"$/m)?.[1],
     }))
     .filter((item) => item.name && item.version && item.source)
+    .filter((item) => {
+      const key = `${item.name}@${item.version}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .map((item) => ({
       ecosystem: 'cargo',
       name: item.name,

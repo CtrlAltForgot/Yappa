@@ -11,6 +11,7 @@ import 'package:livekit_client/livekit_client.dart' as livekit;
 import '../models/voice_channel_settings.dart';
 import 'audio_preferences.dart';
 import 'media_e2ee_coordinator.dart';
+import 'noise_suppression_controller.dart';
 import 'secure_lan_http_overrides.dart';
 import 'sing_along.dart';
 import 'video_preferences.dart';
@@ -451,8 +452,12 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     if (participant == null || _room?.remoteParticipants.isEmpty != false) {
       return;
     }
+    // High noise suppression holds the microphone back by its lookahead, on
+    // top of what sing-along assumes for capture.
+    final sendDelayMs =
+        value + YappaNoiseSuppressionController.addedMicrophoneDelayMs;
     await participant.publishData(
-      utf8.encode(encodeSingDelay(value)),
+      utf8.encode(encodeSingDelay(sendDelayMs)),
       reliable: false,
       topic: singDelayTopic,
     );
@@ -478,7 +483,8 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       noiseSuppression: YappaAudioPreferences.noiseSuppression,
       autoGainControl: YappaAudioPreferences.autoGainControl,
       stopAudioCaptureOnMute: false,
-      highPassFilter: false,
+      // Rumble below the voice (desk bumps, hum) only costs bitrate.
+      highPassFilter: true,
       voiceIsolation: true,
       typingNoiseDetection: true,
     );
@@ -611,6 +617,10 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
         clearError: true,
       ),
     );
+
+    // The ML noise suppressor loads its model here, before the microphone
+    // opens, so the first words of a call are already clean.
+    await YappaNoiseSuppressionController.apply();
 
     final room = livekit.Room(
       roomOptions: livekit.RoomOptions(

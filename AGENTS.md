@@ -3,6 +3,8 @@
 Before changing this repository, read `docs/internal/PROJECT_PLAN.md`.
 For voice, camera, desktop audio, or screen-sharing work, also read
 `docs/platform/SCREEN_SHARING.md`.
+For microphone processing (noise suppression, echo cancellation, gain,
+Opus settings), also read `docs/platform/VOICE_PROCESSING.md`.
 For authentication, networking, encryption, messages, attachments, sessions,
 storage, deployment exposure, or release-readiness work, also read
 `docs/security/SECURITY_PLAN.md`.

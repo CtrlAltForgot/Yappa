@@ -2,6 +2,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum YappaVoiceInputMode { pushToTalk, alwaysOn, voiceActivityDetection }
 
+/// How hard Yappa cleans background noise out of the microphone.
+enum YappaNoiseSuppressionMode {
+  /// The microphone is sent as it is.
+  off,
+
+  /// WebRTC's built-in filter: takes the edge off steady noise such as fans
+  /// and adds no delay. The gentlest on singing and instruments.
+  standard,
+
+  /// The built-in filter plus Yappa's DeepFilterNet model, which also removes
+  /// keyboards, traffic, and other changing noise. Adds 30 ms.
+  high,
+}
+
 class YappaAudioPreferences {
   static const _preferredInputDeviceIdKey =
       'yappa_audio_preferred_input_device_id';
@@ -14,6 +28,8 @@ class YappaAudioPreferences {
   static const _manualSensitivityKey = 'yappa_audio_manual_sensitivity';
   static const _echoCancellationKey = 'yappa_audio_echo_cancellation';
   static const _noiseSuppressionKey = 'yappa_audio_noise_suppression';
+  static const _noiseSuppressionModeKey =
+      'yappa_audio_noise_suppression_mode';
   static const _autoGainControlKey = 'yappa_audio_auto_gain_control';
   static const _duckForVoiceKey = 'yappa_audio_duck_for_voice';
   static const _duckForSpeechKey = 'yappa_audio_duck_for_speech';
@@ -32,7 +48,12 @@ class YappaAudioPreferences {
   static bool automaticSensitivity = true;
   static double manualSensitivity = 0.12;
   static bool echoCancellation = true;
-  static bool noiseSuppression = true;
+  static YappaNoiseSuppressionMode noiseSuppressionMode =
+      YappaNoiseSuppressionMode.high;
+
+  /// Whether any noise suppression is on.
+  static bool get noiseSuppression =>
+      noiseSuppressionMode != YappaNoiseSuppressionMode.off;
   static bool autoGainControl = true;
 
   /// Sing along: shift DJ music to line up with whoever is singing in the
@@ -77,7 +98,10 @@ class YappaAudioPreferences {
       0.95,
     );
     echoCancellation = prefs.getBool(_echoCancellationKey) ?? true;
-    noiseSuppression = prefs.getBool(_noiseSuppressionKey) ?? true;
+    noiseSuppressionMode = noiseSuppressionModeFromStored(
+      mode: prefs.getString(_noiseSuppressionModeKey),
+      legacyEnabled: prefs.getBool(_noiseSuppressionKey),
+    );
     autoGainControl = prefs.getBool(_autoGainControlKey) ?? true;
     singAlongFollow = prefs.getBool(_singAlongFollowKey) ?? true;
     duckForVoice = prefs.getBool(_duckForVoiceKey) ?? true;
@@ -181,12 +205,33 @@ class YappaAudioPreferences {
     await prefs.setBool(_echoCancellationKey, value);
   }
 
-  static Future<void> setNoiseSuppression(bool value) async {
+  /// The saved mode, or for settings from before modes existed: the old
+  /// on/off switch, where "on" now means the strongest mode.
+  static YappaNoiseSuppressionMode noiseSuppressionModeFromStored({
+    required String? mode,
+    required bool? legacyEnabled,
+  }) {
+    for (final value in YappaNoiseSuppressionMode.values) {
+      if (value.name == mode) return value;
+    }
+    return legacyEnabled == false
+        ? YappaNoiseSuppressionMode.off
+        : YappaNoiseSuppressionMode.high;
+  }
+
+  static Future<void> setNoiseSuppressionMode(
+    YappaNoiseSuppressionMode value,
+  ) async {
     await load();
-    noiseSuppression = value;
+    noiseSuppressionMode = value;
 
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_noiseSuppressionKey, value);
+    await prefs.setString(_noiseSuppressionModeKey, value.name);
+    // Kept in step for older builds that only know the switch.
+    await prefs.setBool(
+      _noiseSuppressionKey,
+      value != YappaNoiseSuppressionMode.off,
+    );
   }
 
   static Future<void> setDuckForVoice(bool value) async {

@@ -52,6 +52,7 @@ flutter build linux --release \
 bundle="$release_source/client/build/linux/x64/release/bundle"
 test -x "$bundle/Yappa"
 test -f "$bundle/lib/libyappa_mls.so"
+test -f "$bundle/lib/libyappa_denoise.so"
 if [[ -n "${YAPPA_FLUTTER_ENGINE_LIBRARY:-}" ]]; then
   test -f "$YAPPA_FLUTTER_ENGINE_LIBRARY"
   install -m 644 "$YAPPA_FLUTTER_ENGINE_LIBRARY" \

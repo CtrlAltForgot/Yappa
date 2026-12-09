@@ -28,6 +28,7 @@ add_library(${PLUGIN_NAME} SHARED
   "../common/cpp/src/yappa_portal_capture.cc"
   "../common/cpp/src/flutter_webrtc.cc"
   "../common/cpp/src/flutter_webrtc_base.cc"
+  "../common/cpp/src/yappa_noise_suppressor.cc"
   "../common/cpp/src/flutter_common.cc"
   "loopback_capturer_factory.cc"
   "flutter_webrtc_plugin.cc"
@@ -56,6 +57,8 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
 )
 target_link_libraries(${PLUGIN_NAME} PRIVATE flutter)
 target_link_libraries(${PLUGIN_NAME} PRIVATE PkgConfig::GTK)
+# yappa_noise_suppressor.cc loads libyappa_denoise.so at run time.
+target_link_libraries(${PLUGIN_NAME} PRIVATE ${CMAKE_DL_LIBS})
 
 pkg_check_modules(GSTREAMER REQUIRED IMPORTED_TARGET
   gstreamer-1.0

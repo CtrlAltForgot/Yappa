@@ -308,6 +308,10 @@ class SingAlongCoordinator {
   /// ducking for voices off.
   final double? Function()? duckLevel;
 
+  /// Called when this device starts or stops being the singer, so noise
+  /// suppression can ease off a voice it would treat as noise.
+  final void Function(bool singing)? localSinging;
+
   final int Function() _now;
 
   SingAlongCoordinator({
@@ -317,6 +321,7 @@ class SingAlongCoordinator {
     required this.followSinger,
     this.duck,
     this.duckLevel,
+    this.localSinging,
     int Function()? now,
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
 
@@ -354,6 +359,7 @@ class SingAlongCoordinator {
     _timer = null;
     _tracker.reset();
     _smoother.reset();
+    if (_singer != null && _singer == voice.localId) localSinging?.call(false);
     _singer = null;
     _musicDelayMs = 0;
     _lastPublishedAt = 0;
@@ -387,6 +393,9 @@ class SingAlongCoordinator {
     }
 
     if (singer != _singer) {
+      if ((singer == localId) != (_singer == localId)) {
+        localSinging?.call(singer == localId);
+      }
       _singer = singer;
       _smoother.reset();
       _lastMeasuredAt = 0;
