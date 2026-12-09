@@ -11,6 +11,10 @@ class SettingsNavEntry {
   final String description;
   final bool badge;
 
+  /// Optional sidebar heading. A heading is drawn above the first page of
+  /// each run of pages that share a group.
+  final String? group;
+
   const SettingsNavEntry({
     required this.id,
     required this.label,
@@ -18,6 +22,7 @@ class SettingsNavEntry {
     required this.icon,
     required this.description,
     this.badge = false,
+    this.group,
   });
 }
 
@@ -50,6 +55,18 @@ class SettingsShell extends StatelessWidget {
     this.subtitle,
     this.headerTrailing,
   });
+
+  Widget _sidebarItem(SettingsNavEntry page, String selectedId) {
+    return _SettingsSidebarItem(
+      key: ValueKey('settings-nav-${page.id}'),
+      label: page.label,
+      hint: page.hint,
+      icon: page.icon,
+      selected: page.id == selectedId,
+      badge: page.badge,
+      onTap: () => onSelect(page.id),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -129,16 +146,28 @@ class SettingsShell extends StatelessWidget {
                     child: ListView(
                       padding: EdgeInsets.zero,
                       children: [
-                        for (final page in pages)
-                          _SettingsSidebarItem(
-                            key: ValueKey('settings-nav-${page.id}'),
-                            label: page.label,
-                            hint: page.hint,
-                            icon: page.icon,
-                            selected: page.id == selected.id,
-                            badge: page.badge,
-                            onTap: () => onSelect(page.id),
-                          ),
+                        for (var i = 0; i < pages.length; i++) ...[
+                          if (pages[i].group != null &&
+                              (i == 0 || pages[i - 1].group != pages[i].group))
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                10,
+                                i == 0 ? 0 : 14,
+                                10,
+                                8,
+                              ),
+                              child: Text(
+                                pages[i].group!.toUpperCase(),
+                                style: TextStyle(
+                                  color: NewChatColors.textMuted,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.9,
+                                ),
+                              ),
+                            ),
+                          _sidebarItem(pages[i], selected.id),
+                        ],
                       ],
                     ),
                   ),
