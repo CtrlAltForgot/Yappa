@@ -278,6 +278,12 @@ class _ChatAreaState extends State<ChatArea> {
   bool _pttMouseDown = false;
   ChatMessage? _editingMessage;
 
+  /// Whether the voice channel's side text chat is showing next to the call.
+  bool _voiceChatOpen = false;
+
+  /// Messages that arrived in the voice channel chat while it was closed.
+  int _voiceChatUnseenCount = 0;
+
   bool get _canAttach =>
       widget.channel.type == ChannelType.text &&
       widget.channel.allowsPlaintextMessaging &&
@@ -323,6 +329,7 @@ class _ChatAreaState extends State<ChatArea> {
     if (widget.channel.id != oldWidget.channel.id) {
       _editingMessage = null;
       _unseenMessageCount = 0;
+      _voiceChatUnseenCount = 0;
       _isNearMessageBottom = true;
       _isNearMessageTop = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -331,7 +338,16 @@ class _ChatAreaState extends State<ChatArea> {
       return;
     }
 
-    if (!_isVoiceDeck &&
+    if (_isVoiceDeck &&
+        !_voiceChatOpen &&
+        widget.messages.length > oldWidget.messages.length) {
+      setState(() {
+        _voiceChatUnseenCount +=
+            widget.messages.length - oldWidget.messages.length;
+      });
+    }
+
+    if ((!_isVoiceDeck || _voiceChatOpen) &&
         !_historyViewportShiftInProgress &&
         _hasIncomingMessageChange(oldWidget)) {
       final shouldForceScroll = _forceScrollToLatestOnNextMessage;
@@ -822,10 +838,39 @@ class _ChatAreaState extends State<ChatArea> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (_textInputHasFocus) return;
       if (!_voiceKeyboardFocusNode.hasFocus) {
         _voiceKeyboardFocusNode.requestFocus();
       }
     });
+  }
+
+  /// True while someone is typing in a text field, such as the voice
+  /// channel's side chat. Push-to-talk keys and focus grabs stay out of it.
+  bool get _textInputHasFocus {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null || primary == _voiceKeyboardFocusNode) return false;
+    return primary.context?.findAncestorWidgetOfExactType<EditableText>() !=
+        null;
+  }
+
+  void _toggleVoiceChat() {
+    setState(() {
+      _voiceChatOpen = !_voiceChatOpen;
+      if (_voiceChatOpen) {
+        _voiceChatUnseenCount = 0;
+        _unseenMessageCount = 0;
+        _isNearMessageBottom = true;
+        _isNearMessageTop = false;
+      }
+    });
+    if (_voiceChatOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _scrollToLatest(jump: true);
+      });
+    } else if (!_voiceKeyboardFocusNode.hasFocus) {
+      _voiceKeyboardFocusNode.requestFocus();
+    }
   }
 
   bool _memberHasLiveScreenShare(Member member) {
@@ -1140,6 +1185,10 @@ class _ChatAreaState extends State<ChatArea> {
     final key = event.logicalKey;
     if (!_matchesKeyboardPttBinding(key)) return;
 
+    // Typing in the side chat must not key the microphone. A release still
+    // goes through so a held key never leaves the mic open.
+    if (event is KeyDownEvent && _textInputHasFocus) return;
+
     if (event is KeyDownEvent && !_pttKeyboardDown) {
       _pttKeyboardDown = true;
       _setSpeakingPressed(true);
@@ -1197,6 +1246,116 @@ class _ChatAreaState extends State<ChatArea> {
     return widget.voiceMembers
         .where((member) => member.id != focusedId)
         .toList(growable: false);
+  }
+
+  /// The text feed: history pagers, messages, encryption notices and the
+  /// composer. Text channels show it full size; voice channels show it in the
+  /// side chat next to the call.
+  List<Widget> _buildTextFeedChildren() {
+    return [
+      if (widget.hasOlderMessages)
+        _HistoryPager(
+          loading: widget.loadingOlderMessages,
+          enabledAtBoundary: _isNearMessageTop,
+          direction: 'older',
+          onLoad: () => _loadHistoryPreservingViewport(
+            older: true,
+            load: widget.onLoadOlderMessages,
+          ),
+        ),
+      Expanded(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: MessageList(
+                messages: widget.messages,
+                members: widget.members,
+                controller: _messageScrollController,
+                messageItemKeys: _messageItemKeys,
+                previewLoader: widget.onLoadLinkPreview,
+                currentUserId: widget.currentUserId,
+                canDeleteAnyMessage: widget.canDeleteAnyMessage,
+                onEditMessage: widget.onEditMessage == null
+                    ? null
+                    : _beginEditingMessage,
+                onDeleteMessage: widget.onDeleteMessage == null
+                    ? null
+                    : _handleDeleteMessage,
+                onDownloadEncryptedAttachment:
+                    widget.onDownloadEncryptedAttachment,
+                onPreviewEncryptedAttachment:
+                    widget.onPreviewEncryptedAttachment,
+                onToggleReaction:
+                    widget.channel.encryptionMode == ChannelEncryptionMode.e2ee
+                    ? widget.onToggleEncryptedReaction
+                    : null,
+              ),
+            ),
+            if (!_isNearMessageBottom)
+              Positioned(
+                right: 28,
+                bottom: 18,
+                child: _ScrollToLatestButton(
+                  unseenCount: _unseenMessageCount,
+                  onPressed: _handleScrollToLatestPressed,
+                ),
+              ),
+          ],
+        ),
+      ),
+      if (widget.hasNewerMessages)
+        _HistoryPager(
+          loading: widget.loadingNewerMessages,
+          enabledAtBoundary: _isNearMessageBottom,
+          direction: 'newer',
+          onLoad: () => _loadHistoryPreservingViewport(
+            older: false,
+            load: widget.onLoadNewerMessages,
+          ),
+        ),
+      if (widget.channel.encryptionMode == ChannelEncryptionMode.e2ee)
+        _EncryptedTextLifecycleNotice(startup: widget.textE2eeStartup),
+      if (widget.channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+          widget.textE2eeStartup?.readiness == MlsChannelReadiness.ready &&
+          widget.historyRecovery != null)
+        HistoryRecoveryNotice(
+          state: widget.historyRecovery!,
+          onAction: widget.onHistoryRecoveryAction,
+          onCancel: widget.onCancelHistoryRecovery,
+        ),
+      if (widget.channel.encryptionMode != ChannelEncryptionMode.e2ee ||
+          widget.textE2eeStartup?.readiness == MlsChannelReadiness.ready)
+        MessageInput(
+          key: _messageInputKey,
+          channel: widget.channel,
+          onSend: _handleLocalSend,
+          onSendWithAttachments:
+              widget.channel.encryptionMode == ChannelEncryptionMode.e2ee ||
+                  widget.onSendWithAttachments == null
+              ? null
+              : _handleLocalSendWithAttachments,
+          onUploadAttachment:
+              widget.channel.encryptionMode == ChannelEncryptionMode.e2ee
+              ? null
+              : widget.onUploadAttachment,
+          onSendEncryptedAttachment:
+              widget.channel.encryptionMode == ChannelEncryptionMode.e2ee
+              ? widget.onSendEncryptedAttachment
+              : null,
+          slashAssist: (text) => slashAssistFor(
+            text,
+            members: widget.members,
+            canClear: widget.onClearMessages != null,
+          ),
+          editingMessageId: _editingMessage?.id,
+          editingContent: _editingMessage?.content,
+          editingAuthorName: _editingMessage?.author,
+          onEdit: widget.onEditMessage == null ? null : _handleEditMessage,
+          onCancelEdit: _editingMessage == null ? null : _cancelEditingMessage,
+          dragHandlingEnabled: false,
+        ),
+    ];
   }
 
   @override
@@ -1266,124 +1425,8 @@ class _ChatAreaState extends State<ChatArea> {
                     onPointerUp: _handleVoicePointerUp,
                   ),
                 )
-              else ...[
-                if (widget.hasOlderMessages)
-                  _HistoryPager(
-                    loading: widget.loadingOlderMessages,
-                    enabledAtBoundary: _isNearMessageTop,
-                    direction: 'older',
-                    onLoad: () => _loadHistoryPreservingViewport(
-                      older: true,
-                      load: widget.onLoadOlderMessages,
-                    ),
-                  ),
-                Expanded(
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Positioned.fill(
-                        child: MessageList(
-                          messages: widget.messages,
-                          members: widget.members,
-                          controller: _messageScrollController,
-                          messageItemKeys: _messageItemKeys,
-                          previewLoader: widget.onLoadLinkPreview,
-                          currentUserId: widget.currentUserId,
-                          canDeleteAnyMessage: widget.canDeleteAnyMessage,
-                          onEditMessage: widget.onEditMessage == null
-                              ? null
-                              : _beginEditingMessage,
-                          onDeleteMessage: widget.onDeleteMessage == null
-                              ? null
-                              : _handleDeleteMessage,
-                          onDownloadEncryptedAttachment:
-                              widget.onDownloadEncryptedAttachment,
-                          onPreviewEncryptedAttachment:
-                              widget.onPreviewEncryptedAttachment,
-                          onToggleReaction:
-                              widget.channel.encryptionMode ==
-                                  ChannelEncryptionMode.e2ee
-                              ? widget.onToggleEncryptedReaction
-                              : null,
-                        ),
-                      ),
-                      if (!_isNearMessageBottom)
-                        Positioned(
-                          right: 28,
-                          bottom: 18,
-                          child: _ScrollToLatestButton(
-                            unseenCount: _unseenMessageCount,
-                            onPressed: _handleScrollToLatestPressed,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (widget.hasNewerMessages)
-                  _HistoryPager(
-                    loading: widget.loadingNewerMessages,
-                    enabledAtBoundary: _isNearMessageBottom,
-                    direction: 'newer',
-                    onLoad: () => _loadHistoryPreservingViewport(
-                      older: false,
-                      load: widget.onLoadNewerMessages,
-                    ),
-                  ),
-                if (widget.channel.encryptionMode == ChannelEncryptionMode.e2ee)
-                  _EncryptedTextLifecycleNotice(
-                    startup: widget.textE2eeStartup,
-                  ),
-                if (widget.channel.encryptionMode ==
-                        ChannelEncryptionMode.e2ee &&
-                    widget.textE2eeStartup?.readiness ==
-                        MlsChannelReadiness.ready &&
-                    widget.historyRecovery != null)
-                  HistoryRecoveryNotice(
-                    state: widget.historyRecovery!,
-                    onAction: widget.onHistoryRecoveryAction,
-                    onCancel: widget.onCancelHistoryRecovery,
-                  ),
-                if (widget.channel.encryptionMode !=
-                        ChannelEncryptionMode.e2ee ||
-                    widget.textE2eeStartup?.readiness ==
-                        MlsChannelReadiness.ready)
-                  MessageInput(
-                    key: _messageInputKey,
-                    channel: widget.channel,
-                    onSend: _handleLocalSend,
-                    onSendWithAttachments:
-                        widget.channel.encryptionMode ==
-                                ChannelEncryptionMode.e2ee ||
-                            widget.onSendWithAttachments == null
-                        ? null
-                        : _handleLocalSendWithAttachments,
-                    onUploadAttachment:
-                        widget.channel.encryptionMode ==
-                            ChannelEncryptionMode.e2ee
-                        ? null
-                        : widget.onUploadAttachment,
-                    onSendEncryptedAttachment:
-                        widget.channel.encryptionMode ==
-                            ChannelEncryptionMode.e2ee
-                        ? widget.onSendEncryptedAttachment
-                        : null,
-                    slashAssist: (text) => slashAssistFor(
-                      text,
-                      members: widget.members,
-                      canClear: widget.onClearMessages != null,
-                    ),
-                    editingMessageId: _editingMessage?.id,
-                    editingContent: _editingMessage?.content,
-                    editingAuthorName: _editingMessage?.author,
-                    onEdit: widget.onEditMessage == null
-                        ? null
-                        : _handleEditMessage,
-                    onCancelEdit: _editingMessage == null
-                        ? null
-                        : _cancelEditingMessage,
-                    dragHandlingEnabled: false,
-                  ),
-              ],
+              else
+                ..._buildTextFeedChildren(),
             ],
           ),
         ),
@@ -1493,7 +1536,16 @@ class _ChatAreaState extends State<ChatArea> {
                       _voiceKeyboardFocusNode.requestFocus();
                     }
                   },
-                  child: content,
+                  child: _VoiceDeckWithSideChat(
+                    chatAvailable: widget.channel.hasTextFeed,
+                    chatOpen: _voiceChatOpen,
+                    unseenCount: _voiceChatUnseenCount,
+                    onToggleChat: _toggleVoiceChat,
+                    chatChildren: _voiceChatOpen
+                        ? _buildTextFeedChildren()
+                        : const <Widget>[],
+                    room: content,
+                  ),
                 ),
               ),
             )
@@ -1548,6 +1600,201 @@ class _HistoryPager extends StatelessWidget {
                 : enabledAtBoundary
                 ? 'Load $direction messages'
                 : 'Scroll to the $direction edge to continue',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The call view with the voice channel's own text chat beside it. The chat
+/// is the channel's encrypted feed, so it works like any text channel.
+class _VoiceDeckWithSideChat extends StatelessWidget {
+  final Widget room;
+  final bool chatAvailable;
+  final bool chatOpen;
+  final int unseenCount;
+  final VoidCallback onToggleChat;
+  final List<Widget> chatChildren;
+
+  const _VoiceDeckWithSideChat({
+    required this.room,
+    required this.chatAvailable,
+    required this.chatOpen,
+    required this.unseenCount,
+    required this.onToggleChat,
+    required this.chatChildren,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!chatAvailable) return room;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final panelWidth = (constraints.maxWidth * 0.42).clamp(260.0, 380.0);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(child: room),
+                  if (!chatOpen)
+                    Positioned(
+                      top: 26,
+                      left: 26,
+                      child: _VoiceChatToggleButton(
+                        unseenCount: unseenCount,
+                        onPressed: onToggleChat,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (chatOpen)
+              SizedBox(
+                width: panelWidth,
+                // Taps in the chat stay in the chat instead of handing
+                // keyboard focus back to push-to-talk.
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {},
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: NewChatColors.background,
+                      border: Border(
+                        left: BorderSide(color: NewChatColors.outline),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        _VoiceChatHeader(onClose: onToggleChat),
+                        ...chatChildren,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _VoiceChatHeader extends StatelessWidget {
+  final VoidCallback onClose;
+
+  const _VoiceChatHeader({required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.only(left: 16, right: 6),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: NewChatColors.outline)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.chat_bubble_outline_rounded,
+            size: 18,
+            color: NewChatColors.textMuted,
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Chat',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 15,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Hide chat',
+            onPressed: onClose,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 20,
+              color: NewChatColors.textMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VoiceChatToggleButton extends StatelessWidget {
+  final int unseenCount;
+  final VoidCallback onPressed;
+
+  const _VoiceChatToggleButton({
+    required this.unseenCount,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Show chat',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(999),
+          child: Ink(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: NewChatColors.panel.withValues(alpha: 0.86),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: NewChatColors.outline),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 16,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  'Chat',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                if (unseenCount > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 20),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: NewChatColors.accent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      unseenCount > 99 ? '99+' : '$unseenCount',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),

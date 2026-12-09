@@ -162,6 +162,32 @@ of the member list. No existing row changes. The moderation integration test
 rebuilds a schema-7 database, reopens it, and confirms schema 8 with accounts
 preserved and nobody marked as kicked.
 
+Schema 9 adds channel categories and the placement of server apps in the
+channel list: new `channel_categories` and `server_app_placements` tables and
+a nullable `channels.category_id` column (with an index on
+`category_id, position`). During the upgrade, a database with no categories
+gets "Text Feeds" and "Voice Decks", every voice channel goes into the second
+and every other channel into the first, matching the grouping older clients
+showed. Each known app (only `calendar` today) gets a placement row above the
+first category. Channel names, messages and positions are unchanged. The
+channel layout integration test builds a fresh database and a rebuilt
+schema-8 database and confirms both, and that reopening does not recreate
+categories the owner deleted. Because schema 10 was developed in parallel,
+the category column and seeding are applied whenever `channels.category_id`
+is missing, not only below version 9, so a database that reached version 10
+first still gets categories. Neither schema 9 nor 10 had been deployed to Unraid as of 2026-12-09.
+
+Schema 10 moves every voice channel that holds no legacy messages from
+`legacy`/`0` to `e2ee`/`1`, so each voice channel carries its own MLS side text
+feed. Voice channels never accepted messages, so no plaintext history is
+reclassified; the update trigger still forbids any later downgrade. Newly
+seeded and newly created voice channels start at `e2ee`/`1`. No table or
+column changes. The E2EE schema integration test migrates a legacy voice row
+and confirms it arrives at `e2ee`/`1` while the legacy text row and its
+message stay `legacy`/`0`. Schema 9 (channel categories) was developed in
+parallel and landed after schema 10; its migration runs by structure, so
+databases upgraded straight to 10 still get categories.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

@@ -2202,6 +2202,46 @@ The design must resolve and implement:
   authorization tests, independent protocol review, and real clients on
   separate servers before public-release claims.
 
+### Channel Categories and Server Apps
+
+Added 2026-12-09 (backend schema 9, `server/src/channel-layout.js`):
+
+- Categories are shared server state: `channel_categories` (name, position)
+  and `channels.category_id`. Server apps are placed among channels through
+  `server_app_placements` (app id, category, position). Channels and app
+  placements share one `position` ordering; categories have their own.
+  Entries without a category are listed above the first category.
+- Every channel list sent by the backend (`server:hello`, `server:update`,
+  `GET /api/channels`, the admin channel routes, sign-in responses) carries
+  `layout: {categories, apps}`, and every channel carries `categoryId`.
+  Placements are sent for every known app whether or not this account can
+  open it; the client hides apps it cannot open but keeps their place.
+- Owner-only routes: `POST/PATCH/DELETE /api/admin/categories[/:id]` and
+  `PUT /api/admin/channel-layout`. The layout route takes the complete order
+  (`uncategorized` items plus each category's items) and refuses, with 409
+  `layout_out_of_date`, any layout that does not list every current category,
+  channel and app exactly once. Deleting a category moves its entries, in
+  order, below the uncategorized ones. `POST /api/admin/channels` accepts an
+  optional `categoryId`; without it the new channel joins the category of the
+  last channel of the same type. Every change emits `server:update`.
+- Client: `SidebarLayout` (`client/lib/models/channel_layout_model.dart`)
+  builds the sidebar and computes moves. The owner drags channels, apps and
+  category headings (or uses Move to Category), and the move is shown at once
+  and undone if the server refuses it. Collapsed categories are local to the
+  device. Opening an app replaces the chat area (`_MainAreaSlot` in
+  `shell_screen.dart`). A backend without `layout` gets the old fixed Text
+  Feeds / Voice Decks grouping with no category editing.
+- Adding an app later: add its id to `KNOWN_APPS` (backend) and
+  `ServerAppIds` (client), give it an icon and a main-area panel, and decide
+  its visibility. The schema needs no change; `ensureAppPlacements` adds its
+  placement row, above the first category, the next time the server starts.
+- Verified by `server/test/channel_layout_integration.js` (fresh and
+  schema 8→9 databases, authorization, validation, realtime layout,
+  rearranging, deleting) and `client/test/channel_layout_test.dart` (layout
+  building, moves, request body, sidebar rendering, rename/delete, and a
+  drag). Not yet tried in a real client against a real server and not
+  deployed to Unraid.
+
 ### Owner Moderation Tools
 
 Added 2026-12-09 (`server/src/moderation.js`, no schema change):
@@ -2285,8 +2325,10 @@ First slice implemented on 2026-12-09 (backend schema 7, client UI):
   to sockets whose account can currently view the calendar; settings changes
   are sent to everyone because they grant or remove access. Clients refetch.
 - Client: `CalendarMonthPanel` (month grid with the selected day's events),
-  `CalendarEventEditor`, `CalendarAdminSection`, and a Calendar button in the
-  top bar that appears only when the account can view the calendar. A client
+  `CalendarEventEditor`, `CalendarAdminSection`, and a Calendar entry in the
+  channel sidebar (see Channel Categories and Server Apps) that appears only
+  when the account can view the calendar and opens the calendar in the main
+  area. The earlier top-bar button and dialog were removed. A client
   talking to an older backend hides the calendar and tells the owner the
   backend needs updating.
 - Verified by `server/test/calendar_integration.js` (time-zone maths including
@@ -2411,6 +2453,36 @@ Consequently, optional Spotify rich presence is not coupled to music-room
 playback, and `yt-dlp`-style extraction is not a release architecture. These
 policies must be rechecked during detailed adapter design because provider
 terms can change.
+
+## Voice Channel Side Chat
+
+Added 2026-12-09, not yet deployed to Unraid.
+
+- Every voice channel carries its own text feed, the same machinery as an
+  encrypted text feed: MLS group per channel id, encrypted events and
+  attachments, history recovery. Like Discord, the chat belongs to the channel
+  rather than to the current call, and every member who can see the channel
+  can read it.
+- Backend: `channelHasTextFeed()` in `server/src/server.js` replaces the old
+  `type === 'text'` guards on message, MLS, attachment, history and preview
+  endpoints. Voice channels are created at `e2ee`/`1`; schema 10 migrates
+  existing voice channels (see `server/MIGRATIONS.md`). Plaintext is still
+  rejected by the encrypted-channel checks, so there is no legacy voice chat.
+  The owner's `/clear` endpoint stays text-only (it cannot clear encrypted
+  history anyway).
+- Client: `ChatChannel.hasTextFeed` (text, or voice at `e2ee`) replaces the text-only checks in AppState's
+  sync/send/edit/delete/upload paths. The owner client initializes each voice
+  channel's MLS group when it first opens it, exactly like a new text feed.
+  `ChatArea` shows the feed in a toggleable side panel next to the call view
+  (`_VoiceDeckWithSideChat`), hidden by default with an unseen-message count.
+  Push-to-talk key presses are ignored while a text field has focus, and taps
+  in the panel do not hand keyboard focus back to the call.
+- Deployment: the backend change needs schema 10 on the Unraid server. Until
+  it is deployed, voice channels there stay legacy; `hasTextFeed` is false for
+  a legacy voice channel, so the client simply shows no Chat button.
+- Verification: server authorization, schema, moderation, manifest and restore
+  tests; `client/test/voice_side_chat_test.dart` widget tests. Not yet tested
+  between two real clients.
 
 ## Future Hosted File Sharing
 

@@ -3,8 +3,13 @@ const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
+const {
+  createChannelLayoutTables,
+  ensureAppPlacements,
+  seedChannelLayout,
+} = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 8;
+const CURRENT_SCHEMA_VERSION = 10;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -193,7 +198,8 @@ function createBaseTables(db) {
     glyph TEXT,
     created_at TEXT,
     encryption_mode TEXT NOT NULL DEFAULT 'legacy',
-    encryption_version INTEGER NOT NULL DEFAULT 0
+    encryption_version INTEGER NOT NULL DEFAULT 0,
+    category_id INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -374,6 +380,9 @@ function createBaseTables(db) {
 
   // Schema 7: the optional server calendar.
   createCalendarTables(db);
+
+  // Schema 9: channel categories and app placement in the channel sidebar.
+  createChannelLayoutTables(db);
 }
 
 function runMigrations(db) {
@@ -659,6 +668,21 @@ function runMigrations(db) {
     SELECT RAISE(ABORT, 'channel encryption downgrade forbidden');
   END;
   `);
+
+  // Schema 10: every voice channel carries its own encrypted side text feed.
+  // Voice channels never accepted messages, so a legacy voice row holds no
+  // history and can enter the MLS boundary at version 1 without a plaintext
+  // window. The guard on messages keeps the migration honest if one ever did.
+  db.prepare(`
+    UPDATE channels
+    SET encryption_mode = 'e2ee', encryption_version = 1
+    WHERE type = 'voice'
+      AND encryption_mode = 'legacy'
+      AND encryption_version = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM messages WHERE messages.channel_id = channels.id
+      )
+  `).run();
 }
 
 function ensureServerConfig(db, defaults) {
@@ -735,14 +759,21 @@ function seedDefaultChannels(db) {
     return;
   }
 
-  const insert = db.prepare('INSERT INTO channels (name, type, position, created_at) VALUES (?, ?, ?, ?)');
+  const insert = db.prepare(`
+    INSERT INTO channels (
+      name, type, position, created_at, encryption_mode, encryption_version
+    )
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
   const createdAt = nowIso();
+  // Voice channels start inside the encrypted boundary because their side
+  // text feed is MLS-only.
   const defaults = [
-    ['general', 'text', 1, createdAt],
-    ['screenshots', 'text', 2, createdAt],
-    ['ideas', 'text', 3, createdAt],
-    ['Lobby', 'voice', 4, createdAt],
-    ['Gaming', 'voice', 5, createdAt],
+    ['general', 'text', 1, createdAt, 'legacy', 0],
+    ['screenshots', 'text', 2, createdAt, 'legacy', 0],
+    ['ideas', 'text', 3, createdAt, 'legacy', 0],
+    ['Lobby', 'voice', 4, createdAt, 'e2ee', 1],
+    ['Gaming', 'voice', 5, createdAt, 'e2ee', 1],
   ];
 
   const tx = db.transaction((rows) => {
@@ -792,6 +823,17 @@ function createDb(dbPath, defaults) {
       if (transactionVersion > CURRENT_SCHEMA_VERSION) {
         throw unsupportedSchemaVersion(transactionVersion);
       }
+      // Checked by structure as well as version, so the categories still
+      // arrive on a database that reached a later schema number without them
+      // (parallel branches numbered their migrations independently).
+      const needsChannelLayout =
+        transactionVersion < 9 || !hasColumn(db, 'channels', 'category_id');
+      if (!hasColumn(db, 'channels', 'category_id')) {
+        db.exec('ALTER TABLE channels ADD COLUMN category_id INTEGER');
+      }
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_channels_category ON channels (category_id, position)',
+      );
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`
@@ -802,6 +844,11 @@ function createDb(dbPath, defaults) {
       ensureServerConfig(db, defaults);
       ensureServerSettings(db);
       seedDefaultChannels(db);
+      if (needsChannelLayout) {
+        seedChannelLayout(db);
+      }
+      // A newly known app gets its place without a schema change.
+      ensureAppPlacements(db);
       ensureOwnerAssigned(db);
     })();
     return db;
@@ -865,7 +912,7 @@ function updateServerSettings(db, patch) {
 function getAllChannels(db) {
   return db.prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version
+         encryption_mode, encryption_version, category_id
   FROM channels
   ORDER BY position ASC, id ASC
   `).all();

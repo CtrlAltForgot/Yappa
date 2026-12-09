@@ -48,6 +48,10 @@ native two-client, inspection, vector, and independent-review gates below pass.
   labeled version `0`. Version `1` E2EE channels use MLS application events;
   the server stores opaque wire messages and routing metadata while clients
   authenticate, decrypt, and materialize history locally.
+- Voice channels carry a side text feed that is version `1` MLS only. Schema
+  10 moved existing voice channels (which never held messages) to `e2ee`/`1`
+  and new voice channels are created there, so voice chat has no plaintext
+  path. Its readers are the same server members as any other encrypted feed.
 - Legacy attachments remain plaintext at rest behind authenticated,
   short-lived, account-bound HMAC download grants. Version `1` encrypted
   attachments are secretstream ciphertext whose key and display metadata live
@@ -930,6 +934,14 @@ Still undefined and unimplemented: recurrence, invitations and attendee
 lists, reminders, links to channels or voice decks, per-event ownership,
 audit records, retention, export, and real multi-client validation. The list
 below remains the gate for a public release.
+
+Channel layout, 2026-12-09 (schema 9): category names and the placement of
+apps in the channel list are plaintext server metadata, sent to every
+signed-in account with the channel list (like channel names). The calendar's
+placement is sent even to accounts that cannot view the calendar; it reveals
+only that the server knows the calendar app, not whether it is on or any of
+its content. Creating, renaming, deleting and reordering are owner-only and
+covered by `server/test/channel_layout_integration.js`.
 
 Calendar implementation must define:
 

@@ -22,6 +22,12 @@ const {
   readSettings: readCalendarSettings,
   registerCalendarRoutes,
 } = require('./calendar');
+const {
+  describeLayout: describeChannelLayout,
+  maxItemPosition,
+  registerChannelLayoutRoutes,
+  resolveRequestedCategory,
+} = require('./channel-layout');
 const nacl = require('tweetnacl');
 const { AccessToken } = require('livekit-server-sdk');
 const {
@@ -2106,6 +2112,10 @@ function serializeChannel(row, currentServerId) {
     createdAt: row.created_at,
     encryptionMode: row.encryption_mode || 'legacy',
     encryptionVersion: Number(row.encryption_version || 0),
+    categoryId:
+      row.category_id === null || row.category_id === undefined
+        ? null
+        : toId(row.category_id),
   };
 }
 
@@ -2524,6 +2534,10 @@ function currentChannels() {
   return getAllChannels(db).map((row) => serializeChannel(row, server.id));
 }
 
+function currentLayout() {
+  return describeChannelLayout(db);
+}
+
 function currentSettings() {
   return serializeServerSettings(getServerSettings(db));
 }
@@ -2767,6 +2781,7 @@ function emitServerUpdated() {
   io.emit('server:update', {
     server: currentServer(),
           channels: currentChannels(),
+    layout: currentLayout(),
           settings: currentSettings(),
           voice: getVoiceState(),
   });
@@ -2827,6 +2842,11 @@ async function sha256File(filePath) {
     digest.update(chunk);
   }
   return digest.digest('hex');
+}
+
+// Text channels and voice channels (their side chat) both carry a text feed.
+function channelHasTextFeed(channel) {
+  return channel?.type === 'text' || channel?.type === 'voice';
 }
 
 function rejectPlaintextForEncryptedChannel(res, channel) {
@@ -3115,7 +3135,7 @@ app.get(
     FROM channels
     WHERE id = ?
   `).get(channelId);
-  if (!channel || channel.type !== 'text') {
+  if (!channel || !channelHasTextFeed(channel)) {
     return apiError(
       res,
       404,
@@ -3743,6 +3763,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
     }),
     server: currentServer(),
                        channels: currentChannels(),
+    layout: currentLayout(),
                        settings: currentSettings(),
                        voice: getVoiceState(),
                        permissions: {
@@ -3779,6 +3800,7 @@ app.get('/api/auth/me', authRequired, (req, res) => {
     }),
     server: currentServer(),
            channels: currentChannels(),
+    layout: currentLayout(),
            settings: currentSettings(),
            bans: req.auth.user.role === 'owner' ? currentBans() : [],
            voice: getVoiceState(),
@@ -4318,7 +4340,7 @@ app.post(
       return apiError(res, 404, 'channel_not_found', 'Channel not found.');
     }
     if (
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       channel.encryption_version !== 1
     ) {
@@ -5288,7 +5310,7 @@ app.post(
     `).get(channelId);
     if (
       !channel ||
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       Number(channel.encryption_version) !== 1
     ) {
@@ -5512,7 +5534,7 @@ app.get(
         encrypted_attachments.expires_at IS NULL
         OR encrypted_attachments.expires_at > ?
       )
-      AND channels.type = 'text'
+      AND channels.type IN ('text', 'voice')
       AND channels.encryption_mode = 'e2ee'
       AND channels.encryption_version = 1
     `).get(attachmentId, channelId, nowIso());
@@ -5579,7 +5601,7 @@ app.post(
     `).get(channelId);
     if (
       !channel ||
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       Number(channel.encryption_version) !== 1
     ) {
@@ -5683,7 +5705,7 @@ app.post(
     `).get(channelId);
     if (
       !channel ||
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       Number(channel.encryption_version) !== 1
     ) {
@@ -6120,7 +6142,7 @@ app.get(
       FROM mls_channel_state
       JOIN channels ON channels.id = mls_channel_state.channel_id
       WHERE mls_channel_state.channel_id = ?
-      AND channels.type = 'text'
+      AND channels.type IN ('text', 'voice')
       AND channels.encryption_mode = 'e2ee'
       AND channels.encryption_version = 1
     `).get(channelId);
@@ -6446,6 +6468,7 @@ app.get('/api/channels', authRequired, (_req, res) => {
   res.json({
     ok: true,
     channels: currentChannels(),
+    layout: currentLayout(),
            voice: getVoiceState(),
   });
 });
@@ -6464,7 +6487,7 @@ app.get('/api/channels/:channelId/messages', authRequired, (req, res) => {
   if (!channel) {
     return apiError(res, 404, 'channel_not_found', 'Channel not found.');
   }
-  if (channel.type !== 'text') {
+  if (!channelHasTextFeed(channel)) {
     return apiError(
       res,
       400,
@@ -6631,7 +6654,7 @@ app.get(
     if (!channel) {
       return apiError(res, 404, 'channel_not_found', 'Channel not found.');
     }
-    if (channel.type !== 'text') {
+    if (!channelHasTextFeed(channel)) {
       return apiError(
         res,
         400,
@@ -6699,7 +6722,7 @@ app.post(
              FROM channels
              WHERE id = ?
            `).get(channelId);
-           if (!channel || channel.type !== 'text') {
+           if (!channel || !channelHasTextFeed(channel)) {
              fs.unlink(uploadedFile.path, () => {});
              return apiError(
                res,
@@ -6801,7 +6824,7 @@ app.post(
   if (!channel) {
     return apiError(res, 404, 'channel_not_found', 'Channel not found.');
   }
-  if (channel.type !== 'text') {
+  if (!channelHasTextFeed(channel)) {
     return apiError(
       res,
       400,
@@ -7195,19 +7218,29 @@ app.post(
     );
   }
 
-  const maxPosition = db
-  .prepare('SELECT COALESCE(MAX(position), 0) AS value FROM channels')
-  .get().value;
-  const nextPosition = Number(maxPosition) + 1;
+  const category = resolveRequestedCategory(db, req.body, type);
+  if (!category.ok) {
+    return apiError(
+      res,
+      400,
+      'invalid_category',
+      'That category no longer exists.',
+    );
+  }
+
+  const nextPosition = maxItemPosition(db) + 1;
   const createdAt = nowIso();
-  const encryptionMode = type === 'text' ? 'e2ee' : 'legacy';
-  const encryptionVersion = type === 'text' ? 1 : 0;
+  // Text and voice channels both carry an MLS text feed, so both enter the
+  // encrypted boundary in the same insert that creates them.
+  const encryptionMode = 'e2ee';
+  const encryptionVersion = 1;
 
   const result = db.prepare(`
   INSERT INTO channels (
-    name, type, position, created_at, encryption_mode, encryption_version
+    name, type, position, created_at, encryption_mode, encryption_version,
+    category_id
   )
-  VALUES (?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(
     name,
     type,
@@ -7215,12 +7248,13 @@ app.post(
     createdAt,
     encryptionMode,
     encryptionVersion,
+    category.value,
   );
 
   const channelRow = db
   .prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version
+         encryption_mode, encryption_version, category_id
   FROM channels
   WHERE id = ?
   `)
@@ -7232,6 +7266,7 @@ app.post(
     ok: true,
     channel: serializeChannel(channelRow, currentServer().id),
                        channels: currentChannels(),
+    layout: currentLayout(),
   });
   },
 );
@@ -7250,7 +7285,7 @@ app.patch(
   const existing = db
     .prepare(`
     SELECT id, name, type, position, glyph, created_at,
-           encryption_mode, encryption_version
+           encryption_mode, encryption_version, category_id
     FROM channels
     WHERE id = ?
     `)
@@ -7340,7 +7375,7 @@ app.patch(
   const channelRow = db
     .prepare(`
     SELECT id, name, type, position, glyph, created_at,
-           encryption_mode, encryption_version
+           encryption_mode, encryption_version, category_id
     FROM channels
     WHERE id = ?
     `)
@@ -7352,6 +7387,7 @@ app.patch(
     ok: true,
     channel: serializeChannel(channelRow, currentServer().id),
     channels: currentChannels(),
+    layout: currentLayout(),
   });
   },
 );
@@ -7433,6 +7469,7 @@ app.delete(
     ok: true,
     deletedChannelId: toId(channelId),
     channels: currentChannels(),
+    layout: currentLayout(),
   });
   },
 );
@@ -7471,6 +7508,20 @@ function notifyCalendarChanged({ everyone }) {
     liveSocket.emit('calendar:changed', {});
   }
 }
+
+registerChannelLayoutRoutes({
+  app,
+  db,
+  authRequired,
+  ownerOnly,
+  rateLimit: accountMutationRateLimit,
+  apiError,
+  onLayoutChanged: emitServerUpdated,
+  layoutResponse: () => ({
+    channels: currentChannels(),
+    layout: currentLayout(),
+  }),
+});
 
 registerCalendarRoutes({
   app,
@@ -7665,6 +7716,7 @@ io.on('connection', (socket) => {
   socket.emit('server:hello', {
     server: currentServer(),
               channels: currentChannels(),
+    layout: currentLayout(),
               settings: currentSettings(),
               voice: getVoiceState(),
               me: {

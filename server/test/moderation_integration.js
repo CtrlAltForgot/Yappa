@@ -503,11 +503,11 @@ function checkKickMigration() {
 
   db = createDb(migrationPath, defaults);
   try {
-    assert.equal(CURRENT_SCHEMA_VERSION, 8);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 8);
     assert.equal(
       db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
         .value,
-      8,
+      CURRENT_SCHEMA_VERSION,
     );
     const keeper = db
       .prepare("SELECT username, kicked_at FROM users WHERE username = 'keeper'")
