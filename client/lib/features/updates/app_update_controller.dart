@@ -12,7 +12,11 @@ enum AppUpdateStage { hidden, available, downloading, installing, failed }
 /// Checks GitHub Releases for a newer packaged build and installs it when the
 /// person asks. Inactive for development builds and unsupported platforms.
 class AppUpdateController extends ChangeNotifier {
-  static const Duration checkInterval = Duration(hours: 6);
+  /// How often a running Yappa looks for a newer release on its own.
+  static const Duration checkInterval = Duration(minutes: 20);
+
+  /// The shortest wait between checks triggered by returning to the window.
+  static const Duration minimumCheckGap = Duration(minutes: 2);
 
   final AppUpdateService _service;
   final Future<YappaBuildInfo?> Function() _readBuild;
@@ -39,6 +43,7 @@ class AppUpdateController extends ChangeNotifier {
   String? _error;
   String? _dismissedTag;
   Timer? _timer;
+  DateTime? _lastCheckAt;
   bool _checking = false;
   bool _disposed = false;
 
@@ -65,6 +70,7 @@ class AppUpdateController extends ChangeNotifier {
       return;
     }
     _checking = true;
+    _lastCheckAt = DateTime.now();
     try {
       final found = await _service.check(build: build, platform: platform);
       if (_disposed) return;
@@ -87,6 +93,16 @@ class AppUpdateController extends ChangeNotifier {
     } finally {
       _checking = false;
     }
+  }
+
+  /// Checks again unless a check ran very recently. Called when the person
+  /// comes back to the Yappa window.
+  Future<void> checkIfDue() async {
+    final last = _lastCheckAt;
+    if (last != null && DateTime.now().difference(last) < minimumCheckGap) {
+      return;
+    }
+    await checkNow();
   }
 
   /// Hides the offer for this release until Yappa restarts.

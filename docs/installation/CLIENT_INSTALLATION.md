@@ -14,7 +14,8 @@ Yappa.
 ## Updating
 
 Packaged builds from the December 2026 pretest onward check the project's
-GitHub Releases page when Yappa starts and every six hours. When a newer
+GitHub Releases page when Yappa starts, every twenty minutes while it runs,
+and when you return to its window. When a newer
 release exists, a strip at the top of the window offers **Update now**. Yappa
 downloads the package for your platform, verifies its SHA-256 against the
 release, unpacks it next to the current folder, then closes, replaces the

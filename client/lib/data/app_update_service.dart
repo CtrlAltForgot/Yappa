@@ -266,6 +266,11 @@ class AppUpdateService {
   final String repository;
   final http.Client Function() _createClient;
 
+  // The last release list and its ETag, so repeat checks can be answered by
+  // GitHub with an empty "not modified" reply.
+  String? _releasesEtag;
+  Object? _cachedReleases;
+
   AppUpdateService({
     this.repository = defaultRepository,
     http.Client Function()? createClient,
@@ -286,16 +291,38 @@ class AppUpdateService {
   }) async {
     final client = _createClient();
     try {
+      final knownEtag = _releasesEtag;
+      final knownReleases = _cachedReleases;
       final response = await client
-          .get(_releasesUri, headers: _headers)
+          .get(
+            _releasesUri,
+            headers: {
+              ..._headers,
+              if (knownEtag != null && knownReleases != null)
+                'If-None-Match': knownEtag,
+            },
+          )
           .timeout(const Duration(seconds: 20));
-      if (response.statusCode != 200) {
+      final Object? releases;
+      if (response.statusCode == 304 && knownReleases != null) {
+        releases = knownReleases;
+      } else if (response.statusCode == 200) {
+        releases = jsonDecode(response.body);
+        final etag = response.headers['etag'];
+        if (etag != null && etag.isNotEmpty) {
+          _releasesEtag = etag;
+          _cachedReleases = releases;
+        } else {
+          _releasesEtag = null;
+          _cachedReleases = null;
+        }
+      } else {
         throw AppUpdateException(
           'The update server answered with HTTP ${response.statusCode}.',
         );
       }
       return selectAppUpdate(
-        releases: jsonDecode(response.body),
+        releases: releases,
         platform: platform,
         build: build,
         repository: repository,

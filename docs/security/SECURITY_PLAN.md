@@ -1522,7 +1522,9 @@ documented `cargo audit` exception for each.
 In-app client updates were added on 2026-12-08. A packaged client reads its
 own build commit from `yappa-build.json`, asks
 `api.github.com/repos/CtrlAltForgot/Yappa/releases` for published releases at
-startup and every six hours, and offers the newest one whose commit differs
+startup, every twenty minutes, and when its window regains focus (at most
+once every two minutes, using conditional requests), and offers the newest
+one whose commit differs
 and whose publication is later than the running build. It accepts only assets
 served from this repository's release-download URL, requires a SHA-256 from
 GitHub's asset digest or the release's `.sha256` asset, enforces the declared
