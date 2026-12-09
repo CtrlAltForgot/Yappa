@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
-import '../../data/spotify_import.dart';
+import 'dj_spotify_setup.dart';
 import '../../models/dj_model.dart';
 
 /// Server Admin controls for the DJ app: on or off, who can listen and who
@@ -25,7 +25,6 @@ class _DjAdminSectionState extends State<DjAdminSection> {
   String? _error;
   final _minutesController = TextEditingController();
   final _perUserController = TextEditingController();
-  final _spotifyController = TextEditingController();
   double? _skipPercent;
   bool _limitPerUser = true;
 
@@ -41,7 +40,6 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     widget.appState.dj.removeListener(_changed);
     _minutesController.dispose();
     _perUserController.dispose();
-    _spotifyController.dispose();
     super.dispose();
   }
 
@@ -56,7 +54,6 @@ class _DjAdminSectionState extends State<DjAdminSection> {
         ? dj.maxQueuePerUser.toString()
         : '10';
     _skipPercent = dj.skipPercent.toDouble();
-    _spotifyController.text = dj.spotifyClientId ?? '';
   }
 
   Future<void> _refresh() async {
@@ -66,17 +63,18 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     setState(() => _loading = false);
   }
 
-  Future<void> _apply(Map<String, dynamic> patch) async {
-    if (_saving) return;
+  Future<bool> _apply(Map<String, dynamic> patch) async {
+    if (_saving) return false;
     setState(() {
       _saving = true;
       _error = null;
     });
+    var ok = false;
     try {
       final updated = await widget.appState.dj.updateSettings(patch);
+      ok = true;
       if (patch.containsKey('maxTrackSeconds') ||
-          patch.containsKey('maxQueuePerUser') ||
-          patch.containsKey('spotifyClientId')) {
+          patch.containsKey('maxQueuePerUser')) {
         _fill(updated);
       }
     } catch (error) {
@@ -84,6 +82,7 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+    return ok;
   }
 
   void _saveLimits() {
@@ -251,44 +250,10 @@ class _DjAdminSectionState extends State<DjAdminSection> {
             ],
           ),
           _label('Spotify playlist imports'),
-          Text(
-            'Spotify links show at most 100 songs of a playlist. To let people '
-            'import whole playlists (thousands of songs), create a free app at '
-            'developer.spotify.com, add the redirect URI '
-            '${SpotifyPlaylistImporter.redirectUri}, tick Web API, and paste '
-            'its Client ID here. While the app is in development mode, add '
-            'each person\'s Spotify account under User Management (up to 5, '
-            'and the app owner needs Spotify Premium). Spotify only lets '
-            'people import playlists they own or collaborate on.',
-            style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 340,
-                child: TextField(
-                  key: const ValueKey('dj-spotify-client-id'),
-                  controller: _spotifyController,
-                  decoration: const InputDecoration(
-                    labelText: 'Spotify Client ID',
-                  ),
-                ),
-              ),
-              OutlinedButton(
-                onPressed: _saving
-                    ? null
-                    : () => unawaited(
-                        _apply({
-                          'spotifyClientId': _spotifyController.text.trim(),
-                        }),
-                      ),
-                child: const Text('Save'),
-              ),
-            ],
+          DjSpotifySetup(
+            clientId: dj.spotifyClientId,
+            saving: _saving,
+            save: (clientId) => _apply({'spotifyClientId': clientId ?? ''}),
           ),
           _label(
             'Voteskip: ${(_skipPercent ?? dj.skipPercent).round()}% of listeners',

@@ -2670,7 +2670,7 @@ and `client/lib/features/dj/`). Details and operating notes:
   plain text search queues YouTube's top result, and the Search button lists
   YouTube Music songs then YouTube videos to pick from. Whole Spotify
   playlists (past the embed's 100) are imported by the client with the
-  member's own Spotify sign-in (PKCE, owner-registered Client ID) and sent as
+  member's own Spotify sign-in (PKCE, owner-registered Client ID, set up through a guided "Set up Spotify" wizard that logs in before saving) and sent as
   metadata in batches; the server matches each song lazily. When nothing is
   playing the tab lists popular songs from history. Saved `/music-fix`
   overrides and local MP3s were not ported. See DJ.md.
