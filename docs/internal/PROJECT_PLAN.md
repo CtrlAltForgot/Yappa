@@ -1083,6 +1083,24 @@ rollback, already-current); it has not yet been run on the Unraid host.
   the server concurrently with media teardown, native teardown steps have
   timeouts, and the server clears camera/screen/speaking flags on leave.
   None of this has been confirmed in a real two-client call yet.
+  Follow-up the same night: with the Windows client in the deck first, the
+  Linux client joining second showed "Establishing encryption" and then
+  "Timed out establishing end-to-end media encryption." Cause, reproduced by
+  a coordinator test: the server sends the room state and the join reply
+  together; when the join reached `waitForKey()` before `_applyRoomState`
+  passed roster verification, `_applyRoomState` replaced `_keyCompleter` and
+  the join kept waiting on the orphaned one. A two-device roster takes more
+  asynchronous steps to verify than a one-device roster, which is why joining
+  alone worked and joining second did not. The completer is now replaced only
+  once it has completed. Also fixed: on a membership change without an epoch
+  change the leader sent the key to the newcomer but never installed it for
+  the newcomer's participant id on its own device, so the leader could not
+  decrypt them. That, with the earlier rule that any remote decrypt failure
+  failed the local session, matches the first report (first-in device shows
+  "Encryption failed", cannot hear the newcomer, cannot publish) better than
+  the frame-cryptor wait above, which remains a plausible but unobserved
+  failure. The August "timed out without obtaining a room key" note is
+  probably this same race.
 - Call view and voice gate, 2026-12-09 (owner feedback from the same call:
   the call UI "looks terrible" and the mic gate is "awful"). The stage plus
   "Other people" strip is replaced by `_VoiceTileGrid` (columns from

@@ -83,6 +83,8 @@ independent review justify that claim.
   set the level yourself. The meter shows what your microphone is really
   picking up, with a marker where your voice starts being sent, and says
   Talking or Quiet as you test it. Automatic is the default.
+- Fixed the second person to join a voice deck being thrown out after
+  "Establishing encryption" timed out.
 - If call encryption does fail, the badge now offers Rejoin and shows the
   reason when you hover over it.
 - Leaving a voice deck while sharing your screen now removes you from the

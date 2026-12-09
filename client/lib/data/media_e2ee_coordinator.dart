@@ -216,7 +216,15 @@ class MediaE2eeCoordinator {
       _clearSessionKey();
       _outgoingSequence = 0;
       _lastIncomingSequence = 0;
-      _keyCompleter = _newKeyCompleter();
+      // A join may already be waiting on the current completer: the room
+      // state and the join's own reply arrive together, and which is handled
+      // first is a matter of timing. Replacing a completer nobody has
+      // finished would leave that join waiting for a key that was in fact
+      // established, until it timed out.
+      final waiting = _keyCompleter;
+      if (waiting == null || waiting.isCompleted) {
+        _keyCompleter = _newKeyCompleter();
+      }
     }
     _roomState = state;
     if (epochChanged) {
@@ -228,17 +236,18 @@ class MediaE2eeCoordinator {
       _ensureCurrentGeneration(generation);
     }
 
-    if (state.leaderDeviceId != deviceId) {
-      final sessionKey = _sessionKey;
-      if (sessionKey != null) {
-        await _onKeyChanged(
-          sessionKey,
-          state.devices.map((device) => device.id).toList(growable: false),
-        );
-        _ensureCurrentGeneration(generation);
-      }
-      return;
+    // The same key now has to cover whoever is in the room, on the leader's
+    // device as much as anyone's. Without this the leader had no key for a
+    // person who joined later and could not decrypt them.
+    final currentKey = _sessionKey;
+    if (currentKey != null) {
+      await _onKeyChanged(
+        currentKey,
+        state.devices.map((device) => device.id).toList(growable: false),
+      );
+      _ensureCurrentGeneration(generation);
     }
+    if (state.leaderDeviceId != deviceId) return;
     if (_sessionKey == null) {
       final randomKey = await _stage(
         'room-key generation',
