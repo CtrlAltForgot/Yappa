@@ -421,37 +421,13 @@ class _ServerDjViewState extends State<ServerDjView> {
           ),
           if (info.canManage) ...[
             const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  key: const ValueKey('dj-previous'),
-                  tooltip: 'Back (restart, or the song before)',
-                  iconSize: 30,
-                  onPressed: () => _run(_dj.previous),
-                  icon: const Icon(Icons.skip_previous_rounded),
-                ),
-                const SizedBox(width: 10),
-                IconButton.filled(
-                  key: const ValueKey('dj-play-pause'),
-                  tooltip: room.paused ? 'Play' : 'Pause',
-                  iconSize: 34,
-                  onPressed: () => _run(() => _dj.setPaused(!room.paused)),
-                  icon: Icon(
-                    room.paused
-                        ? Icons.play_arrow_rounded
-                        : Icons.pause_rounded,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                IconButton(
-                  key: const ValueKey('dj-next'),
-                  tooltip: 'Next song',
-                  iconSize: 30,
-                  onPressed: () => _run(_dj.skip),
-                  icon: const Icon(Icons.skip_next_rounded),
-                ),
-              ],
+            Center(
+              child: DjTransportControls(
+                paused: room.paused,
+                onPrevious: () => _run(_dj.previous),
+                onPlayPause: () => _run(() => _dj.setPaused(!room.paused)),
+                onNext: () => _run(_dj.skip),
+              ),
             ),
           ],
           const SizedBox(height: 10),

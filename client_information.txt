@@ -16,7 +16,10 @@ independent review justify that claim.
   else. Search for a song or paste a YouTube, Spotify or SoundCloud link to
   queue it, give songs a thumbs up or down, vote to skip, and save songs to
   shared server playlists. While you read other channels, a small player
-  above the voice controls shows what is on. Server owners can pause, skip, go back and jump to any point in the
+  above the voice controls shows what is on, with like, dislike, voteskip
+  and your volume right there, and long song titles scroll so you can read
+  them. Server owners also get back, play/pause, next and a draggable
+  timeline on that small player. Server owners can pause, skip, go back and jump to any point in the
   song by clicking the progress bar. When nothing is playing, the
   DJ tab shows the songs your server likes most so you can queue them in one
   click. Paste a Spotify playlist link to import the whole thing, even

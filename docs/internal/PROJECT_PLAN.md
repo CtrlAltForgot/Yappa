@@ -2660,7 +2660,11 @@ and `client/lib/features/dj/`). Details and operating notes:
 - Everyone with the server open hears the same song at the same moment,
   without joining voice, at their own volume (local only, with a "stop
   listening on this device" toggle). A mini player sits above the voice
-  controls in the channel sidebar while another channel is open.
+  controls in the channel sidebar while another channel is open. It
+  carries like, dislike and voteskip for everyone, and back, play/pause,
+  next and a seek slider for people with `canManage` (same endpoints as the
+  DJ tab; shared `DjTransportControls`). Its title uses
+  `client/lib/shared/marquee_text.dart`, ported from Tristan's Gaze player.
 - Song matching is a port of the Synopti Discord bot's
   (`~/Projects/DiscordVoiceBot/src/music.js` on Tristan's PC): YouTube and
   SoundCloud links play that upload; Spotify track/album/playlist links use
