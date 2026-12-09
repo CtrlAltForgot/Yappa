@@ -84,6 +84,7 @@ RUNTIME_FILES=(
   "src/config.js"
   "src/db.js"
   "src/lan-discovery-relay.js"
+  "src/moderation.js"
   "src/safe-preview-lookup.js"
   "src/server.js"
   "src/storage-capacity.js"

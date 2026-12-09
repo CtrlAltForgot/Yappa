@@ -644,6 +644,10 @@ class _ShellScreenState extends State<ShellScreen> {
                               },
                               canDeleteAnyMessage:
                                   widget.appState.isSelectedServerOwner,
+                              onClearMessages:
+                                  widget.appState.isSelectedServerOwner
+                                  ? widget.appState.clearSelectedChannelMessages
+                                  : null,
                               onLoadLinkPreview: widget
                                   .appState
                                   .fetchLinkPreviewForSelectedServer,
@@ -657,6 +661,23 @@ class _ShellScreenState extends State<ShellScreen> {
                                 Positioned.fill(
                                   child: MemberSidebar(
                                     members: widget.appState.selectedMembers,
+                                    currentUserId: widget
+                                        .appState
+                                        .currentUserIdForSelectedServer,
+                                    onKickMember:
+                                        widget.appState.isSelectedServerOwner
+                                        ? widget
+                                              .appState
+                                              .kickMemberOnSelectedServer
+                                        : null,
+                                    onBanMember:
+                                        widget.appState.isSelectedServerOwner
+                                        ? (member, reason) => widget.appState
+                                              .banMemberOnSelectedServer(
+                                                member,
+                                                reason: reason,
+                                              )
+                                        : null,
                                   ),
                                 ),
                                 Positioned(

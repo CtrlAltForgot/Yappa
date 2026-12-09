@@ -321,6 +321,19 @@ model; future private-channel roles must extend the matrix before release.
 
 ## Priority 2: Session and Account Hardening
 
+Owner moderation, 2026-12-09: bulk message clearing and member kick are
+owner-only, checked from the account's current role on every request, and use
+the existing content and account mutation rate limits. Bulk clearing is
+refused for encrypted channels rather than deleting ciphertext the server
+cannot attribute. Kick removes all of the member's sessions and realtime
+connections but does not prevent a new sign-in; ban remains the control that
+keeps an account out. The owner cannot be kicked or banned and cannot kick
+themselves. The `message:bulk-delete` broadcast carries channel and message
+ids only. Integration tests cover signed-out, member and owner callers,
+invalid selections, per-member and time-bounded clearing, other channels
+being untouched, and that a kicked session is rejected until it signs in
+again. Moderation actions are not yet written to an audit log.
+
 Account creation is open by default: any client that reaches the server and
 presents a valid YUID proof can create a member account, and a public server's
 address appears in certificate-transparency records. As of 2026-12-08 the

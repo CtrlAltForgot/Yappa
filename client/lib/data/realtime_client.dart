@@ -28,6 +28,11 @@ typedef RealtimeMessageCallback = void Function(ChatMessage message);
 typedef RealtimeMessageDeletedCallback =
     void Function(String channelId, String messageId);
 
+/// Several messages were removed at once. When [messageIds] is null the
+/// channel's history should simply be loaded again.
+typedef RealtimeMessagesClearedCallback =
+    void Function(String channelId, List<String>? messageIds);
+
 typedef RealtimeServerUpdatedCallback =
     void Function(
       ChatServer server,
@@ -98,6 +103,7 @@ class RealtimeClient {
 
   /// The server calendar or this account's access to it changed.
   final RealtimeLifecycleCallback? onCalendarChanged;
+  final RealtimeMessagesClearedCallback? onMessagesCleared;
 
   io.Socket? _socket;
   Timer? _presencePingTimer;
@@ -122,6 +128,7 @@ class RealtimeClient {
     this.onMlsDelivery,
     this.onHistoryRecoveryReady,
     this.onCalendarChanged,
+    this.onMessagesCleared,
   });
 
   bool get isConnected => _socket?.connected == true;
@@ -361,6 +368,21 @@ class RealtimeClient {
 
     socket.on('calendar:changed', (_) {
       onCalendarChanged?.call();
+    });
+
+    socket.on('message:bulk-delete', (payload) {
+      try {
+        final map = _asMap(payload);
+        final ids = map['messageIds'];
+        onMessagesCleared?.call(
+          _readString(map['channelId']),
+          ids is List
+              ? ids.map((id) => id.toString()).toList(growable: false)
+              : null,
+        );
+      } catch (error) {
+        onError('Failed to parse realtime message clear: $error');
+      }
     });
 
     _socket = socket;

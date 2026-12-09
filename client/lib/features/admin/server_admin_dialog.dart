@@ -9,6 +9,7 @@ import '../../data/api_client.dart';
 import '../../shared/pick_and_adjust_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../calendar/calendar_admin_section.dart';
+import 'bans_admin_section.dart';
 
 Future<void> showServerAdminDialog(
   BuildContext context, {
@@ -372,18 +373,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
           ],
         );
       case _AdminSection.bans:
-        return _buildPlaceholderSection(
-          icon: Icons.block_outlined,
-          title: 'Bans',
-          subtitle: 'Ban manager menu scaffold.',
-          description:
-              'This section can later show banned users, ban reasons, timestamps, and one-click unban tools.',
-          bullets: const [
-            'Review every banned user',
-            'Inspect reasons and moderation history',
-            'Unban users from one central screen',
-          ],
-        );
+        return BansAdminSection(appState: widget.appState);
     }
   }
 

@@ -6,12 +6,19 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
-- Yappa looks for updates every twenty minutes and whenever you return to its
-  window, so the update strip appears without restarting.
+- `/clear` slash command for server owners (count, today, week, all, optional
+  `@name`), right-click Kick and Ban in the member list, and a working Bans
+  page with Unban.
+- Fixed new encrypted text feeds never initializing, and encrypted feeds that
+  could not be deleted.
 
 ## Current pre-alpha prerelease
 
-### v0.1.0-dev.20261209 — 2026-12-09
+### v0.1.0-dev.20261209.1 — 2026-12-09
+
+- Yappa looks for updates every twenty minutes and whenever you return to its
+  window, so the update strip appears without restarting.
+- Includes everything in `v0.1.0-dev.20261209`:
 
 - Server calendar: an optional per-server calendar with a server time zone,
   role-based view and edit permissions, timed and all-day events, a month

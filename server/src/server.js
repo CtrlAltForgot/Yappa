@@ -16,6 +16,7 @@ const mime = require('mime-types');
 const { Server } = require('socket.io');
 const { createPinnedLookup } = require('./safe-preview-lookup');
 const { readStorageCapacity } = require('./storage-capacity');
+const { registerModerationRoutes } = require('./moderation');
 const {
   accessFor: calendarAccessFor,
   readSettings: readCalendarSettings,
@@ -7355,14 +7356,38 @@ app.delete(
   const attachments = db
     .prepare('SELECT relative_path FROM attachments WHERE channel_id = ?')
     .all(channelId);
+  const encryptedAttachments = db
+    .prepare(
+      'SELECT relative_path FROM encrypted_attachments WHERE channel_id = ?',
+    )
+    .all(channelId);
 
+  // Every table that references the channel must be emptied first, or the
+  // foreign keys refuse the delete. Encrypted channels keep their state in
+  // the MLS and history-recovery tables.
   db.transaction(() => {
+    // Transfer chunks go with their transfer (ON DELETE CASCADE).
+    db.prepare('DELETE FROM history_recovery_transfers WHERE channel_id = ?')
+      .run(channelId);
+    db.prepare('DELETE FROM encrypted_attachments WHERE channel_id = ?')
+      .run(channelId);
+    db.prepare('DELETE FROM encrypted_message_events WHERE channel_id = ?')
+      .run(channelId);
+    db.prepare('DELETE FROM mls_device_cursors WHERE channel_id = ?')
+      .run(channelId);
+    db.prepare('DELETE FROM mls_delivery_messages WHERE channel_id = ?')
+      .run(channelId);
+    db.prepare('DELETE FROM mls_channel_state WHERE channel_id = ?')
+      .run(channelId);
     db.prepare('DELETE FROM attachments WHERE channel_id = ?').run(channelId);
     db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
     db.prepare('DELETE FROM channels WHERE id = ?').run(channelId);
   })();
 
   for (const attachment of attachments) {
+    removeAttachmentFile(attachment.relative_path);
+  }
+  for (const attachment of encryptedAttachments) {
     removeAttachmentFile(attachment.relative_path);
   }
 
@@ -7390,6 +7415,23 @@ app.delete(
   });
   },
 );
+
+registerModerationRoutes({
+  app,
+  db,
+  io,
+  authRequired,
+  ownerOnly,
+  contentRateLimit: contentMutationRateLimit,
+  accountRateLimit: accountMutationRateLimit,
+  apiError,
+  toId,
+  nowIso,
+  removeAttachmentFile,
+  clearSessionsForUser,
+  disconnectUserSockets,
+  emitPresence,
+});
 
 // Tells connected clients to refetch the calendar. The signal carries no
 // calendar content. Event changes reach only accounts that may view the

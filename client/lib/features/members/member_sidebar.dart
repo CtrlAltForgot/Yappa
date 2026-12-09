@@ -1,13 +1,131 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../models/member_model.dart';
 import '../../shared/avatar_image.dart';
 
+enum _MemberAction { kick, ban }
+
 class MemberSidebar extends StatelessWidget {
   final List<Member> members;
 
-  const MemberSidebar({super.key, required this.members});
+  /// The signed-in account, which can never moderate itself.
+  final String? currentUserId;
+
+  /// Signs a member out everywhere. Null when this account may not kick.
+  final Future<void> Function(Member member)? onKickMember;
+
+  /// Bans a member with an optional reason. Null when this account may not
+  /// ban.
+  final Future<void> Function(Member member, String reason)? onBanMember;
+
+  const MemberSidebar({
+    super.key,
+    required this.members,
+    this.currentUserId,
+    this.onKickMember,
+    this.onBanMember,
+  });
+
+  bool _canModerate(Member member) =>
+      (onKickMember != null || onBanMember != null) &&
+      !member.isOwner &&
+      member.id != currentUserId;
+
+  void _notify(BuildContext context, String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  String _clean(Object error) =>
+      error.toString().replaceFirst(RegExp(r'^Exception: '), '');
+
+  Future<void> _showMemberMenu(
+    BuildContext context,
+    Member member,
+    Offset position,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final action = await showMenu<_MemberAction>(
+      context: context,
+      color: NewChatColors.panel,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(position, position),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        if (onKickMember != null)
+          PopupMenuItem<_MemberAction>(
+            value: _MemberAction.kick,
+            child: Text('Kick ${member.name}'),
+          ),
+        if (onBanMember != null)
+          PopupMenuItem<_MemberAction>(
+            value: _MemberAction.ban,
+            child: Text('Ban ${member.name}'),
+          ),
+      ],
+    );
+    if (action == null || !context.mounted) return;
+    switch (action) {
+      case _MemberAction.kick:
+        await _kick(context, member);
+      case _MemberAction.ban:
+        await _ban(context, member);
+    }
+  }
+
+  Future<void> _kick(BuildContext context, Member member) async {
+    final kick = onKickMember;
+    if (kick == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: NewChatColors.panel,
+        title: Text('Kick ${member.name}?'),
+        content: Text(
+          '${member.name} is signed out on every device and can sign back in.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('member-kick-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Kick'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await kick(member);
+      if (context.mounted) _notify(context, '${member.name} was kicked.');
+    } catch (error) {
+      if (context.mounted) _notify(context, _clean(error));
+    }
+  }
+
+  Future<void> _ban(BuildContext context, Member member) async {
+    final ban = onBanMember;
+    if (ban == null) return;
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => _BanMemberDialog(memberName: member.name),
+    );
+    if (reason == null) return;
+    try {
+      await ban(member, reason);
+      if (context.mounted) _notify(context, '${member.name} was banned.');
+    } catch (error) {
+      if (context.mounted) _notify(context, _clean(error));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -79,7 +197,22 @@ class MemberSidebar extends StatelessWidget {
                   case _SidebarListItemKind.spacer:
                     return const SizedBox(height: 12);
                   case _SidebarListItemKind.member:
-                    return _MemberTile(member: item.member!);
+                    final member = item.member!;
+                    if (!_canModerate(member)) {
+                      return _MemberTile(member: member);
+                    }
+                    return GestureDetector(
+                      key: ValueKey('member-menu-${member.id}'),
+                      behavior: HitTestBehavior.opaque,
+                      onSecondaryTapDown: (details) => unawaited(
+                        _showMemberMenu(
+                          context,
+                          member,
+                          details.globalPosition,
+                        ),
+                      ),
+                      child: _MemberTile(member: member),
+                    );
                 }
               },
             ),
@@ -93,6 +226,66 @@ class MemberSidebar extends StatelessWidget {
     if (member.isInVoiceDeck) return 0;
     if (member.isOnline) return 1;
     return 2;
+  }
+}
+
+class _BanMemberDialog extends StatefulWidget {
+  final String memberName;
+
+  const _BanMemberDialog({required this.memberName});
+
+  @override
+  State<_BanMemberDialog> createState() => _BanMemberDialogState();
+}
+
+class _BanMemberDialogState extends State<_BanMemberDialog> {
+  final TextEditingController _reason = TextEditingController();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: NewChatColors.panel,
+      title: Text('Ban ${widget.memberName}?'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${widget.memberName} is signed out and cannot sign back in '
+              'until the ban is lifted.',
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _reason,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                labelText: 'Reason',
+                counterText: '',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('member-ban-confirm'),
+          onPressed: () => Navigator.of(context).pop(_reason.text.trim()),
+          child: const Text('Ban'),
+        ),
+      ],
+    );
   }
 }
 

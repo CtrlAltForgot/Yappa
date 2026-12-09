@@ -26,6 +26,7 @@ import '../data/secret_storage.dart';
 import '../data/voice_transport_service.dart';
 import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
+import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
 import '../models/channel_model.dart';
 import '../models/member_model.dart';
@@ -35,6 +36,7 @@ import '../models/server_model.dart';
 import '../models/server_permissions.dart';
 import '../models/voice_models.dart';
 import '../features/chat/history_recovery_notice.dart';
+import '../features/chat/slash_commands.dart';
 
 class AppState extends ChangeNotifier {
   static const _serversKey = 'yappa_servers';
@@ -378,6 +380,153 @@ class AppState extends ChangeNotifier {
       throw Exception(error.message);
     }
     throw Exception('Could not reach this server\'s calendar.');
+  }
+
+  /// Runs `/clear` in the selected channel and reports how many messages
+  /// went, and whether more matching messages are left.
+  Future<({int deleted, bool more})> clearSelectedChannelMessages(
+    ClearCommand command,
+  ) async {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    final channelId = _selectedChannelId;
+    if (server == null || token == null || channelId == null) {
+      throw Exception('Open a text channel first.');
+    }
+    try {
+      final result = await _api.clearChannelMessages(
+        baseUrl: server.address,
+        token: token,
+        channelId: channelId,
+        selection: command.toRequest(DateTime.now()),
+      );
+      return result;
+    } on ApiException catch (error) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'This server needs a Yappa backend update before /clear works.',
+        );
+      }
+      throw Exception(error.message);
+    }
+  }
+
+  void _applyClearedMessages(
+    String serverId,
+    String channelId,
+    List<String>? messageIds,
+  ) {
+    if (messageIds != null) {
+      final removed = messageIds.toSet();
+      _messagesByChannel[channelId]?.removeWhere(
+        (message) => removed.contains(message.id),
+      );
+      notifyListeners();
+      unawaited(_persist());
+      return;
+    }
+
+    // Too many to list: forget the cached history and load it again.
+    _messagesByChannel.remove(channelId);
+    _olderMessageCursorByChannel.remove(channelId);
+    _forwardMessageCursorByChannel.remove(channelId);
+    _newerMessageCursorByChannel.remove(channelId);
+    _hasOlderMessagesByChannel.remove(channelId);
+    _refreshedMessageChannelIds.remove(channelId);
+    notifyListeners();
+    final server = _serverById(serverId);
+    final token = _tokensByServerId[serverId];
+    final channel = _channelById(channelId);
+    if (server == null ||
+        token == null ||
+        channel == null ||
+        !channel.allowsPlaintextMessaging) {
+      return;
+    }
+    unawaited(
+      _refreshPlaintextMessageHistory(
+            server: server,
+            token: token,
+            channel: channel,
+          )
+          .then((_) {
+            _refreshedMessageChannelIds.add(channelId);
+            notifyListeners();
+          })
+          .catchError((_) {}),
+    );
+  }
+
+  ({ChatServer server, String token}) _ownerModerationContext() {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null || !isSelectedServerOwner) {
+      throw Exception('Only the server owner can do that.');
+    }
+    return (server: server, token: token);
+  }
+
+  /// Signs every device of [member] out of the selected server.
+  Future<void> kickMemberOnSelectedServer(Member member) async {
+    final context = _ownerModerationContext();
+    try {
+      await _api.kickMember(
+        baseUrl: context.server.address,
+        token: context.token,
+        userId: member.id,
+      );
+    } on ApiException catch (error) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'This server needs a Yappa backend update before members can be kicked.',
+        );
+      }
+      throw Exception(error.message);
+    }
+  }
+
+  /// Bans [member] from the selected server and signs them out.
+  Future<void> banMemberOnSelectedServer(
+    Member member, {
+    String reason = '',
+  }) async {
+    final context = _ownerModerationContext();
+    try {
+      await _api.banMember(
+        baseUrl: context.server.address,
+        token: context.token,
+        userId: member.id,
+        reason: reason,
+      );
+    } on ApiException catch (error) {
+      throw Exception(error.message);
+    }
+  }
+
+  Future<List<ServerBan>> fetchSelectedServerBans() async {
+    final context = _ownerModerationContext();
+    try {
+      return await _api.fetchBans(
+        baseUrl: context.server.address,
+        token: context.token,
+      );
+    } on ApiException catch (error) {
+      throw Exception(error.message);
+    }
+  }
+
+  /// Lifts a ban on the selected server and returns the bans that remain.
+  Future<List<ServerBan>> unbanOnSelectedServer(String banId) async {
+    final context = _ownerModerationContext();
+    try {
+      return await _api.revokeBan(
+        baseUrl: context.server.address,
+        token: context.token,
+        banId: banId,
+      );
+    } on ApiException catch (error) {
+      throw Exception(error.message);
+    }
   }
 
   /// Reloads what this account may do with the selected server's calendar.
@@ -2030,6 +2179,13 @@ class AppState extends ChangeNotifier {
       _newerMessageCursorByChannel.remove(channelId);
       _hasOlderMessagesByChannel.remove(channelId);
       _refreshedMessageChannelIds.remove(channelId);
+      // Drop any encrypted-messaging state held for the deleted channel.
+      _mlsChannelsByChannelId.remove(channelId);
+      _mlsStartupByChannelId.remove(channelId);
+      final recovery = _historyRecoveryByChannelId.remove(channelId);
+      if (recovery != null) {
+        unawaited(recovery.close().catchError((_) {}));
+      }
       _replaceChannelsForServer(server.id, channels);
       if (_selectedChannelId == channelId) {
         _selectedChannelId = _firstChannelIdForServer(server.id);
@@ -3383,6 +3539,9 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         _resumeVoiceDeckAfterReconnect(serverId);
         unawaited(refreshSelectedServerCalendar());
+      },
+      onMessagesCleared: (channelId, messageIds) {
+        _applyClearedMessages(serverId, channelId, messageIds);
       },
       onCalendarChanged: () {
         if (_activeServerId != serverId) return;
