@@ -6,36 +6,29 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Yappa looks for updates every twenty minutes and whenever you return to its
+  window, so the update strip appears without restarting.
+
+## Current pre-alpha prerelease
+
+### v0.1.0-dev.20261209 — 2026-12-09
+
 - Server calendar: an optional per-server calendar with a server time zone,
   role-based view and edit permissions, timed and all-day events, a month
   view, and realtime refresh. Requires backend schema 7.
 - `server/update-in-place.sh` for one-command backend updates of an in-place
   Compose deployment.
-
-## Current pre-alpha prerelease
-
-### v0.1.0-dev.20261208 — 2026-12-08
-
-- Linux and Windows development artifacts built from `main` with the
-  September fixes: the Linux call-join stack overflow in the
-  secure LAN route, clean shutdown during a screen share, steady chat
-  scrolling, deleted and expired attachment handling, and the Server Admin
-  storage page.
-- Yappa now rejoins a voice deck automatically after the connection to the
-  server drops and returns, keeping mute and deafen choices.
-- One-click in-app updates: from this build onward Yappa offers newer
-  releases itself and installs them with a single button.
-- Server dependency advisories resolved, and an optional
-  `ACCOUNT_REGISTRATION=closed` setting that stops new sign-ups.
+- First release delivered through the in-app updater.
 - Builds remain unsigned, unsupported, and not independently security
-  reviewed. A two-person Windows/Linux call has not yet been confirmed on
-  these builds.
+  reviewed.
 
 See [GitHub Releases](https://github.com/CtrlAltForgot/Yappa/releases) for
 assets, checksums, and exact revision notes.
 
 ## Superseded pretests
 
+- `v0.1.0-dev.20261208`: first build with the in-app updater, automatic voice
+  rejoin, the September fixes, and server dependency updates. Superseded.
 - `v0.1.0-dev.20260802.3`: August Linux/Windows pretest after native media
   cryptography and Linux voice-setup stabilization; its Linux build could
   still overflow when joining voice over the LAN route. Superseded.

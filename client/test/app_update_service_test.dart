@@ -310,6 +310,28 @@ void main() {
       expect(controller.stage, AppUpdateStage.hidden);
     });
 
+    test('returning to the window does not re-check within the gap', () async {
+      final service = _FakeUpdateService();
+      final controller = AppUpdateController(
+        service: service,
+        readBuild: () async => _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.start();
+      expect(service.checks, 1);
+
+      service.next = offered();
+      await controller.checkIfDue();
+      expect(service.checks, 1);
+      expect(controller.stage, AppUpdateStage.hidden);
+
+      await controller.checkNow();
+      expect(service.checks, 2);
+      expect(controller.stage, AppUpdateStage.available);
+    });
+
     test('withdraws the offer when the release disappears', () async {
       final service = _FakeUpdateService()..next = offered();
       final controller = AppUpdateController(
@@ -325,6 +347,55 @@ void main() {
       service.next = null;
       await controller.checkNow();
       expect(controller.stage, AppUpdateStage.hidden);
+    });
+  });
+
+  group('AppUpdateService.check', () {
+    test('reuses the last answer when GitHub says nothing changed', () async {
+      final seen = <String?>[];
+      final body = jsonEncode([
+        _release(
+          tag: 'v0.1.0-dev.20261208',
+          commit: _newCommit,
+          publishedAt: '2026-12-09T05:00:00Z',
+        ),
+      ]);
+      final service = AppUpdateService(
+        createClient: () => MockClient((request) async {
+          seen.add(request.headers['If-None-Match']);
+          if (request.headers['If-None-Match'] == '"v1"') {
+            return http.Response('', 304);
+          }
+          return http.Response(body, 200, headers: {'etag': '"v1"'});
+        }),
+      );
+
+      final first = await service.check(
+        build: _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+      );
+      final second = await service.check(
+        build: _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+      );
+
+      expect(seen, [null, '"v1"']);
+      expect(first!.tag, 'v0.1.0-dev.20261208');
+      expect(second!.tag, 'v0.1.0-dev.20261208');
+    });
+
+    test('reports an unreachable or failing update server', () async {
+      final service = AppUpdateService(
+        createClient: () =>
+            MockClient((request) async => http.Response('nope', 503)),
+      );
+      await expectLater(
+        service.check(
+          build: _runningBuild,
+          platform: AppUpdatePlatform.linuxX64,
+        ),
+        throwsA(isA<AppUpdateException>()),
+      );
     });
   });
 

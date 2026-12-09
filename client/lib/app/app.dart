@@ -37,6 +37,14 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back to the window is a good moment to look for an update.
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_updates.checkIfDue().catchError((_) {}));
+    }
+  }
+
+  @override
   Future<AppExitResponse> didRequestAppExit() async {
     await _appState?.prepareForAppExit();
     return AppExitResponse.exit;
