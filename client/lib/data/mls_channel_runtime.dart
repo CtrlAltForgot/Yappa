@@ -251,7 +251,14 @@ class MlsChannelRuntime {
     await server.keyPackages.replenish();
     var hasGroup = await _hasGroup();
     if (!hasGroup) {
-      await receive.synchronize();
+      try {
+        await receive.synchronize();
+      } on ApiException catch (error) {
+        // The server answers this way for a channel nobody has initialized
+        // yet. That is not a failure: there is simply nothing to receive, and
+        // the owner goes on to initialize the group below.
+        if (error.code != 'mls_group_not_initialized') rethrow;
+      }
       hasGroup = await _hasGroup();
     }
     if (!hasGroup) {

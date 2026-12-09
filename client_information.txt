@@ -46,6 +46,20 @@ independent review justify that claim.
   avoiding unnecessary signing setup when you are alone in a voice deck.
   Encryption errors now identify the setup stage that failed instead of only
   showing a generic stack-overflow message.
+- Fixed new and duplicated text feeds getting stuck on "Preparing encrypted
+  messaging" with an "MLS group is not initialized" error. The server owner's
+  Yappa now sets the feed up the first time it opens it.
+- Server owners can clear messages with a command typed in the message box:
+  /clear 50 removes the newest 50 messages, /clear today removes today's,
+  /clear week removes the last 7 days, and /clear all empties the feed. Add
+  @name to remove only one person's messages, for example /clear today @lexi.
+  Yappa asks before deleting. This works in ordinary feeds; encrypted feeds
+  cannot be cleared yet.
+- Server owners can right-click someone in the member list to kick or ban
+  them. Kicking signs them out everywhere but lets them sign back in; banning
+  keeps them out until the ban is lifted in Server Admin → Bans, which now
+  lists everyone who is banned.
+- Deleting an encrypted text feed now works instead of failing on the server.
 - Servers can now have a shared calendar. The server owner turns it on in
   Server Admin → Calendar, picks the calendar's time zone, and chooses who can
   see it and who can add or change events. A Calendar button then appears at

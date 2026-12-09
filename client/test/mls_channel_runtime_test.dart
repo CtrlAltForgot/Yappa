@@ -31,6 +31,7 @@ class _RuntimeApi extends ApiClient {
   String deviceId = '';
   List<MlsDeviceCredential> credentials = const [];
   int initializeCalls = 0;
+  int deliveryCalls = 0;
   bool createInitialization = true;
 
   @override
@@ -54,17 +55,28 @@ class _RuntimeApi extends ApiClient {
     required String channelId,
     required int after,
     int limit = 100,
-  }) async => MlsDeliveryBatch(
-    group: MlsChannelGroup(
-      groupId: 'yappa-text-v1|$serverId|$channelId',
-      currentEpoch: 0,
-      nextSequence: 1,
-      initializedByDeviceId: initializeCalls == 0 ? null : deviceId,
-      initializedAt: initializeCalls == 0 ? null : DateTime.utc(2026),
-    ),
-    messages: const [],
-    deliveredSequence: after,
-  );
+  }) async {
+    deliveryCalls += 1;
+    if (initializeCalls == 0) {
+      // The real backend refuses deliveries until the group state exists.
+      throw ApiException(
+        'The encrypted channel MLS group is not initialized.',
+        statusCode: 409,
+        code: 'mls_group_not_initialized',
+      );
+    }
+    return MlsDeliveryBatch(
+      group: MlsChannelGroup(
+        groupId: 'yappa-text-v1|$serverId|$channelId',
+        currentEpoch: 0,
+        nextSequence: 1,
+        initializedByDeviceId: deviceId,
+        initializedAt: DateTime.utc(2026),
+      ),
+      messages: const [],
+      deliveredSequence: after,
+    );
+  }
 
   @override
   Future<MlsChannelInitialization> initializeMlsChannel({
@@ -166,6 +178,10 @@ void main() {
       api.createInitialization = false;
       final existing = await channel.synchronize();
       expect(existing.readiness, MlsChannelReadiness.waitingForWelcome);
+      // The first delivery fetch was refused as "not initialized" and the
+      // owner still went on to ask the server to initialize the group.
+      expect(api.deliveryCalls, 1);
+      expect(api.initializeCalls, 1);
       await expectLater(
         runtime.localDevice.read(
           (native) => native.epoch(

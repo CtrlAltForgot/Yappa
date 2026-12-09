@@ -20,6 +20,7 @@ import '../../models/voice_models.dart';
 import '../../shared/avatar_image.dart';
 import 'message_input.dart';
 import 'message_list.dart';
+import 'slash_commands.dart';
 import 'history_recovery_notice.dart';
 
 class ChatArea extends StatefulWidget {
@@ -41,6 +42,10 @@ class ChatArea extends StatefulWidget {
   final Future<void> Function(ChatMessage message, String content)?
   onEditMessage;
   final Future<void> Function(ChatMessage message)? onDeleteMessage;
+
+  /// Runs `/clear`. Null when this account may not clear messages.
+  final Future<({int deleted, bool more})> Function(ClearCommand command)?
+  onClearMessages;
   final Future<void> Function()? onLoadOlderMessages;
   final Future<void> Function()? onLoadNewerMessages;
   final bool hasOlderMessages;
@@ -113,6 +118,7 @@ class ChatArea extends StatefulWidget {
     this.onLoadLinkPreview,
     this.onEditMessage,
     this.onDeleteMessage,
+    this.onClearMessages,
     this.onLoadOlderMessages,
     this.onLoadNewerMessages,
     this.hasOlderMessages = false,
@@ -582,8 +588,73 @@ class _ChatAreaState extends State<ChatArea> {
   }
 
   void _handleLocalSend(String content) {
+    final command = parseSlashCommand(content, widget.members);
+    if (command is! SlashNotACommand) {
+      unawaited(_runSlashCommand(command));
+      return;
+    }
     _forceScrollToLatestOnNextMessage = true;
     widget.onSend(content);
+  }
+
+  void _showCommandNotice(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _runSlashCommand(SlashCommandResult result) async {
+    if (result is SlashCommandError) {
+      _showCommandNotice(result.message);
+      return;
+    }
+    if (result is! SlashClear) return;
+
+    final clear = widget.onClearMessages;
+    if (clear == null) {
+      _showCommandNotice('Only the server owner can clear messages.');
+      return;
+    }
+    final command = result.command;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: NewChatColors.panel,
+        title: const Text('Clear messages'),
+        content: Text(command.confirmationFor(widget.channel.name)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('clear-messages-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final outcome = await clear(command);
+      final amount = outcome.deleted == 1
+          ? '1 message'
+          : '${outcome.deleted} messages';
+      _showCommandNotice(
+        outcome.deleted == 0
+            ? 'Nothing matched, so nothing was deleted.'
+            : outcome.more
+            ? 'Deleted $amount. Run it again to clear the rest.'
+            : 'Deleted $amount.',
+      );
+    } catch (error) {
+      _showCommandNotice(
+        error.toString().replaceFirst(RegExp(r'^Exception: '), ''),
+      );
+    }
   }
 
   Future<void> _handleLocalSendWithAttachments(

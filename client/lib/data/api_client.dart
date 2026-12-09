@@ -11,6 +11,7 @@ import 'package:http/io_client.dart';
 
 import 'attachment_secretstream.dart';
 import 'mls_delivery_models.dart';
+import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
 import '../models/channel_model.dart';
 import '../models/link_preview_model.dart';
@@ -2537,6 +2538,96 @@ class ApiClient {
       'DELETE',
       '$normalized/api/channels/$channelId/messages/$messageId',
       token: token,
+    );
+  }
+
+  /// Removes messages from a plaintext channel for `/clear`. [selection] is
+  /// one of `{count}`, `{since}` or `{all: true}`, optionally with `userId`.
+  Future<({int deleted, bool more})> clearChannelMessages({
+    required String baseUrl,
+    required String token,
+    required String channelId,
+    required Map<String, dynamic> selection,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'POST',
+      '$normalized/api/channels/${Uri.encodeComponent(channelId)}/messages/clear',
+      token: token,
+      body: selection,
+    );
+    final deleted = json['deletedCount'];
+    return (
+      deleted: deleted is num ? deleted.toInt() : 0,
+      more: json['more'] == true,
+    );
+  }
+
+  /// Signs every device of a member out. They can sign in again.
+  Future<void> kickMember({
+    required String baseUrl,
+    required String token,
+    required String userId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'POST',
+      '$normalized/api/admin/members/${Uri.encodeComponent(userId)}/kick',
+      token: token,
+    );
+  }
+
+  List<ServerBan> _parseBans(Map<String, dynamic> json) {
+    final bans = json['bans'];
+    if (bans is! List) return const <ServerBan>[];
+    return bans
+        .whereType<Map>()
+        .map((ban) => ServerBan.fromJson(Map<String, dynamic>.from(ban)))
+        .toList(growable: false);
+  }
+
+  Future<List<ServerBan>> fetchBans({
+    required String baseUrl,
+    required String token,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    return _parseBans(
+      await _requestJson('GET', '$normalized/api/admin/bans', token: token),
+    );
+  }
+
+  /// Lifts a ban and returns the bans that remain.
+  Future<List<ServerBan>> revokeBan({
+    required String baseUrl,
+    required String token,
+    required String banId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    return _parseBans(
+      await _requestJson(
+        'DELETE',
+        '$normalized/api/admin/bans/${Uri.encodeComponent(banId)}',
+        token: token,
+      ),
+    );
+  }
+
+  Future<void> banMember({
+    required String baseUrl,
+    required String token,
+    required String userId,
+    String reason = '',
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final numericId = int.tryParse(userId);
+    if (numericId == null) {
+      throw ApiException('That member could not be found.');
+    }
+    await _requestJson(
+      'POST',
+      '$normalized/api/admin/bans',
+      token: token,
+      body: {'userId': numericId, 'reason': reason},
     );
   }
 

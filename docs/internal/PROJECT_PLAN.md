@@ -2133,6 +2133,44 @@ The design must resolve and implement:
   authorization tests, independent protocol review, and real clients on
   separate servers before public-release claims.
 
+### Owner Moderation Tools
+
+Added 2026-12-09 (`server/src/moderation.js`, no schema change):
+
+- `POST /api/channels/:channelId/messages/clear` (owner only) removes messages
+  from a plaintext text channel: the newest `count` (1-1000), everything
+  `since` a time, or `all`, optionally limited to one `userId`. It detaches and
+  deletes the messages' attachments like single deletion, removes at most
+  10,000 messages per request and reports `more`, and broadcasts
+  `message:bulk-delete` with the removed ids, or `reload: true` above 2,000.
+  Encrypted channels answer `clear_unsupported_encrypted_channel`, because the
+  server cannot read or selectively remove that history.
+- The client turns `/clear 50`, `/clear today`, `/clear week`, `/clear all`
+  and an optional `@name` into that request (`slash_commands.dart`). "Today"
+  starts at local midnight on the sender's computer and "week" is the last
+  seven days. It always confirms first. Any other text beginning with `/` is
+  still sent as an ordinary message; there is no command picker yet.
+- `POST /api/admin/members/:userId/kick` (owner only) deletes the member's
+  sessions and disconnects their sockets. The account remains and can sign in
+  again. The member list's right-click menu offers Kick and Ban to the owner
+  for everyone except the owner and themselves.
+- Server Admin → Bans lists active bans with Unban, using the existing ban
+  routes. Before this there was no way to lift a ban from the client.
+- Channel deletion now removes the channel's MLS state, delivery messages,
+  device cursors, encrypted events, encrypted attachments (and their files),
+  and history-recovery transfers before deleting the channel row. Previously
+  any channel with encrypted state failed with a foreign-key error (HTTP 500).
+- Encrypted channel startup: the backend answers
+  `mls_group_not_initialized` to a delivery fetch for a channel with no group
+  state. The client treated that as fatal before the owner could initialize
+  the group, so every new or duplicated text feed stayed on "Preparing
+  encrypted messaging". `MlsChannelRuntime.synchronize` now treats that answer
+  as "nothing to receive yet" and the test double behaves like the backend.
+- Verified by `server/test/moderation_integration.js` and
+  `client/test/moderation_ui_test.dart`. Not yet exercised in a real client:
+  the encrypted-feed fix in particular has only been run against the test
+  double, and a real feed may still stop at a later step.
+
 ### Integrated Server Calendar
 
 First slice implemented on 2026-12-09 (backend schema 7, client UI):
