@@ -357,6 +357,7 @@ void main() {
                   onOpenEvent: (event) => log.add('open ${event.id}'),
                   onRetry: () => log.add('retry'),
                   onClose: () => log.add('close'),
+                  onDoubleTapDay: (day) => log.add('double ${day.toIso()}'),
                 ),
               ),
             ),
@@ -491,6 +492,18 @@ void main() {
         findsNothing,
       );
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('double-clicking a day asks for a new event there', (
+      tester,
+    ) async {
+      final log = await pumpPanel(tester, size: const Size(1280, 800));
+      final day = find.byKey(const ValueKey('calendar-day-2026-12-15'));
+      await tester.tap(day);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(day);
+      await tester.pump();
+      expect(log, ['select 2026-12-15', 'double 2026-12-15']);
     });
 
     testWidgets('view-only members get no editing controls', (tester) async {
@@ -675,6 +688,40 @@ void main() {
         saved.single['description'],
         '**meet**[signup](https://example.com/raid)',
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a custom colour comes from the colour wheel', (tester) async {
+      final saved = <Map<String, dynamic>>[];
+      await pumpEditor(
+        tester,
+        onSave: (event) async => saved.add(event),
+        done: <bool>[],
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('calendar-event-title')),
+        'Custom',
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-color-custom')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('calendar-color-wheel')),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('calendar-color-hex')),
+        '#12AB34',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('calendar-color-use')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('calendar-event-save')),
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-event-save')));
+      await tester.pumpAndSettle();
+      expect(saved.single['color'], '#12ab34');
       expect(tester.takeException(), isNull);
     });
 

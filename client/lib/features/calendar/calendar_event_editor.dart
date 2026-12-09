@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../models/calendar_model.dart';
 import 'calendar_attachment_views.dart';
+import 'calendar_color_picker.dart';
 import 'calendar_rich_text.dart';
 
 /// Opens the event editor. Completes with true when an event was saved or
@@ -366,6 +367,19 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
     );
   }
 
+  bool get _isCustomColor =>
+      _color.isNotEmpty &&
+      !CalendarEventColor.presets.any((preset) => preset.hex == _color);
+
+  Future<void> _pickCustomColor() async {
+    final picked = await showCalendarColorPicker(
+      context: context,
+      initial: _color.isEmpty ? '#3b82f6' : _color,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _color = picked);
+  }
+
   Widget _colorRow() {
     return Row(
       children: [
@@ -394,6 +408,12 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
                       ? null
                       : () => setState(() => _color = preset.hex),
                 ),
+              _CustomColorSwatch(
+                key: const ValueKey('calendar-color-custom'),
+                // A colour that is not a preset is a custom one.
+                custom: _isCustomColor ? calendarEventColor(_color) : null,
+                onTap: _busy ? null : _pickCustomColor,
+              ),
             ],
           ),
         ),
@@ -684,6 +704,62 @@ class _ColorSwatch extends StatelessWidget {
             child: selected
                 ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
                 : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the colour wheel. Shows the chosen colour once one is picked.
+class _CustomColorSwatch extends StatelessWidget {
+  final Color? custom;
+  final VoidCallback? onTap;
+
+  const _CustomColorSwatch({super.key, required this.custom, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = custom != null;
+    return Tooltip(
+      message: 'Custom colour',
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Custom colour',
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: custom,
+              gradient: custom == null
+                  ? const SweepGradient(
+                      colors: [
+                        Color(0xFFFF0000),
+                        Color(0xFFFFFF00),
+                        Color(0xFF00FF00),
+                        Color(0xFF00FFFF),
+                        Color(0xFF0000FF),
+                        Color(0xFFFF00FF),
+                        Color(0xFFFF0000),
+                      ],
+                    )
+                  : null,
+              border: Border.all(
+                color: selected ? Colors.white : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: Icon(
+              selected ? Icons.colorize_rounded : Icons.add_rounded,
+              size: 14,
+              color: Colors.white,
+              shadows: const [Shadow(blurRadius: 3)],
+            ),
           ),
         ),
       ),
