@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Server Admin now looks and works like App Settings: the same sidebar with
+  a short hint under each page, grouped into Server (Branding, Storage,
+  Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).
+  The empty "coming later" pages are gone, and it reopens on the page you
+  last used. Every setting does what it did before.
+
 - New app icon: a black circle with a server, a person and the "YAPPA"
   wordmark. It
   replaces the squished "YAPPA" wordmark in the taskbar and app launcher.

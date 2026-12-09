@@ -78,7 +78,7 @@ class _BansAdminSectionState extends State<BansAdminSection> {
     }
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.only(bottom: 8),
       children: [
         if (error != null)
           Padding(

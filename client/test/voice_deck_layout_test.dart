@@ -133,39 +133,40 @@ void main() {
       }
     });
 
-    testWidgets('clicking someone makes them large and clicking again undoes it', (
-      tester,
-    ) async {
-      await pumpDeck(tester, [
-        _member('1', 'mishka'),
-        _member('2', 'Ajax'),
-        _member('3', 'Lexi'),
-      ]);
-      expect(grid, findsOneWidget);
+    testWidgets(
+      'clicking someone makes them large and clicking again undoes it',
+      (tester) async {
+        await pumpDeck(tester, [
+          _member('1', 'mishka'),
+          _member('2', 'Ajax'),
+          _member('3', 'Lexi'),
+        ]);
+        expect(grid, findsOneWidget);
 
-      await tester.tap(tile('2'));
-      await tester.pumpAndSettle();
-      expect(spotlight, findsOneWidget);
-      expect(grid, findsNothing);
-      final big = tester.getRect(tile('2'));
-      final small = tester.getRect(tile('1'));
-      expect(big.height, greaterThan(small.height * 3));
-      expect(small.top, greaterThan(big.bottom));
+        await tester.tap(tile('2'));
+        await tester.pumpAndSettle();
+        expect(spotlight, findsOneWidget);
+        expect(grid, findsNothing);
+        final big = tester.getRect(tile('2'));
+        final small = tester.getRect(tile('1'));
+        expect(big.height, greaterThan(small.height * 3));
+        expect(small.top, greaterThan(big.bottom));
 
-      // Clicking someone in the strip swaps them in.
-      await tester.tap(tile('3'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.getRect(tile('3')).height,
-        greaterThan(tester.getRect(tile('2')).height * 3),
-      );
+        // Clicking someone in the strip swaps them in.
+        await tester.tap(tile('3'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(tile('3')).height,
+          greaterThan(tester.getRect(tile('2')).height * 3),
+        );
 
-      await tester.tap(tile('3'));
-      await tester.pumpAndSettle();
-      expect(grid, findsOneWidget);
-      expect(spotlight, findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+        await tester.tap(tile('3'));
+        await tester.pumpAndSettle();
+        expect(grid, findsOneWidget);
+        expect(spotlight, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('someone alone in a deck cannot be pinned', (tester) async {
       await pumpDeck(tester, [_member('1', 'mishka')]);
@@ -206,7 +207,10 @@ void main() {
       await pumpDeck(tester, [_member('1', 'mishka'), _member('2', 'Ajax')]);
       expect(find.byIcon(Icons.lock_rounded), findsOneWidget);
       expect(find.text('End-to-end encrypted'), findsNothing);
-      expect(find.byKey(const ValueKey('media-encryption-rejoin')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('media-encryption-rejoin')),
+        findsNothing,
+      );
     });
 
     testWidgets('failed encryption offers a rejoin', (tester) async {

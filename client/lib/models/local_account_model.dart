@@ -10,10 +10,10 @@ class LocalAccount {
   });
 
   Map<String, dynamic> toJson() => {
-        'serverId': serverId,
-        'username': username,
-        'passwordDigest': passwordDigest,
-      };
+    'serverId': serverId,
+    'username': username,
+    'passwordDigest': passwordDigest,
+  };
 
   factory LocalAccount.fromJson(Map<String, dynamic> json) {
     return LocalAccount(

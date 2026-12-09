@@ -244,7 +244,8 @@ SlashAssist? slashAssistFor(
   final finished = ['/clear', ...words].join(' ');
 
   final typingMember =
-      !memberDone && (partial.startsWith('@') || (amountDone && partial.isEmpty));
+      !memberDone &&
+      (partial.startsWith('@') || (amountDone && partial.isEmpty));
   final typingAmount = !amountDone && !partial.startsWith('@');
 
   final suggestions = <SlashSuggestion>[];

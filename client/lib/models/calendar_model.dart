@@ -100,8 +100,7 @@ class CalendarDay implements Comparable<CalendarDay> {
 
   int get daysInMonth => DateTime.utc(year, month + 1, 0).day;
 
-  int daysUntil(CalendarDay other) =>
-      other._utc.difference(_utc).inDays;
+  int daysUntil(CalendarDay other) => other._utc.difference(_utc).inDays;
 
   String toIso() =>
       '${year.toString().padLeft(4, '0')}-'
@@ -310,7 +309,9 @@ class CalendarEvent {
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       location: (json['location'] ?? '').toString(),
-      color: CalendarEventColor.argbOf(color) == null ? '' : color.toLowerCase(),
+      color: CalendarEventColor.argbOf(color) == null
+          ? ''
+          : color.toLowerCase(),
       attachments: attachments is List
           ? attachments
                 .whereType<Map>()

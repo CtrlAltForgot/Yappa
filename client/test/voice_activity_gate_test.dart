@@ -135,10 +135,7 @@ void main() {
         feed(gate, 0.0, times: 5, automatic: false, manualThreshold: 0.0),
         isFalse,
       );
-      expect(
-        feed(gate, 0.02, automatic: false, manualThreshold: 0.0),
-        isTrue,
-      );
+      expect(feed(gate, 0.02, automatic: false, manualThreshold: 0.0), isTrue);
       expect(feed(gate, 0.0, automatic: false, manualThreshold: 0.0), isFalse);
     });
   });
@@ -147,10 +144,7 @@ void main() {
     final gate = VoiceActivityGate();
     feed(gate, 0.03, times: 20);
     expect(feed(gate, 0.20), isTrue);
-    expect(
-      feed(gate, 0.20, automatic: false, manualThreshold: 0.60),
-      isFalse,
-    );
+    expect(feed(gate, 0.20, automatic: false, manualThreshold: 0.60), isFalse);
     expect(feed(gate, 0.20), isTrue);
   });
 
