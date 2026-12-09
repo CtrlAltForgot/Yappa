@@ -148,8 +148,12 @@ independent review justify that claim.
   call for everyone straight away, and you no longer come back shown as
   still sharing.
 - Deleting an encrypted text feed now works instead of failing on the server.
+- The channel icon and emoji picker has a search box and many more emojis:
+  type a word like "game", "music" or "cat" to find matching icons and
+  emojis.
 - Server owners can now organize the channel list with categories: right-click
-  the list to create one, right-click a category to rename or delete it, and
+  the list to create one, right-click a category (or use its gear) for Edit Category, where you rename
+  or delete it, and
   drag channels, categories and the calendar to reorder them. Drop onto the
   top half of a channel or category to place it above, or the bottom half to
   place it below; a line shows where it will land. Deleting a
