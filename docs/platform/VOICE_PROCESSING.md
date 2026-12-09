@@ -1,0 +1,124 @@
+# Voice Processing
+
+How Yappa cleans up and encodes the microphone on the Linux and Windows
+desktop clients. Last updated 2026-12-09.
+
+## Pipeline
+
+The microphone is captured by libwebrtc's audio device module and runs through
+WebRTC's audio processing module (APM) before Opus:
+
+1. Echo cancellation (AEC3), if "Echo cancellation" is on.
+2. WebRTC noise suppression, if noise suppression is Standard or High.
+3. Automatic gain control, if "Automatic gain control" is on.
+4. High-pass filter (always requested; removes rumble below the voice).
+5. **Capture post-processing: Yappa's ML noise suppressor**, if noise
+   suppression is High.
+6. Opus. Bitrate and DTX come from the voice deck's quality settings
+   (`audioPublishOptionsFor` in `voice_transport_service.dart`); in-band FEC is on by WebRTC
+   default, and RED is off because LiveKit disables it when media encryption
+   is on.
+7. LiveKit frame encryption.
+
+Steps 1 to 4 are capture constraints. The forked plugin
+(`client/packages/flutter_webrtc_yappa/common/cpp/src/flutter_media_stream.cc`)
+maps the constraint keys LiveKit sends to `RTCAudioOptions`, so they are fixed
+when the microphone track is created, at join. Step 5 can be switched at any
+time.
+
+Voice activity detection ("When I talk") is separate: `MicInputService`
+measures the microphone level through its own capture and Yappa mutes or
+unmutes the published track. It is a level gate, not a noise filter, and this
+work did not change it.
+
+## Noise suppression modes
+
+`YappaAudioPreferences.noiseSuppressionMode`
+(`client/lib/data/audio_preferences.dart`), chosen under App Settings > Voice >
+Voice processing:
+
+| Mode | What runs | Added delay | Use for |
+| --- | --- | --- | --- |
+| Off | nothing | 0 ms | a studio microphone, music |
+| Standard | WebRTC noise suppression | 0 ms | singing, instruments |
+| High (default) | WebRTC noise suppression, then DeepFilterNet3 | 30 ms | talking |
+
+Settings saved before modes existed map the old switch to High (on) or Off.
+Switching between Standard and High applies immediately, also during a call.
+Switching to or from Off, like echo cancellation and gain control, applies at
+the next join.
+
+`YappaNoiseSuppressionController.addedMicrophoneDelayMs`
+(`client/lib/data/noise_suppression_controller.dart`) is the delay the current
+mode adds (30 or 0), for features that line the voice up with other audio.
+Sing along uses it: `VoiceTransportService.publishSendDelayMs` adds it to the
+sending delay each device reports, so the music still lines up with a singer
+who left High on.
+
+While this device is the sing-along singer (`SingAlongCoordinator.localSinging`),
+High steps down to Standard by itself and comes back when the singing stops
+(`YappaNoiseSuppressionController.setSinging`).
+
+High is trained on speech. It treats sustained singing, instruments, and
+music played into the microphone as noise to some degree, which is why the
+settings text points singers to Standard.
+
+## The ML suppressor
+
+- Model: DeepFilterNet3 (Schröter et al.), MIT OR Apache-2.0, full band 48 kHz,
+  10 ms frames, 30 ms algorithmic delay (10 ms STFT overlap plus two lookahead
+  frames).
+- Crate: `client/native/yappa_denoise`, a C ABI over `deep-filter-rt` 0.2.0
+  (pure Rust inference on `tract`, the model embedded). The three embedded
+  ONNX files and `config.ini` were compared by SHA-256 with upstream
+  `Rikorose/DeepFilterNet` v0.5.6 `models/DeepFilterNet3_onnx.tar.gz` on
+  2026-12-09 and are identical. The version is pinned exactly and built with
+  `--locked`.
+- Built by the client's CMake (`client/linux/CMakeLists.txt`,
+  `client/windows/CMakeLists.txt`) next to the MLS bridge and bundled as
+  `lib/libyappa_denoise.so` / `yappa_denoise.dll` (about 37 MB unpacked).
+- Loaded at run time by `YappaNoiseSuppressor`
+  (`client/packages/flutter_webrtc_yappa/common/cpp/src/yappa_noise_suppressor.cc`),
+  which is installed once as libwebrtc's capture post-processor
+  (`RTCAudioProcessing::SetCapturePostProcessing`). The model loads on the
+  platform thread the first time High is applied, never on the audio thread.
+- It passes audio through untouched when it is off, when the library is
+  missing, when a frame is not 480 samples (not 48 kHz), or after the model
+  fails once. Dart reads `available`, `enabled`, and frame counters through
+  the `yappaSetNoiseSuppression` / `yappaNoiseSuppressionStatus` plugin
+  methods; the settings text says when High is not available and Standard is
+  used instead.
+- libwebrtc hands the post-processor only the first channel. The microphone is
+  published mono, so that is the whole signal.
+
+## Verified, and not verified
+
+Verified on 2026-12-09 in the build sandbox, without audio hardware:
+
+- `cargo test` in `client/native/yappa_denoise`: on a synthetic vowel in white
+  noise the noise-only stretches come out silent, the voice level changes by
+  less than 3 dB, the 30 ms delay is as documented, and a frame costs about
+  0.4 ms (about 4% of one core).
+- The C++ post-processor, driven by a harness the way libwebrtc calls it:
+  pass-through when off, model output when on, bypass for a 160-sample frame,
+  pass-through again when switched off.
+- Dart unit tests for the saved mode, the settings text, and stepping down
+  while singing.
+
+Not verified:
+
+- No real voice call has been heard with this. Whether a second person hears
+  less background noise than before, and whether speech sounds natural, has to
+  be confirmed on real hardware.
+- Windows: the CMake and DLL-loading paths are written but no Windows build
+  has run with them.
+- Whether running WebRTC's filter before the model is better or worse for
+  speech quality than the model alone. If High sounds processed, try the model
+  alone (capture with `noiseSuppression: false` in High).
+
+## Ideas not done
+
+- A strength slider. The native API already takes an attenuation limit in dB
+  (`attenuationLimitDb`; 100 = unlimited, what High uses).
+- Using the model's speech estimate for voice activity detection instead of
+  the level gate.

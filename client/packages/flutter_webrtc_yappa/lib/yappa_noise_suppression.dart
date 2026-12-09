@@ -1,0 +1,108 @@
+import 'package:flutter/services.dart';
+
+/// What the native ML noise suppressor is doing, see
+/// [YappaNoiseSuppression].
+class YappaNoiseSuppressionStatus {
+  const YappaNoiseSuppressionStatus({
+    required this.available,
+    required this.enabled,
+    required this.sampleRateHz,
+    required this.delayMs,
+    required this.processedFrames,
+    required this.bypassedFrames,
+    required this.failedFrames,
+  });
+
+  /// The plugin has no suppressor (other platforms, or an older build).
+  static const unavailable = YappaNoiseSuppressionStatus(
+    available: false,
+    enabled: false,
+    sampleRateHz: 0,
+    delayMs: 0,
+    processedFrames: 0,
+    bypassedFrames: 0,
+    failedFrames: 0,
+  );
+
+  factory YappaNoiseSuppressionStatus.fromMap(Map<Object?, Object?> map) {
+    int number(String key) => (map[key] as num?)?.toInt() ?? 0;
+    return YappaNoiseSuppressionStatus(
+      available: map['available'] == true,
+      enabled: map['enabled'] == true,
+      sampleRateHz: number('sampleRateHz'),
+      delayMs: number('delayMs'),
+      processedFrames: number('processedFrames'),
+      bypassedFrames: number('bypassedFrames'),
+      failedFrames: number('failedFrames'),
+    );
+  }
+
+  /// The model library loaded.
+  final bool available;
+
+  /// Microphone frames are being sent through the model.
+  final bool enabled;
+
+  /// The rate WebRTC last reported for the capture stage, 0 before a call.
+  final int sampleRateHz;
+
+  /// How much later the microphone is sent while the model runs.
+  final int delayMs;
+
+  /// 10 ms microphone frames the model has cleaned since the app started.
+  final int processedFrames;
+
+  /// Frames passed through untouched while enabled (not 48 kHz).
+  final int bypassedFrames;
+
+  /// Frames the model failed on; it stays off after the first.
+  final int failedFrames;
+}
+
+/// Yappa's ML microphone noise suppressor (DeepFilterNet3), which runs inside
+/// WebRTC's capture pipeline on Linux and Windows.
+class YappaNoiseSuppression {
+  static const MethodChannel _channel = MethodChannel('FlutterWebRTC.Method');
+
+  /// Turns the suppressor on or off for the microphone. It takes effect on
+  /// the next 10 ms of audio, also in the middle of a call.
+  ///
+  /// [attenuationLimitDb] caps how far noise is turned down; 100 removes it
+  /// entirely.
+  static Future<YappaNoiseSuppressionStatus> configure({
+    required bool enabled,
+    double attenuationLimitDb = 100,
+  }) async {
+    try {
+      final map = await _channel.invokeMapMethod<Object?, Object?>(
+        'yappaSetNoiseSuppression',
+        <String, Object?>{
+          'enabled': enabled,
+          'attenuationLimitDb': attenuationLimitDb,
+        },
+      );
+      return map == null
+          ? YappaNoiseSuppressionStatus.unavailable
+          : YappaNoiseSuppressionStatus.fromMap(map);
+    } on MissingPluginException {
+      return YappaNoiseSuppressionStatus.unavailable;
+    } on PlatformException {
+      return YappaNoiseSuppressionStatus.unavailable;
+    }
+  }
+
+  static Future<YappaNoiseSuppressionStatus> status() async {
+    try {
+      final map = await _channel.invokeMapMethod<Object?, Object?>(
+        'yappaNoiseSuppressionStatus',
+      );
+      return map == null
+          ? YappaNoiseSuppressionStatus.unavailable
+          : YappaNoiseSuppressionStatus.fromMap(map);
+    } on MissingPluginException {
+      return YappaNoiseSuppressionStatus.unavailable;
+    } on PlatformException {
+      return YappaNoiseSuppressionStatus.unavailable;
+    }
+  }
+}

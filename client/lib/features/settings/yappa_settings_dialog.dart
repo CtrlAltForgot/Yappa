@@ -13,6 +13,7 @@ import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../app/yappa_fonts.dart';
 import '../../data/audio_preferences.dart';
+import '../../data/noise_suppression_controller.dart';
 import '../../data/video_preferences.dart';
 import '../updates/app_update_controller.dart';
 import 'settings_shell.dart';
@@ -1272,6 +1273,29 @@ class _UpdateStatus extends StatelessWidget {
   }
 }
 
+/// The line under the noise suppression choice in voice settings.
+String noiseSuppressionModeDescription(
+  YappaNoiseSuppressionMode mode, {
+  required bool highAvailable,
+  required bool checked,
+}) {
+  switch (mode) {
+    case YappaNoiseSuppressionMode.off:
+      return 'Your microphone is sent as it is.';
+    case YappaNoiseSuppressionMode.standard:
+      return 'Softens steady noise such as fans. Adds no delay, and is the '
+          'best choice for singing or instruments.';
+    case YappaNoiseSuppressionMode.high:
+      if (checked && !highAvailable) {
+        return 'High is not available on this device, so Standard is used '
+            'instead.';
+      }
+      return 'Removes keyboards, fans, traffic, and other background noise '
+          'so only your voice gets through. Adds 30 ms of delay. Steps '
+          'down to Standard by itself while you sing along with the DJ.';
+  }
+}
+
 class _AudioSettingsTab extends StatefulWidget {
   final AppState appState;
   final VoidCallback onChanged;
@@ -1287,11 +1311,23 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
   List<MediaDeviceInfo> _inputDevices = const [];
   List<MediaDeviceInfo> _outputDevices = const [];
   bool _capturingBinding = false;
+  bool _noiseSuppressionChecked = false;
 
   @override
   void initState() {
     super.initState();
     _initAudioTab();
+    _checkNoiseSuppression();
+  }
+
+  /// Loads the ML suppressor if the saved mode wants it, so the description
+  /// can say whether High really is available on this device.
+  Future<void> _checkNoiseSuppression() async {
+    try {
+      await YappaNoiseSuppressionController.apply();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _noiseSuppressionChecked = true);
   }
 
   Future<void> _initAudioTab() async {
@@ -1773,9 +1809,64 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         SettingsCard(
           title: 'Voice processing',
           subtitle:
-              'Clean up echo and background noise, and keep your volume even.',
+              'Clean up echo and background noise, and keep your volume even. '
+              'Switching between Standard and High works during a call; other '
+              'changes here apply the next time you join.',
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const SizedBox(height: 4),
+              const Text(
+                'Noise suppression',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              SegmentedButton<YappaNoiseSuppressionMode>(
+                key: const ValueKey('noise-suppression-mode'),
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: YappaNoiseSuppressionMode.off,
+                    label: Text('Off'),
+                  ),
+                  ButtonSegment(
+                    value: YappaNoiseSuppressionMode.standard,
+                    label: Text('Standard'),
+                  ),
+                  ButtonSegment(
+                    value: YappaNoiseSuppressionMode.high,
+                    label: Text('High'),
+                  ),
+                ],
+                selected: {YappaAudioPreferences.noiseSuppressionMode},
+                onSelectionChanged: (selection) async {
+                  await _run(() async {
+                    await YappaAudioPreferences.setNoiseSuppressionMode(
+                      selection.first,
+                    );
+                    await YappaNoiseSuppressionController.apply();
+                    await _restartMicMonitor();
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              ValueListenableBuilder(
+                valueListenable: YappaNoiseSuppressionController.status,
+                builder: (context, status, _) => Text(
+                  noiseSuppressionModeDescription(
+                    YappaAudioPreferences.noiseSuppressionMode,
+                    highAvailable: status.available,
+                    checked: _noiseSuppressionChecked,
+                  ),
+                  key: const ValueKey('noise-suppression-description'),
+                  style: TextStyle(
+                    color: NewChatColors.textMuted,
+                    fontSize: 12.5,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
               SwitchListTile.adaptive(
                 value: YappaAudioPreferences.echoCancellation,
                 onChanged: (value) async {
@@ -1786,17 +1877,6 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
                 },
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Echo cancellation'),
-              ),
-              SwitchListTile.adaptive(
-                value: YappaAudioPreferences.noiseSuppression,
-                onChanged: (value) async {
-                  await _run(() async {
-                    await YappaAudioPreferences.setNoiseSuppression(value);
-                    await _restartMicMonitor();
-                  });
-                },
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Noise suppression'),
               ),
               SwitchListTile.adaptive(
                 value: YappaAudioPreferences.autoGainControl,

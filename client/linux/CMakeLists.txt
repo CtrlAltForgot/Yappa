@@ -106,6 +106,35 @@ add_custom_target(yappa_mls_native ALL
 )
 add_dependencies(${BINARY_NAME} yappa_mls_native)
 
+# Build the native microphone noise suppressor (DeepFilterNet3). The WebRTC
+# plugin loads it at run time from the bundle's lib directory.
+set(YAPPA_DENOISE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/yappa_denoise")
+set(YAPPA_DENOISE_TARGET_DIR "${CMAKE_BINARY_DIR}/yappa_denoise")
+file(GLOB_RECURSE YAPPA_DENOISE_SOURCES CONFIGURE_DEPENDS
+  "${YAPPA_DENOISE_DIR}/src/*.rs"
+)
+add_custom_command(
+  OUTPUT
+    "${YAPPA_DENOISE_TARGET_DIR}/${YAPPA_MLS_PROFILE_DIR}/libyappa_denoise.so"
+  COMMAND "${CMAKE_COMMAND}" -E env
+    "RUSTFLAGS=--remap-path-prefix=$ENV{HOME}=/_yappa_build_home"
+    "${CARGO_EXECUTABLE}" build --locked
+    --profile "${YAPPA_MLS_CARGO_PROFILE}"
+    --manifest-path "${YAPPA_DENOISE_DIR}/Cargo.toml"
+    --target-dir "${YAPPA_DENOISE_TARGET_DIR}"
+  DEPENDS
+    "${YAPPA_DENOISE_DIR}/Cargo.toml"
+    "${YAPPA_DENOISE_DIR}/Cargo.lock"
+    ${YAPPA_DENOISE_SOURCES}
+  WORKING_DIRECTORY "${YAPPA_DENOISE_DIR}"
+  VERBATIM
+)
+add_custom_target(yappa_denoise_native ALL
+  DEPENDS
+    "${YAPPA_DENOISE_TARGET_DIR}/${YAPPA_MLS_PROFILE_DIR}/libyappa_denoise.so"
+)
+add_dependencies(${BINARY_NAME} yappa_denoise_native)
+
 # Only the install-generated bundle's copy of the executable will launch
 # correctly, since the resources must in the right relative locations. To avoid
 # people trying to run the unbundled copy, put it in a subdirectory instead of
@@ -170,6 +199,13 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
 
 install(
   FILES "${YAPPA_MLS_TARGET_DIR}/${YAPPA_MLS_PROFILE_DIR}/libyappa_mls.so"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime
+)
+
+install(
+  FILES
+    "${YAPPA_DENOISE_TARGET_DIR}/${YAPPA_MLS_PROFILE_DIR}/libyappa_denoise.so"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime
 )

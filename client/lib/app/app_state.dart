@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
+import '../data/noise_suppression_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/encrypted_attachment_failure.dart';
 import '../data/history_recovery_identity.dart';
@@ -87,6 +88,7 @@ class AppState extends ChangeNotifier {
     duckLevel: () => YappaAudioPreferences.duckForVoice
         ? YappaAudioPreferences.duckLevel
         : null,
+    localSinging: YappaNoiseSuppressionController.setSinging,
   );
 
   /// Who the DJ music is lined up to right now (this account's own id when

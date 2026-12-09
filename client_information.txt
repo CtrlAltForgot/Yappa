@@ -26,6 +26,14 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- Much stronger noise suppression for your microphone. In App Settings >
+  Voice, noise suppression is now Off, Standard or High. High is the new
+  default: it runs on your own computer and removes keyboards, fans, traffic
+  and other background noise so only your voice gets through. When you sing
+  along with the DJ it eases off by itself so your singing is not thinned
+  out. If you play an instrument in a call, pick Standard, which is gentler
+  and adds no delay. You can switch between Standard and High in the middle
+  of a call.
 - Voice quality per deck: server owners can right-click a voice deck, choose
   Edit Channel and set its microphone bitrate, camera quality, the best
   screen share allowed and a member limit. Every deck now starts at full

@@ -69,6 +69,7 @@ foreach ($file in @(
   "yappa.exe",
   "flutter_windows.dll",
   "yappa_mls.dll",
+  "yappa_denoise.dll",
   "libsodium.dll"
 )) {
   if (-not (Test-Path (Join-Path $bundle $file))) {

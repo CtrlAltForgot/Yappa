@@ -54,7 +54,9 @@ jobs:
       - name: Cache native MLS Cargo build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: client/native/yappa_mls
+          workspaces: |
+            client/native/yappa_mls
+            client/native/yappa_denoise
           shared-key: yappa-mls-validate
 
       - name: Run shared client validation

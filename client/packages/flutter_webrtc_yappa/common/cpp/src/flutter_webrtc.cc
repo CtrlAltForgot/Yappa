@@ -1,5 +1,6 @@
 #include "flutter_webrtc.h"
 #include "flutter_data_channel.h"
+#include "yappa_noise_suppressor.h"
 
 #include "flutter_webrtc/flutter_web_r_t_c_plugin.h"
 
@@ -65,6 +66,37 @@ void FlutterWebRTC::HandleMethodCall(
     GetDisplayMedia(constraints, std::move(result));
   } else if (method_call.method_name().compare("stopYappaPortalCapture") == 0) {
     StopYappaPortalCapture(std::move(result));
+  } else if (method_call.method_name().compare("yappaSetNoiseSuppression") ==
+                 0 ||
+             method_call.method_name().compare("yappaNoiseSuppressionStatus") ==
+                 0) {
+    YappaNoiseSuppressor::Status status;
+    if (method_call.method_name().compare("yappaSetNoiseSuppression") == 0) {
+      if (!method_call.arguments() ||
+          !TypeIs<EncodableMap>(*method_call.arguments())) {
+        result->Error("Bad Arguments", "Bad arguments received");
+        return;
+      }
+      const EncodableMap params =
+          GetValue<EncodableMap>(*method_call.arguments());
+      const bool enabled = findBoolean(params, "enabled");
+      double limit = findDouble(params, "attenuationLimitDb");
+      status = YappaNoiseSuppressor::Instance()->Configure(
+          enabled, static_cast<float>(limit));
+    } else {
+      status = YappaNoiseSuppressor::Instance()->GetStatus();
+    }
+    EncodableMap map;
+    map[EncodableValue("available")] = EncodableValue(status.available);
+    map[EncodableValue("enabled")] = EncodableValue(status.enabled);
+    map[EncodableValue("sampleRateHz")] = EncodableValue(status.sample_rate_hz);
+    map[EncodableValue("delayMs")] = EncodableValue(status.delay_ms);
+    map[EncodableValue("processedFrames")] =
+        EncodableValue(status.processed_frames);
+    map[EncodableValue("bypassedFrames")] =
+        EncodableValue(status.bypassed_frames);
+    map[EncodableValue("failedFrames")] = EncodableValue(status.failed_frames);
+    result->Success(EncodableValue(map));
   } else if (method_call.method_name().compare("getDesktopSources") == 0) {
     // types: ["screen", "window"]
     if (!method_call.arguments()) {

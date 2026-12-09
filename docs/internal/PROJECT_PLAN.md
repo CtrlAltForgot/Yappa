@@ -1205,6 +1205,18 @@ are described in BACKEND_UPDATES.md.
   borderless monitor-sized window with saved placement on Windows; macOS and
   tests get `MissingPluginException`, which is ignored. Widget and zoom
   maths tests pass; not yet seen on real hardware.
+- Microphone noise suppression, 2026-12-09 (owner feedback: a friend heard
+  far more background noise than on Discord with suppression on). The old
+  switch did reach WebRTC's built-in filter, which is all it was. It is now
+  Off / Standard / High; High (the default, and what the old "on" maps to)
+  adds DeepFilterNet3 running locally as libwebrtc's capture post-processor
+  (`client/native/yappa_denoise`, `YappaNoiseSuppressor` in the WebRTC
+  plugin), 30 ms of delay and about 4% of one core. High steps down to
+  Standard while this device is the sing-along singer, and the high-pass
+  filter is on. Details, what was
+  verified and what was not: `docs/platform/VOICE_PROCESSING.md`. Not yet
+  heard in a real call; no Windows build has run with it. Client only, no
+  backend change.
 
 ## Current Release Priorities
 
