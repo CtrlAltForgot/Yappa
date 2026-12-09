@@ -135,6 +135,10 @@ class AppState extends ChangeNotifier {
   String? _selectedServerId;
   String? _unreachableServerId;
   DateTime? _lastSessionCheckAt;
+  String? _mediaE2eeFailureReason;
+  Timer? _remoteDecryptRetryTimer;
+  int _remoteDecryptRetryCount = 0;
+  static const int _maxRemoteDecryptRetries = 6;
   String? _selectedChannelId;
   String? _lastError;
   bool _isBusy = false;
@@ -204,13 +208,37 @@ class AppState extends ChangeNotifier {
       },
       onError: (error) {
         unawaited(_voiceTransport.failMediaEncryption(error));
-        _lastError =
-            'End-to-end media encryption failed: '
-            '${error.toString().replaceFirst('FormatException: ', '')}';
+        final reason = error
+            .toString()
+            .replaceFirst('FormatException: ', '')
+            .replaceFirst('Bad state: ', '');
+        _mediaE2eeFailureReason = reason;
+        _lastError = 'End-to-end media encryption failed: $reason';
         notifyListeners();
       },
-      onStatusChanged: (_) => notifyListeners(),
+      onStatusChanged: (status) {
+        if (status != MediaE2eeStatus.failed) {
+          // A new attempt or a new key: earlier decrypt retries no longer
+          // apply, and neither does the last failure's reason.
+          _remoteDecryptRetryTimer?.cancel();
+          _remoteDecryptRetryCount = 0;
+          if (status != MediaE2eeStatus.idle) _mediaE2eeFailureReason = null;
+        }
+        notifyListeners();
+      },
     );
+    _voiceTransport.onRemoteDecryptionFailure = _handleRemoteDecryptionFailure;
+  }
+
+  /// Another participant's media stopped decrypting, usually because a key
+  /// change reached the two devices at slightly different moments. Install
+  /// the room key for everyone again, a few times with growing gaps.
+  void _handleRemoteDecryptionFailure(String participantId) {
+    if (_remoteDecryptRetryTimer?.isActive == true) return;
+    if (_remoteDecryptRetryCount >= _maxRemoteDecryptRetries) return;
+    final delay = Duration(milliseconds: 400 * (1 << _remoteDecryptRetryCount));
+    _remoteDecryptRetryCount += 1;
+    _remoteDecryptRetryTimer = Timer(delay, _mediaE2ee.reinstallCurrentKey);
   }
 
   factory AppState.empty({
@@ -269,6 +297,13 @@ class AppState extends ChangeNotifier {
       _activeServerId != null &&
       _currentUsername != null &&
       _serverById(_activeServerId!) != null;
+
+  /// Why call encryption last failed on this device, for the person to read
+  /// or pass on. Null while it is working.
+  String? get mediaE2eeFailureReason =>
+      mediaE2eeStatus == MediaE2eeStatus.failed
+      ? (_mediaE2eeFailureReason ?? _voiceTransport.error)
+      : null;
 
   MediaE2eeStatus get mediaE2eeStatus {
     final coordinated = _mediaE2ee.status;
@@ -1212,6 +1247,9 @@ class AppState extends ChangeNotifier {
         channelId: channelId,
         realtime: realtime,
       );
+      // The room may have changed keys while the media connection was being
+      // set up; make sure the newest one is the one installed.
+      _mediaE2ee.reinstallCurrentKey();
       _lastError = null;
       notifyListeners();
     } catch (error) {
@@ -1255,8 +1293,21 @@ class AppState extends ChangeNotifier {
 
     try {
       _mediaE2ee.end();
-      await _stopVoiceTransport();
-      await stopMicInputCapture();
+      // Tell the server straight away, alongside stopping local media, so a
+      // slow capture shutdown cannot leave this device shown in the call.
+      Object? leaveError;
+      await Future.wait<void>([
+        realtime
+            .leaveVoiceDeck()
+            .timeout(const Duration(seconds: 6))
+            .catchError((Object error) {
+              leaveError = error;
+            }),
+        _stopVoiceTransport().catchError((Object _) {}),
+      ]);
+      try {
+        await stopMicInputCapture();
+      } catch (_) {}
       _applyLocalVoicePresence(
         serverId: selectedServerId,
         voiceChannelId: null,
@@ -1271,7 +1322,8 @@ class AppState extends ChangeNotifier {
       _voiceActivityReleaseTimer?.cancel();
       _voiceActivityPttOverride = false;
       _voiceOfferInFlightPeerIds.clear();
-      await realtime.leaveVoiceDeck();
+      final failedLeave = leaveError;
+      if (failedLeave != null) throw failedLeave;
       _lastError = null;
       notifyListeners();
     } catch (error) {
@@ -1281,6 +1333,15 @@ class AppState extends ChangeNotifier {
     } finally {
       _setBusy(false);
     }
+  }
+
+  /// Leaves and rejoins the current voice deck, which sets call encryption
+  /// up from scratch.
+  Future<void> rejoinCurrentVoiceDeck() async {
+    final channelId = currentVoiceChannelIdForSelectedServer;
+    if (channelId == null || channelId.isEmpty) return;
+    await leaveVoiceDeck();
+    await joinVoiceDeck(channelId);
   }
 
   /// Finish native media capture before Flutter destroys its Linux GL view.

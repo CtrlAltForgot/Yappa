@@ -70,6 +70,14 @@ independent review justify that claim.
   Escape closes it.
 - When a server signs you out, Yappa now returns to sign-in right away instead
   of showing the server as unreachable.
+- Fixed calls breaking with "Encryption failed" after someone left or
+  rejoined a voice deck. The person left behind could no longer hear anyone,
+  be heard, or share their screen until they rejoined themselves.
+- If call encryption does fail, the badge now offers Rejoin and shows the
+  reason when you hover over it.
+- Leaving a voice deck while sharing your screen now removes you from the
+  call for everyone straight away, and you no longer come back shown as
+  still sharing.
 - Deleting an encrypted text feed now works instead of failing on the server.
 - Servers can now have a shared calendar. The server owner turns it on in
   Server Admin → Calendar, picks the calendar's time zone, and chooses who can

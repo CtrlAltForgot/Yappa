@@ -2178,6 +2178,18 @@ function sanitizeVoiceMediaState(value = {}) {
   };
 }
 
+// Mute choices outlast a call; a camera, a screen share and "speaking" do
+// not. Without this a person who left while sharing their screen was still
+// shown as sharing when they came back.
+function voiceStateOutsideCall(value = {}) {
+  return {
+    ...sanitizeVoiceMediaState(value),
+    cameraEnabled: false,
+    screenShareEnabled: false,
+    speaking: false,
+  };
+}
+
 function mergeVoiceMediaState(current = {}, patch = {}) {
   const next = { ...sanitizeVoiceMediaState(current) };
   for (const key of [
@@ -7733,7 +7745,10 @@ io.on('connection', (socket) => {
     current.voiceJoinedAt = joiningSameDeck && current.voiceJoinedAt
     ? current.voiceJoinedAt
     : nowIso();
-    current.voiceState = sanitizeVoiceMediaState(current.voiceState);
+    // Entering a deck never carries a camera or screen share in with it.
+    current.voiceState = joiningSameDeck
+      ? sanitizeVoiceMediaState(current.voiceState)
+      : voiceStateOutsideCall(current.voiceState);
     socketPresence.set(socket.id, current);
 
     emitPresence();
@@ -7781,7 +7796,7 @@ io.on('connection', (socket) => {
     const previousChannelId = current.voiceChannelId;
     current.voiceChannelId = null;
     current.voiceJoinedAt = null;
-    current.voiceState = sanitizeVoiceMediaState(current.voiceState);
+    current.voiceState = voiceStateOutsideCall(current.voiceState);
     socketPresence.set(socket.id, current);
 
     emitPresence();

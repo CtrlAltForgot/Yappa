@@ -87,6 +87,12 @@ class ChatArea extends StatefulWidget {
   final String? voiceTransportError;
   final Map<String, VoiceTransportPeerState> voiceTransportPeers;
   final MediaE2eeStatus mediaE2eeStatus;
+
+  /// Why call encryption failed on this device, when it has.
+  final String? mediaE2eeFailureReason;
+
+  /// Leaves and rejoins the voice deck to set call encryption up again.
+  final Future<void> Function()? onRejoinVoiceDeck;
   final String? currentUserId;
   final double Function(String userId)? voiceMemberVolumeForUserId;
   final Future<void> Function(String userId, double volume)?
@@ -155,6 +161,8 @@ class ChatArea extends StatefulWidget {
     this.voiceTransportError,
     this.voiceTransportPeers = const {},
     this.mediaE2eeStatus = MediaE2eeStatus.idle,
+    this.mediaE2eeFailureReason,
+    this.onRejoinVoiceDeck,
     this.currentUserId,
     this.voiceMemberVolumeForUserId,
     this.onSetVoiceMemberVolume,
@@ -1122,6 +1130,8 @@ class _ChatAreaState extends State<ChatArea> {
                     voiceTransportError: widget.voiceTransportError,
                     voiceTransportPeers: widget.voiceTransportPeers,
                     mediaE2eeStatus: widget.mediaE2eeStatus,
+                    mediaE2eeFailureReason: widget.mediaE2eeFailureReason,
+                    onRejoinVoiceDeck: widget.onRejoinVoiceDeck,
                     currentUserId: widget.currentUserId,
                     voiceMemberVolumeForUserId:
                         widget.voiceMemberVolumeForUserId,
@@ -1530,6 +1540,12 @@ class _VoiceDeckRoom extends StatelessWidget {
   final String? voiceTransportError;
   final Map<String, VoiceTransportPeerState> voiceTransportPeers;
   final MediaE2eeStatus mediaE2eeStatus;
+
+  /// Why call encryption failed on this device, when it has.
+  final String? mediaE2eeFailureReason;
+
+  /// Leaves and rejoins the voice deck to set call encryption up again.
+  final Future<void> Function()? onRejoinVoiceDeck;
   final String? currentUserId;
   final double Function(String userId)? voiceMemberVolumeForUserId;
   final Future<void> Function(String userId, double volume)?
@@ -1569,6 +1585,8 @@ class _VoiceDeckRoom extends StatelessWidget {
     required this.voiceTransportError,
     required this.voiceTransportPeers,
     required this.mediaE2eeStatus,
+    required this.mediaE2eeFailureReason,
+    required this.onRejoinVoiceDeck,
     required this.currentUserId,
     required this.voiceMemberVolumeForUserId,
     required this.onSetVoiceMemberVolume,
@@ -1691,7 +1709,11 @@ class _VoiceDeckRoom extends StatelessWidget {
               if (isInSelectedVoiceDeck) ...[
                 Align(
                   alignment: Alignment.centerRight,
-                  child: _MediaEncryptionBadge(status: mediaE2eeStatus),
+                  child: _MediaEncryptionBadge(
+                    status: mediaE2eeStatus,
+                    failureReason: mediaE2eeFailureReason,
+                    onRejoin: onRejoinVoiceDeck,
+                  ),
                 ),
                 const SizedBox(height: 10),
               ],
@@ -1869,8 +1891,14 @@ class _VoiceDeckEmptyState extends StatelessWidget {
 
 class _MediaEncryptionBadge extends StatelessWidget {
   final MediaE2eeStatus status;
+  final String? failureReason;
+  final Future<void> Function()? onRejoin;
 
-  const _MediaEncryptionBadge({required this.status});
+  const _MediaEncryptionBadge({
+    required this.status,
+    this.failureReason,
+    this.onRejoin,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1896,7 +1924,9 @@ class _MediaEncryptionBadge extends StatelessWidget {
         NewChatColors.textMuted,
       ),
     };
-    return Container(
+    final rejoin = status == MediaE2eeStatus.failed ? onRejoin : null;
+    final reason = failureReason?.trim() ?? '';
+    final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.11),
@@ -1909,7 +1939,7 @@ class _MediaEncryptionBadge extends StatelessWidget {
           Icon(icon, size: 14, color: color),
           const SizedBox(width: 6),
           Text(
-            label,
+            rejoin == null ? label : '$label · Rejoin',
             style: TextStyle(
               color: color,
               fontSize: 11,
@@ -1919,6 +1949,19 @@ class _MediaEncryptionBadge extends StatelessWidget {
         ],
       ),
     );
+    final tappable = rejoin == null
+        ? badge
+        : MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: const ValueKey('media-encryption-rejoin'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => unawaited(rejoin().catchError((Object _) {})),
+              child: badge,
+            ),
+          );
+    if (status != MediaE2eeStatus.failed || reason.isEmpty) return tappable;
+    return Tooltip(message: reason, child: tappable);
   }
 }
 

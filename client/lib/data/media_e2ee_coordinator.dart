@@ -12,6 +12,14 @@ import 'sodium_media_crypto.dart';
 
 enum MediaE2eeStatus { idle, establishing, encrypted, failed }
 
+/// How many key slots the native frame cryptor keeps per participant. Key
+/// indexes must stay below this.
+const int mediaKeyRingSize = 16;
+
+/// The key slot used for a room epoch. Every client must agree on this.
+/// Epochs below 16 map to the same slot as the earlier `epoch % 256` rule.
+int mediaKeyIndexForEpoch(int epoch) => epoch % mediaKeyRingSize;
+
 class MediaE2eeSessionKey {
   final String serverId;
   final String channelId;
@@ -127,6 +135,23 @@ class MediaE2eeCoordinator {
     _queueEvent((generation) => _openEnvelope(envelope, generation));
   }
 
+  /// Installs the current room key for every participant again. Used after
+  /// joining, and when someone's media stops decrypting, to recover from a
+  /// key that was installed at the wrong moment.
+  void reinstallCurrentKey() {
+    if (_sessionKey == null || _roomState == null) return;
+    _queueEvent((generation) async {
+      final key = _sessionKey;
+      final state = _roomState;
+      if (key == null || state == null) return;
+      await _onKeyChanged(
+        key,
+        state.devices.map((device) => device.id).toList(growable: false),
+      );
+      _ensureCurrentGeneration(generation);
+    });
+  }
+
   void _queueEvent(Future<void> Function(int generation) action) {
     final generation = _generation;
     _eventQueue = _eventQueue
@@ -149,7 +174,7 @@ class MediaE2eeCoordinator {
           if (state != null) {
             try {
               await _onKeyUnavailable(
-                state.epoch % 256,
+                mediaKeyIndexForEpoch(state.epoch),
                 state.devices
                     .map((device) => device.id)
                     .toList(growable: false),
@@ -197,7 +222,7 @@ class MediaE2eeCoordinator {
     if (epochChanged) {
       _setStatus(MediaE2eeStatus.establishing);
       await _onKeyUnavailable(
-        state.epoch % 256,
+        mediaKeyIndexForEpoch(state.epoch),
         state.devices.map((device) => device.id).toList(growable: false),
       );
       _ensureCurrentGeneration(generation);
@@ -229,7 +254,7 @@ class MediaE2eeCoordinator {
             serverId: serverId,
             channelId: channelId,
             epoch: state.epoch,
-            keyIndex: state.epoch % 256,
+            keyIndex: mediaKeyIndexForEpoch(state.epoch),
             bytes: Uint8List.fromList(randomKey),
           ),
           generation,
@@ -319,7 +344,7 @@ class MediaE2eeCoordinator {
     );
     _ensureCurrentGeneration(generation);
     final now = DateTime.now().toUtc();
-    if (opened.keyIndex != state.epoch % 256 ||
+    if (opened.keyIndex != mediaKeyIndexForEpoch(state.epoch) ||
         opened.createdAt.isAfter(now.add(const Duration(minutes: 2))) ||
         opened.createdAt.isBefore(now.subtract(const Duration(minutes: 10)))) {
       throw const FormatException('Invalid encrypted media room key payload.');
