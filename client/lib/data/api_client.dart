@@ -3279,6 +3279,33 @@ class ApiClient {
     }
   }
 
+  /// One spoken TTS clip. Clips are small, so they come back whole.
+  Future<Uint8List> downloadTtsAudio({
+    required String baseUrl,
+    required String token,
+    required String audioKey,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final uri = Uri.parse(
+      '$normalized/api/tts/audio/${Uri.encodeComponent(audioKey)}',
+    );
+    final client = _clientFor(uri);
+    try {
+      final response = await client
+          .get(uri, headers: {'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException(
+          'That clip is not available.',
+          statusCode: response.statusCode,
+        );
+      }
+      return response.bodyBytes;
+    } finally {
+      client.close();
+    }
+  }
+
   /// Downloads one prepared DJ song into [destination]. The file is written
   /// next to it first and renamed into place only once it is complete.
   Future<void> downloadDjAudio({

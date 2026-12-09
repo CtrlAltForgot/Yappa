@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:file_picker/file_picker.dart';
 
+import '../tts/tts_composer_button.dart';
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../models/channel_layout_model.dart';
@@ -559,6 +560,14 @@ class _ShellScreenState extends State<ShellScreen> {
                               });
                             },
                             child: ChatArea(
+                              composerAction: isVoiceDeck
+                                  ? TtsComposerButton(
+                                      tts: widget.appState.tts,
+                                      channelId: selectedChannel.id,
+                                      enhancedEncryption:
+                                          selectedChannel.enhancedEncryption,
+                                    )
+                                  : null,
                               channel: selectedChannel,
                               messages: widget.appState.selectedMessages,
                               hasOlderMessages: widget

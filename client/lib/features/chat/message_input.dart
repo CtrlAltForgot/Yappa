@@ -33,6 +33,10 @@ class MessageInput extends StatefulWidget {
   /// this message box offers no commands.
   final SlashAssist? Function(String text)? slashAssist;
 
+  /// An extra control shown before the text field, such as the TTS button
+  /// in a voice channel's chat.
+  final Widget? leadingAction;
+
   const MessageInput({
     super.key,
     required this.channel,
@@ -47,6 +51,7 @@ class MessageInput extends StatefulWidget {
     this.onCancelEdit,
     this.dragHandlingEnabled = true,
     this.slashAssist,
+    this.leadingAction,
   });
 
   @override
@@ -615,6 +620,7 @@ class MessageInputState extends State<MessageInput> {
                   busy: _isUploading,
                 ),
                 const SizedBox(width: 12),
+                ?widget.leadingAction,
                 Expanded(
                   child: Shortcuts(
                     shortcuts: <ShortcutActivator, Intent>{

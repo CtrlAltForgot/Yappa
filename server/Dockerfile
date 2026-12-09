@@ -27,6 +27,21 @@ RUN apt-get update \
 ENV PATH="/opt/dj-tools/bin:${PATH}" \
   PYTHONDONTWRITEBYTECODE=1
 
+# Text to speech: Piper (the engine the Synopti bot uses) in its own venv,
+# with one English voice built in so TTS works with no setup. More voices are
+# added from Server Admin > TTS and live in the data volume. The voice
+# download is allowed to fail so a Hugging Face outage cannot block a server
+# update; the TTS page then offers the same voice from its list.
+RUN python3 -m venv /opt/tts-tools \
+  && /opt/tts-tools/bin/pip install --no-cache-dir 'piper-tts==1.8.0' \
+  && /opt/tts-tools/bin/python -c "import piper, onnxruntime" \
+  && mkdir -p /opt/tts-voices \
+  && (cd /opt/tts-voices \
+    && /opt/tts-tools/bin/python -m piper.download_voices en_US-lessac-medium \
+    || echo "warning: built-in TTS voice not downloaded") \
+  && rm -f /opt/tts-voices/*.part \
+  && chmod -R a+rX /opt/tts-voices
+
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node src ./src

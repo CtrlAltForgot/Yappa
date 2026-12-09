@@ -6,6 +6,21 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Text to speech for voice channels (backend schema 18). Messages typed in
+  a voice channel's chat by someone in that call are read aloud to everyone
+  in it, using Piper on the server with one built-in English voice. Reading
+  rules are ported from the Synopti bot: links, commands and code are not
+  read out, shorthand and typed faces are spoken as words, and the name is
+  announced when the speaker changes. Each device plays the clips itself at
+  its own TTS volume; no bot joins the call. A speaker button beside the
+  voice chat message box holds each person's choices (read my messages, my
+  voice with a sample, volume, don't play TTS for me). New Server Admin >
+  TTS page: on or off, announce names, let people pick voices, longest
+  message, add voices from Piper's public library, switch voices on or off,
+  default voice, and people whose messages are not read. The backend image
+  gains Piper; Server Updates rebuilds it. Read-aloud text is sent to the
+  server by the sender's client, outside the encrypted chat (see
+  SECURITY_PLAN.md).
 - Roles: the server owner can make members admins under Server Admin >
   Roles. Admins can open Server Admin, manage channels and categories, kick
   and ban members, use /clear, and run the calendar, files and DJ. Changing

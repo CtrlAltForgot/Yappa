@@ -158,6 +158,18 @@ class RealtimeClient {
   /// A server playlist was created, changed or deleted.
   final RealtimeLifecycleCallback? onDjPlaylists;
 
+  /// A spoken TTS clip for this device's voice channel.
+  final void Function(Map<String, dynamic> clip)? onTtsSpeak;
+
+  /// TTS was stopped in a voice channel.
+  final void Function(String channelId)? onTtsStop;
+
+  /// TTS settings or voices changed.
+  final RealtimeLifecycleCallback? onTtsChanged;
+
+  /// Something TTS wants this person to know.
+  final void Function(String message)? onTtsNotice;
+
   /// The channel categories and app placement, sent with every channel list.
   /// Null when the server is too old to have categories. Called just before
   /// [onHello] and [onServerUpdated].
@@ -201,6 +213,10 @@ class RealtimeClient {
     this.onDjNotice,
     this.onDjChanged,
     this.onDjPlaylists,
+    this.onTtsSpeak,
+    this.onTtsStop,
+    this.onTtsChanged,
+    this.onTtsNotice,
     this.onChannelLayout,
     this.onMessagesCleared,
     this.onSessionEnded,
@@ -497,6 +513,29 @@ class RealtimeClient {
 
     socket.on('dj:playlists', (_) {
       onDjPlaylists?.call();
+    });
+
+    socket.on('tts:speak', (payload) {
+      try {
+        onTtsSpeak?.call(_asMap(payload));
+      } catch (_) {}
+    });
+
+    socket.on('tts:stop', (payload) {
+      try {
+        onTtsStop?.call(_asMap(payload)['channelId']?.toString() ?? '');
+      } catch (_) {}
+    });
+
+    socket.on('tts:changed', (_) {
+      onTtsChanged?.call();
+    });
+
+    socket.on('tts:notice', (payload) {
+      try {
+        final message = _asMap(payload)['message']?.toString() ?? '';
+        if (message.isNotEmpty) onTtsNotice?.call(message);
+      } catch (_) {}
     });
 
     socket.on('message:bulk-delete', (payload) {

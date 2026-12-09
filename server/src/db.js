@@ -5,13 +5,14 @@ const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
 const { createFileLibraryTables } = require('./file-library');
 const { createDjTables } = require('./dj');
+const { createTtsTables } = require('./tts');
 const {
   createChannelLayoutTables,
   ensureAppPlacements,
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 17;
+const CURRENT_SCHEMA_VERSION = 18;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -396,6 +397,8 @@ function createBaseTables(db) {
   createFileLibraryTables(db);
   // Schema 15: the DJ app (dj.js).
   createDjTables(db);
+  // Schema 18: text to speech for voice channels (tts.js).
+  createTtsTables(db);
 }
 
 function runMigrations(db) {

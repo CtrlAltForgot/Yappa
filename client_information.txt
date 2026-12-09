@@ -9,6 +9,20 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New: text to speech in voice channels. Join a voice channel, type in its
+  chat, and your message is read out loud to everyone in the call, which is
+  handy if you have no mic. The speaker button beside the message box lets
+  you switch it off for your own messages, pick your voice and hear a
+  sample, set how loud TTS is for you, or stop hearing it altogether.
+  It says who is talking when the speaker changes, skips links and
+  commands, and speaks shorthand like "brb" in full. Server owners get a new
+  Server Admin > TTS page to switch it on or off, add or remove voices,
+  choose the default voice, and stop it reading particular people. Your
+  server needs the latest Yappa backend for this. Because voice chat is
+  encrypted, a message that is read aloud is also sent to your server so it
+  can make the audio; switch "Read my messages aloud" off if you do not
+  want that. Channels with enhanced encryption are never read aloud.
+
 - Admins: server owners can now make a friend an admin. Open Server Admin >
   Roles and switch them from Member to Admin; it applies right away. Admins
   can open Server Admin, add and arrange channels, kick and ban members, use
@@ -23,7 +37,7 @@ independent review justify that claim.
 
 - Server Admin now looks and works like App Settings: the same sidebar with
   a short hint under each page, grouped into Server (Branding, Storage,
-  Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).
+  Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ, TTS).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
 - Much stronger noise suppression for your microphone. In App Settings >

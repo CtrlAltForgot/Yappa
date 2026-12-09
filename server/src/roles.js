@@ -27,6 +27,8 @@ const PERMISSIONS = Object.freeze([
   'manageDj',
   // Shared files settings, and rename, move or delete anything in it.
   'manageFiles',
+  // Text to speech settings, voices, and whose messages are not read aloud.
+  'manageTts',
 ]);
 
 // Held by the owner alone and not assignable to a role.
@@ -116,6 +118,7 @@ function permissionsFor(user) {
     canManageCalendar: can('manageCalendar'),
     canManageDj: can('manageDj'),
     canManageFiles: can('manageFiles'),
+    canManageTts: can('manageTts'),
     canManageRoles: can('manageRoles'),
     canManageUpdates: can('manageUpdates'),
   };

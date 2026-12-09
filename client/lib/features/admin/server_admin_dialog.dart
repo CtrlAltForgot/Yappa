@@ -10,6 +10,7 @@ import '../../shared/pick_and_adjust_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../calendar/calendar_admin_section.dart';
 import '../dj/dj_admin_section.dart';
+import '../tts/tts_admin_section.dart';
 import '../files/file_library_admin_card.dart';
 import 'backend_update_admin_section.dart';
 import 'bans_admin_section.dart';
@@ -81,6 +82,14 @@ enum ServerAdminPage {
     icon: Icons.album_rounded,
     description:
         'Turn on the shared listening room and choose who can queue songs.',
+  ),
+  tts(
+    group: 'Apps',
+    label: 'TTS',
+    hint: 'Read messages aloud, voices',
+    icon: Icons.record_voice_over_rounded,
+    description:
+        'Read voice chat messages aloud, and choose the voices people can use.',
   );
 
   final String group;
@@ -386,6 +395,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
         appState: widget.appState,
       ),
       ServerAdminPage.dj => DjAdminSection(appState: widget.appState),
+      ServerAdminPage.tts => TtsAdminSection.forAppState(widget.appState),
     };
   }
 

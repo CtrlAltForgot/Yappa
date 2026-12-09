@@ -1124,6 +1124,55 @@ migration designs, automated negative tests, real multi-client validation,
 production deployment verification, accurate user disclosures, and
 documentation before they can satisfy the full-public-release gate.
 
+Current text to speech state (schema 18, 2026-12-09; design in
+`docs/internal/TTS.md`):
+
+- Plaintext exposure: voice channel chats are end-to-end encrypted, and the
+  server cannot read them. To have a message read aloud, the sender's own
+  client sends its text to the backend in a separate authenticated request
+  (`POST /api/tts/speak`). That text is therefore visible to the server
+  operator while it is spoken. It happens only when the owner has TTS on,
+  the account's "Read my messages aloud" switch is on (it defaults on, and
+  the TTS button beside the message box shows the state), and the device is
+  in that voice channel, and never for a channel with enhanced encryption
+  (refused by both client and server). The encrypted message itself is unchanged, and
+  messages in other channels are never sent. The text is held in memory
+  until it is spoken, is never written to the database, disk or logs, and
+  the worker process logs nothing. Spoken clips stay in memory for three
+  minutes. This is a deliberate trade for a self-hosted server; it must be
+  restated in any public end-to-end encryption claim.
+- Authorization: every route needs a session. Speaking requires one of the
+  account's own sockets to be in the voice channel, and clips are announced
+  only to sockets in that channel. A clip is fetched by a random 144-bit
+  key, by any signed-in member, with a fixed `audio/mpeg` or `audio/wav`
+  type, `nosniff` and `no-store`. Settings, the voice list, adding,
+  switching and removing voices need the `manageTts` permission (the owner
+  and admins). Members change only their
+  own voice and switch.
+- Abuse limits: 60 spoken messages a minute per account, the owner's length
+  limit (at most 2,000 characters), 30 queued chunks per voice channel, one
+  synthesis at a time for the whole server, a 60 second limit per chunk, and
+  the worker limited to half the CPU cores (at most four). Anyone in a call
+  can stop what is being read in it. Previews use the expensive-operation
+  limit and a fixed sentence or at most 200 characters.
+- Processes: text reaches Piper as JSON on the worker's stdin and FFmpeg
+  gets only audio on stdin; neither is run through a shell and no user text
+  becomes an argument or a file name. Voice files are opened only from the
+  image's `/opt/tts-voices` and the server's own `tts/voices` folder, by
+  keys that match a strict pattern.
+- External requests: only an account with `manageTts` can trigger them, and only to Piper's
+  voice library on `huggingface.co` (its list, then the two files of the
+  chosen voice, by paths from that list that pass a character allowlist).
+  Downloads are size-capped, checked against the list's size and MD5, and
+  written beside their final name until complete. A voice file is an ONNX
+  model that the backend then loads, so the voice library is trusted in the
+  same way as the pinned packages in the image; member uploads of voice
+  files are not accepted. Hugging Face sees the server's address and which
+  voices it adds.
+- Custom (cloned) voices are not built. When they are, a voice made from a
+  recording must be the member's own or one the owner approved, behind an
+  owner switch that is off by default.
+
 ### Message-Thread Security Gate
 
 Threads are part of their parent text feed's security domain, not independent
