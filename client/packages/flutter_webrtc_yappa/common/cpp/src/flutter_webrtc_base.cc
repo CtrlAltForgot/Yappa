@@ -4,6 +4,7 @@
 #include "flutter_peerconnection.h"
 
 #include "helper.h"
+#include "yappa_noise_suppressor.h"
 
 namespace flutter_webrtc_plugin {
 
@@ -20,6 +21,12 @@ FlutterWebRTCBase::FlutterWebRTCBase(BinaryMessenger* messenger,
   video_device_ = factory_->GetVideoDevice();
   desktop_device_ = factory_->GetDesktopDevice();
   audio_processing_ = factory_->GetAudioProcessing();
+  // Yappa: route the microphone through the ML noise suppressor. It passes
+  // audio through untouched until Dart enables it (yappaSetNoiseSuppression).
+  if (audio_processing_.get() != nullptr) {
+    audio_processing_->SetCapturePostProcessing(
+        YappaNoiseSuppressor::Instance());
+  }
   event_channel_ = EventChannelProxy::Create(messenger_, task_runner_, kEventChannelName);
 }
 

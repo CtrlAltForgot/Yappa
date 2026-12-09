@@ -13,6 +13,7 @@ on:
       - ".github/workflows/release_authenticity.yml"
       - "client/pubspec.lock"
       - "client/native/yappa_mls/Cargo.lock"
+      - "client/native/yappa_denoise/Cargo.lock"
       - "server/install-manifest.json"
       - "server/package-lock.json"
   push:
@@ -28,6 +29,7 @@ on:
       - ".github/workflows/release_authenticity.yml"
       - "client/pubspec.lock"
       - "client/native/yappa_mls/Cargo.lock"
+      - "client/native/yappa_denoise/Cargo.lock"
       - "server/install-manifest.json"
       - "server/package-lock.json"
 

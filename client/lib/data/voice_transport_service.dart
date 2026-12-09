@@ -10,6 +10,7 @@ import 'package:livekit_client/livekit_client.dart' as livekit;
 
 import 'audio_preferences.dart';
 import 'media_e2ee_coordinator.dart';
+import 'noise_suppression_controller.dart';
 import 'secure_lan_http_overrides.dart';
 import 'sing_along.dart';
 import 'video_preferences.dart';
@@ -425,8 +426,12 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     if (participant == null || _room?.remoteParticipants.isEmpty != false) {
       return;
     }
+    // High noise suppression holds the microphone back by its lookahead, on
+    // top of what sing-along assumes for capture.
+    final sendDelayMs =
+        value + YappaNoiseSuppressionController.addedMicrophoneDelayMs;
     await participant.publishData(
-      utf8.encode(encodeSingDelay(value)),
+      utf8.encode(encodeSingDelay(sendDelayMs)),
       reliable: false,
       topic: singDelayTopic,
     );
@@ -438,6 +443,15 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     final delay = decodeSingDelay(event.data);
     if (delay != null) _singSendDelays[_participantUserId(participant)] = delay;
   }
+
+  /// How the microphone is encoded: mono Opus at 64 kbit/s, where speech is
+  /// transparent, with silence not transmitted (DTX). Opus in-band error
+  /// correction is on by default in WebRTC; RED is unavailable with media
+  /// encryption.
+  static const voiceAudioPublishOptions = livekit.AudioPublishOptions(
+    encoding: livekit.AudioEncoding(maxBitrate: 64000),
+    dtx: true,
+  );
 
   livekit.AudioCaptureOptions _audioCaptureOptions() {
     final preferredInputDeviceId = YappaAudioPreferences.preferredInputDeviceId;
@@ -452,7 +466,8 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       noiseSuppression: YappaAudioPreferences.noiseSuppression,
       autoGainControl: YappaAudioPreferences.autoGainControl,
       stopAudioCaptureOnMute: false,
-      highPassFilter: false,
+      // Rumble below the voice (desk bumps, hum) only costs bitrate.
+      highPassFilter: true,
       voiceIsolation: true,
       typingNoiseDetection: true,
     );
@@ -541,11 +556,16 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       ),
     );
 
+    // The ML noise suppressor loads its model here, before the microphone
+    // opens, so the first words of a call are already clean.
+    await YappaNoiseSuppressionController.apply();
+
     final room = livekit.Room(
       roomOptions: livekit.RoomOptions(
         adaptiveStream: true,
         dynacast: true,
         defaultAudioCaptureOptions: _audioCaptureOptions(),
+        defaultAudioPublishOptions: voiceAudioPublishOptions,
         encryption: livekit.E2EEOptions(keyProvider: e2eeKeyProvider),
       ),
     );

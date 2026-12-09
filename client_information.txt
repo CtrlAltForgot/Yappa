@@ -14,6 +14,13 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- Much stronger noise suppression for your microphone. In App Settings >
+  Voice, noise suppression is now Off, Standard or High. High is the new
+  default: it runs on your own computer and removes keyboards, fans, traffic
+  and other background noise so only your voice gets through. If you sing or
+  play an instrument in a call, pick Standard, which is gentler and adds no
+  delay. You can switch between Standard and High in the middle of a call.
+  Voices are also sent in higher quality.
 
 - New app icon: a black circle with a server, a person and the "YAPPA"
   wordmark. It
