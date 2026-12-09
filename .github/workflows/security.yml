@@ -67,6 +67,13 @@ jobs:
         with:
           channel: stable
           flutter-version: ${{ steps.versions.outputs.flutter }}
+          cache: true
+
+      - name: Cache native MLS Cargo build and cargo-audit
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client/native/yappa_mls
+          shared-key: yappa-mls-security
 
       - name: Run shared client validation
         run: .github/scripts/validate-client.sh

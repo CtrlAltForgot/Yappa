@@ -9,10 +9,56 @@ permissions:
   attestations: write
 
 concurrency:
-  group: yappa-linux-${{ github.ref }}
+  # Keyed by commit so a release build never queues behind another commit's.
+  group: yappa-linux-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
+  # Validation and packaging run side by side; the run (and so a pretest
+  # release) only succeeds when both jobs pass.
+  validate:
+    name: Validate Linux client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Load pinned versions
+        id: versions
+        shell: bash
+        run: .github/scripts/export-release-versions.sh
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.versions.outputs.flutter }}
+          cache: true
+
+      - name: Show tool versions
+        run: |
+          flutter --version
+          cargo --version
+
+      - name: Cache native MLS Cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client/native/yappa_mls
+          shared-key: yappa-mls-validate
+
+      - name: Run shared client validation
+        run: .github/scripts/validate-client.sh
+
+      - name: Validate Linux server install contract
+        run: |
+          bash -n server/install-yappa.sh
+          npm ci --ignore-scripts --prefix server
+          node server/test/install_manifest.js
+
   build:
     name: Build Linux development artifact
     runs-on: ubuntu-24.04
@@ -53,20 +99,12 @@ jobs:
         with:
           channel: stable
           flutter-version: ${{ steps.versions.outputs.flutter }}
+          cache: true
 
       - name: Show tool versions
         run: |
           flutter --version
           cargo --version
-
-      - name: Run shared client validation
-        run: .github/scripts/validate-client.sh
-
-      - name: Validate Linux server install contract
-        run: |
-          bash -n server/install-yappa.sh
-          npm ci --ignore-scripts --prefix server
-          node server/test/install_manifest.js
 
       - name: Build, inspect, and package Linux
         run: .github/scripts/build-linux.sh "${{ steps.versions.outputs.safe_yappa }}"

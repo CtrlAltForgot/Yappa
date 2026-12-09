@@ -34,6 +34,11 @@ GitHub attestations replace platform signing or independent security review.
 2. Either push a pretest tag for that same commit (for example
    `v0.1.0-dev.20261208`), or run `Publish Pretest Release` manually with a
    new tag name and that commit; the manual run creates the tag.
+   Each build workflow runs two jobs in parallel, `validate` (the shared
+   client gate and install contract) and `build` (package, evidence,
+   attestation). The run only counts as successful when both pass. Runs are
+   grouped by commit, so builds of different commits never wait for each
+   other; the Flutter SDK and the validation Cargo build are cached.
 3. The `Publish Pretest Release` workflow downloads those two runs' artifacts,
    verifies their recorded SHA-256 checksums, and creates a GitHub prerelease
    with the packages and their evidence files. It never rebuilds and never
