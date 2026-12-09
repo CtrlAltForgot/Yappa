@@ -1114,6 +1114,22 @@ rollback, already-current); it has not yet been run on the Unraid host.
   `MicInputService` now reports the unthresholded level, and the release
   delay is 420 ms. Sliders no longer restart microphone capture. Layout and
   gate have automated tests; neither has been seen or heard on real hardware.
+- Stream viewing, 2026-12-09 (owner asked for Discord-like full-size and
+  zoomable screen share after a working two-person share). A spotlighted
+  person with video now renders as `VideoStage`
+  (`lib/features/voice/video_stage.dart`): `InteractiveViewer` zoom/pan
+  (100–800%, clamped to the video's edges) with a hover toolbar for zoom,
+  hiding the strip of other people (`_voiceStripHidden`), and full screen.
+  Full screen is an `OverlayPortal` from `_VoiceDeckRoom`, so it covers the
+  whole window, keeps live track updates and still bubbles keys to the
+  push-to-talk focus; it repeats the PTT pointer listener. The underlying
+  stage shows a placeholder meanwhile so the track has one renderer. It exits
+  on Esc, when the stream ends, the person leaves, or the channel changes.
+  OS full screen uses a runner method channel `yappa/window`
+  (`setFullScreen {enabled}`): `gtk_window_fullscreen` on Linux, a
+  borderless monitor-sized window with saved placement on Windows; macOS and
+  tests get `MissingPluginException`, which is ignored. Widget and zoom
+  maths tests pass; not yet seen on real hardware.
 
 ## Current Release Priorities
 

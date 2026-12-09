@@ -357,6 +357,12 @@ microphone audio remains independent, and repeated start/stop is clean.
 ### Cross-client
 
 - A second client sees sharing only after frames flow.
+- Viewing (added 2026-12-09, untested on hardware): zoom with wheel and
+  buttons stays sharp enough to read text at 1080p60, dragging pans,
+  hiding other people works, full screen fills the monitor on KDE Wayland,
+  X11 and Windows, Esc and the button restore the previous window size and
+  position, and full screen closes by itself when the sharer stops.
+- Push-to-talk (keyboard and mouse button) still works while full screen.
 - Remote playback disappears promptly when capture ends.
 - Presence does not reset when speaking, mute, or camera updates occur.
 - Reconnect does not leave a ghost share.
