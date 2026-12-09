@@ -9,6 +9,15 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New DJ room: server owners can turn on DJ under Server Admin > DJ, and it
+  shows up in the channel list. Everyone who has the server open hears the
+  same song at the same moment, no voice channel needed, and you set your
+  own volume (or stop listening on your device) without affecting anyone
+  else. Search for a song or paste a YouTube, Spotify or SoundCloud link to
+  queue it, give songs a thumbs up or down, vote to skip, and save songs to
+  shared server playlists. While you read other channels, a small player
+  above the voice controls shows what is on. Your server needs the latest
+  Yappa backend for this.
 - Calendar events can now have a colour, pictures and files, and details
   with bold, italics and clickable links. Use the colour dots, the
   formatting buttons and Attach files when adding or editing an event.

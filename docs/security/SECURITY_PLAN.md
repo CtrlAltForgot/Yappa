@@ -1026,6 +1026,45 @@ Shared music implementation must define:
   responses, plus cross-account, cross-server, replay, reconnect, and
   synchronization tests.
 
+Current shared-music state (DJ app, schema 15, 2026-12-09; design in
+`docs/internal/DJ.md`):
+
+- Playback model: the backend downloads audio from YouTube and SoundCloud with
+  yt-dlp and serves it to members as MP3 files. This is the server-side
+  downloading and redistribution the first bullet above warns about; YouTube's
+  terms do not allow it. It is off by default, an owner opt-in for their own
+  self-hosted server, and it keeps this feature outside the full-public-release
+  gate until a provider-by-provider legal model is decided. Spotify supplies
+  public embed metadata only; no Spotify audio, accounts or tokens are used,
+  and no provider OAuth exists.
+- Authorization: every DJ route requires a session and the view or queue role
+  check (`accessFor`); settings, queue reordering, clearing and stopping are
+  owner-only; members remove only their own queue entries and change only their
+  own playlists. `dj:state` and `dj:notice` go only to sockets whose account may
+  view. Audio is served only for the playing song and the next two prepared
+  songs, by a 32-hex id derived from the source URL, with `audio/mpeg`,
+  `nosniff` and no path input.
+- External requests: user input is parsed by an allowlist (HTTPS YouTube,
+  Spotify and SoundCloud URLs, or a plain search of at most 500 characters that
+  cannot look like an option or another scheme) and reaches yt-dlp, FFmpeg and
+  Python only as `execFile` arguments after `--`, never through a shell. Helper
+  processes are bounded (three lookups and two downloads at a time, timeouts,
+  150 MB download cap, duration filter) and their stderr and arguments are not
+  logged because media URLs carry signed credentials. Cover art is fetched by
+  the backend only from the matcher's image-host allowlist, with redirects
+  refused, `image/jpeg|png|webp` only and a 2 MB cap, so clients never contact
+  providers directly. Search and queue requests share the expensive-operation
+  rate limit.
+- Visibility: members on the server see the queue, who queued each song, votes,
+  listeners and history. Search queries and requested links are sent from the
+  server's IP to YouTube, YouTube Music, Spotify or SoundCloud. The song cache
+  under `<server>/dj/cache` is unencrypted and replaceable.
+- Tests: `server/test/dj_integration.js` covers off-by-default access,
+  owner-only settings, invalid input, per-person queue limits, audio-id
+  restrictions, artwork host refusal, vote/skip permissions and playlist
+  ownership. Real-provider fetching, multi-client sync and deployment remain
+  unverified.
+
 Both features require explicit threat-model review, secure storage and
 migration designs, automated negative tests, real multi-client validation,
 production deployment verification, accurate user disclosures, and

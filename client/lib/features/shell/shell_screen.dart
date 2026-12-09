@@ -13,6 +13,8 @@ import '../../shared/network_asset_scope.dart';
 import '../admin/server_admin_dialog.dart';
 import '../calendar/server_calendar_view.dart';
 import '../files/server_files_view.dart';
+import '../dj/dj_mini_player.dart';
+import '../dj/server_dj_view.dart';
 import '../channels/channel_sidebar.dart';
 import '../chat/chat_area.dart';
 import '../connect/connect_screen.dart';
@@ -417,48 +419,69 @@ class _ShellScreenState extends State<ShellScreen> {
                                 return widget.appState
                                     .deleteChannelOnSelectedServer(channelId);
                               },
-                              bottomDock: _SidebarVoiceControlDock(
-                                canJoinSelectedChannel: isVoiceDeck,
-                                isInSelectedVoiceDeck: isInSelectedVoiceDeck,
-                                isBusy: widget.appState.isBusy,
-                                micMuted: widget.appState.selectedMicMuted,
-                                audioMuted: widget.appState.selectedAudioMuted,
-                                cameraEnabled:
-                                    widget.appState.selectedCameraEnabled,
-                                screenShareEnabled:
-                                    widget.appState.selectedScreenShareEnabled,
-                                onJoinLeave: () async {
-                                  if (!isVoiceDeck && !isInSelectedVoiceDeck) {
-                                    return;
-                                  }
-                                  if (isInSelectedVoiceDeck) {
-                                    await _leaveSelectedVoiceDeck();
-                                  } else {
-                                    await _joinSelectedVoiceDeck();
-                                  }
-                                },
-                                onToggleMic: () async {
-                                  await _setSelectedMicMuted(
-                                    !widget.appState.selectedMicMuted,
-                                  );
-                                },
-                                onToggleAudio: () async {
-                                  await _setSelectedAudioMuted(
-                                    !widget.appState.selectedAudioMuted,
-                                  );
-                                },
-                                onToggleCamera: () async {
-                                  if (!isInSelectedVoiceDeck) return;
-                                  await _setSelectedCameraEnabled(
-                                    !widget.appState.selectedCameraEnabled,
-                                  );
-                                },
-                                onToggleScreenShare: () async {
-                                  if (!isInSelectedVoiceDeck) return;
-                                  await _setSelectedScreenShareEnabled(
-                                    !widget.appState.selectedScreenShareEnabled,
-                                  );
-                                },
+                              bottomDock: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  DjMiniPlayer(
+                                    controller: widget.appState.dj,
+                                    onOpen: () => widget.appState.selectApp(
+                                      ServerAppIds.dj,
+                                    ),
+                                    hidden:
+                                        widget.appState.selectedAppId ==
+                                        ServerAppIds.dj,
+                                  ),
+                                  _SidebarVoiceControlDock(
+                                    canJoinSelectedChannel: isVoiceDeck,
+                                    isInSelectedVoiceDeck:
+                                        isInSelectedVoiceDeck,
+                                    isBusy: widget.appState.isBusy,
+                                    micMuted: widget.appState.selectedMicMuted,
+                                    audioMuted:
+                                        widget.appState.selectedAudioMuted,
+                                    cameraEnabled:
+                                        widget.appState.selectedCameraEnabled,
+                                    screenShareEnabled: widget
+                                        .appState
+                                        .selectedScreenShareEnabled,
+                                    onJoinLeave: () async {
+                                      if (!isVoiceDeck &&
+                                          !isInSelectedVoiceDeck) {
+                                        return;
+                                      }
+                                      if (isInSelectedVoiceDeck) {
+                                        await _leaveSelectedVoiceDeck();
+                                      } else {
+                                        await _joinSelectedVoiceDeck();
+                                      }
+                                    },
+                                    onToggleMic: () async {
+                                      await _setSelectedMicMuted(
+                                        !widget.appState.selectedMicMuted,
+                                      );
+                                    },
+                                    onToggleAudio: () async {
+                                      await _setSelectedAudioMuted(
+                                        !widget.appState.selectedAudioMuted,
+                                      );
+                                    },
+                                    onToggleCamera: () async {
+                                      if (!isInSelectedVoiceDeck) return;
+                                      await _setSelectedCameraEnabled(
+                                        !widget.appState.selectedCameraEnabled,
+                                      );
+                                    },
+                                    onToggleScreenShare: () async {
+                                      if (!isInSelectedVoiceDeck) return;
+                                      await _setSelectedScreenShareEnabled(
+                                        !widget
+                                            .appState
+                                            .selectedScreenShareEnabled,
+                                      );
+                                    },
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -1364,6 +1387,13 @@ class _MainAreaSlot extends StatelessWidget {
         color: NewChatColors.panel,
         child: ServerFilesView(
           key: ValueKey('files:${appState.selectedServerId}'),
+          appState: appState,
+        ),
+      ),
+      ServerAppIds.dj => ColoredBox(
+        color: NewChatColors.panel,
+        child: ServerDjView(
+          key: ValueKey('dj:${appState.selectedServerId}'),
           appState: appState,
         ),
       ),

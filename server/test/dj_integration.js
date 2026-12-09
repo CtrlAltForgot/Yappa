@@ -1,6 +1,6 @@
 'use strict';
 
-// DJ app: schema 14 migration, the Synopti matching port, and the HTTP and
+// DJ app: schema 15 migration, the Synopti matching port, and the HTTP and
 // realtime flow (queue, synced start, votes, voteskip, playlists, autoplay,
 // audio access) with fake music providers, so it runs without YouTube.
 
@@ -17,20 +17,20 @@ const match = require('../src/dj-match');
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yappa-dj-test-'));
 
 function checkMigration() {
-  const dbPath = path.join(testDir, 'schema13.db');
-  const defaults = { serverName: 'DJ test', serverDescription: 'Schema 13' };
+  const dbPath = path.join(testDir, 'schema14.db');
+  const defaults = { serverName: 'DJ test', serverDescription: 'Schema 14' };
   let db = createDb(dbPath, defaults);
   db.exec(`
     DROP TABLE dj_history; DROP TABLE dj_playlist_tracks; DROP TABLE dj_playlists;
     DROP TABLE dj_queue; DROP TABLE dj_settings;
     DELETE FROM server_app_placements WHERE app_id = 'dj';
-    DELETE FROM schema_migrations WHERE version >= 14;
-    INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (13, '2026-12-09T00:00:00.000Z');
+    DELETE FROM schema_migrations WHERE version >= 15;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (14, '2026-12-09T00:00:00.000Z');
   `);
   db.close();
   db = createDb(dbPath, defaults);
   try {
-    assert.ok(CURRENT_SCHEMA_VERSION >= 14);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 15);
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v, CURRENT_SCHEMA_VERSION);
     assert.ok(db.prepare("SELECT app_id FROM server_app_placements WHERE app_id = 'dj'").get());
     const settings = dj.readSettings(db);
@@ -224,6 +224,11 @@ async function checkHttpFlow() {
     r = await call('member', 'GET', '/api/dj/search?q=catalog');
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.results.map((x) => x.title), ['Catalog Song', 'A video']);
+
+    // Cover art is only fetched from the image hosts the matcher accepts.
+    for (const bad of ['https://evil.example/a.jpg', 'http://i.ytimg.com/vi/x/hq.jpg', 'https://127.0.0.1/x.png']) {
+      assert.equal((await call('member', 'GET', `/api/dj/artwork?u=${encodeURIComponent(bad)}`)).status, 404);
+    }
 
     // Nobody listening: queued songs wait.
     r = await call('member', 'POST', '/api/dj/queue', { input: 'https://youtu.be/aaaaaaaaaaa' });

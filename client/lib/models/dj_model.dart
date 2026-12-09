@@ -1,0 +1,311 @@
+/// What this account may know about and do with a server's DJ app.
+class ServerDj {
+  final bool enabled;
+  final bool canManage;
+  final bool canView;
+  final bool canQueue;
+  final bool toolsReady;
+  final List<String> viewRoles;
+  final List<String> queueRoles;
+  final List<String> availableRoles;
+  final int maxTrackSeconds;
+  final int maxQueuePerUser;
+  final int skipPercent;
+  final DjPlaylistRef? autoplayPlaylist;
+
+  const ServerDj({
+    required this.enabled,
+    required this.canManage,
+    required this.canView,
+    required this.canQueue,
+    this.toolsReady = true,
+    this.viewRoles = const <String>[],
+    this.queueRoles = const <String>[],
+    this.availableRoles = const <String>[],
+    this.maxTrackSeconds = 900,
+    this.maxQueuePerUser = 10,
+    this.skipPercent = 50,
+    this.autoplayPlaylist,
+  });
+
+  /// The DJ is off, hidden from this account, or the server is too old.
+  static const unavailable = ServerDj(
+    enabled: false,
+    canManage: false,
+    canView: false,
+    canQueue: false,
+  );
+
+  factory ServerDj.fromJson(Map<String, dynamic> json) {
+    List<String> roles(Object? value) => value is List
+        ? value.map((role) => role.toString()).toList(growable: false)
+        : const <String>[];
+    int number(Object? value, int fallback) =>
+        value is num ? value.toInt() : fallback;
+    return ServerDj(
+      enabled: json['enabled'] == true,
+      canManage: json['canManage'] == true,
+      canView: json['canView'] == true,
+      canQueue: json['canQueue'] == true,
+      toolsReady: json['toolsReady'] != false,
+      viewRoles: roles(json['viewRoles']),
+      queueRoles: roles(json['queueRoles']),
+      availableRoles: roles(json['availableRoles']),
+      maxTrackSeconds: number(json['maxTrackSeconds'], 900),
+      maxQueuePerUser: number(json['maxQueuePerUser'], 10),
+      skipPercent: number(json['skipPercent'], 50),
+      autoplayPlaylist: DjPlaylistRef.tryParse(json['autoplayPlaylist']),
+    );
+  }
+}
+
+class DjPerson {
+  final String id;
+  final String displayName;
+
+  const DjPerson({required this.id, required this.displayName});
+
+  static DjPerson? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final id = (value['id'] ?? '').toString();
+    if (id.isEmpty) return null;
+    return DjPerson(
+      id: id,
+      displayName: (value['displayName'] ?? '').toString(),
+    );
+  }
+}
+
+class DjPlaylistRef {
+  final String id;
+  final String name;
+
+  const DjPlaylistRef({required this.id, required this.name});
+
+  static DjPlaylistRef? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final id = (value['id'] ?? '').toString();
+    if (id.isEmpty) return null;
+    return DjPlaylistRef(id: id, name: (value['name'] ?? '').toString());
+  }
+}
+
+String? _text(Object? value) {
+  final text = value?.toString().trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+List<String> _ids(Object? value) => value is List
+    ? value.map((v) => v.toString()).toList(growable: false)
+    : const <String>[];
+
+/// A song as the DJ app shows it: queued, in a playlist, in history, or a
+/// search result.
+class DjTrack {
+  final String id;
+  final String title;
+  final String? artist;
+  final String? artwork;
+  final double durationSeconds;
+  final String? source;
+  final String? link;
+  final DjPerson? by;
+  final bool ready;
+  final bool explicit;
+  final int likes;
+  final int dislikes;
+  final String? endReason;
+
+  const DjTrack({
+    required this.id,
+    required this.title,
+    this.artist,
+    this.artwork,
+    this.durationSeconds = 0,
+    this.source,
+    this.link,
+    this.by,
+    this.ready = false,
+    this.explicit = false,
+    this.likes = 0,
+    this.dislikes = 0,
+    this.endReason,
+  });
+
+  factory DjTrack.fromJson(Map<String, dynamic> json) {
+    return DjTrack(
+      id: (json['id'] ?? '').toString(),
+      title: _text(json['title']) ?? 'Untitled track',
+      artist: _text(json['artist']),
+      artwork: _text(json['artwork']),
+      durationSeconds: json['duration'] is num
+          ? (json['duration'] as num).toDouble()
+          : 0,
+      source: _text(json['source']),
+      link: _text(json['link']),
+      by: DjPerson.tryParse(json['queuedBy'] ?? json['addedBy']),
+      ready: json['ready'] == true,
+      explicit: json['explicit'] == true,
+      likes: json['likes'] is num ? (json['likes'] as num).toInt() : 0,
+      dislikes: json['dislikes'] is num ? (json['dislikes'] as num).toInt() : 0,
+      endReason: _text(json['endReason']),
+    );
+  }
+}
+
+/// The song everyone is hearing.
+class DjNowPlaying {
+  final String playId;
+  final String audioKey;
+  final String title;
+  final String? artist;
+  final String? artwork;
+  final String? source;
+  final String? link;
+  final String? matchedTitle;
+  final int durationMs;
+
+  /// Server clock, milliseconds since the epoch.
+  final int startedAt;
+  final DjPerson? queuedBy;
+  final bool autoplay;
+  final List<String> likes;
+  final List<String> dislikes;
+  final List<String> skipVotes;
+
+  const DjNowPlaying({
+    required this.playId,
+    required this.audioKey,
+    required this.title,
+    required this.durationMs,
+    required this.startedAt,
+    this.artist,
+    this.artwork,
+    this.source,
+    this.link,
+    this.matchedTitle,
+    this.queuedBy,
+    this.autoplay = false,
+    this.likes = const <String>[],
+    this.dislikes = const <String>[],
+    this.skipVotes = const <String>[],
+  });
+
+  static DjNowPlaying? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final json = Map<String, dynamic>.from(value);
+    final playId = _text(json['playId']);
+    final audioKey = _text(json['audioKey']);
+    if (playId == null || audioKey == null) return null;
+    return DjNowPlaying(
+      playId: playId,
+      audioKey: audioKey,
+      title: _text(json['title']) ?? 'Untitled track',
+      artist: _text(json['artist']),
+      artwork: _text(json['artwork']),
+      source: _text(json['source']),
+      link: _text(json['link']),
+      matchedTitle: _text(json['matchedTitle']),
+      durationMs: json['durationMs'] is num
+          ? (json['durationMs'] as num).toInt()
+          : 0,
+      startedAt: json['startedAt'] is num
+          ? (json['startedAt'] as num).toInt()
+          : 0,
+      queuedBy: DjPerson.tryParse(json['queuedBy']),
+      autoplay: json['autoplay'] == true,
+      likes: _ids(json['likes']),
+      dislikes: _ids(json['dislikes']),
+      skipVotes: _ids(json['skipVotes']),
+    );
+  }
+}
+
+/// Everything the DJ room shows, as the server last reported it.
+class DjRoomState {
+  final String status;
+  final int serverTime;
+  final List<String> listeners;
+  final int skipNeeded;
+  final DjPlaylistRef? autoplayPlaylist;
+  final DjNowPlaying? current;
+  final List<String> upNext;
+  final List<DjTrack> queue;
+
+  const DjRoomState({
+    required this.status,
+    required this.serverTime,
+    this.listeners = const <String>[],
+    this.skipNeeded = 1,
+    this.autoplayPlaylist,
+    this.current,
+    this.upNext = const <String>[],
+    this.queue = const <DjTrack>[],
+  });
+
+  static const empty = DjRoomState(status: 'idle', serverTime: 0);
+
+  bool get preparing => status == 'preparing';
+
+  factory DjRoomState.fromJson(Map<String, dynamic> json) {
+    final queue = json['queue'];
+    return DjRoomState(
+      status: _text(json['status']) ?? 'idle',
+      serverTime: json['serverTime'] is num
+          ? (json['serverTime'] as num).toInt()
+          : 0,
+      listeners: _ids(json['listeners']),
+      skipNeeded: json['skipNeeded'] is num
+          ? (json['skipNeeded'] as num).toInt()
+          : 1,
+      autoplayPlaylist: DjPlaylistRef.tryParse(json['autoplayPlaylist']),
+      current: DjNowPlaying.tryParse(json['current']),
+      upNext: _ids(json['upNext']),
+      queue: queue is List
+          ? [
+              for (final item in queue)
+                if (item is Map)
+                  DjTrack.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const <DjTrack>[],
+    );
+  }
+}
+
+class DjPlaylist {
+  final String id;
+  final String name;
+  final int trackCount;
+  final DjPerson? createdBy;
+  final bool canChange;
+
+  const DjPlaylist({
+    required this.id,
+    required this.name,
+    this.trackCount = 0,
+    this.createdBy,
+    this.canChange = false,
+  });
+
+  factory DjPlaylist.fromJson(Map<String, dynamic> json) => DjPlaylist(
+    id: (json['id'] ?? '').toString(),
+    name: _text(json['name']) ?? 'Playlist',
+    trackCount: json['trackCount'] is num
+        ? (json['trackCount'] as num).toInt()
+        : 0,
+    createdBy: DjPerson.tryParse(json['createdBy']),
+    canChange: json['canChange'] == true,
+  );
+}
+
+/// "3:07" for a length in seconds.
+String formatDjDuration(double seconds) {
+  if (seconds <= 0 || !seconds.isFinite) return '';
+  final total = seconds.round();
+  final hours = total ~/ 3600;
+  final minutes = (total % 3600) ~/ 60;
+  final secs = (total % 60).toString().padLeft(2, '0');
+  return hours > 0
+      ? '$hours:${minutes.toString().padLeft(2, '0')}:$secs'
+      : '$minutes:$secs';
+}

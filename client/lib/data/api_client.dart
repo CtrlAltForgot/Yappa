@@ -3205,11 +3205,117 @@ class ApiClient {
     return _decodeJsonResponse(response);
   }
 
+  /// A DJ app request. Lookups that reach YouTube or Spotify can take a
+  /// while, so they get a longer timeout than ordinary requests.
+  Future<Map<String, dynamic>> djRequest({
+    required String baseUrl,
+    required String token,
+    required String method,
+    required String path,
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 10),
+  }) {
+    final normalized = normalizeBaseUrl(baseUrl);
+    return _requestJson(
+      method,
+      '$normalized$path',
+      token: token,
+      body: body,
+      timeout: timeout,
+    );
+  }
+
+  /// Cover art for a DJ song, fetched through the server.
+  Future<Uint8List> downloadDjArtwork({
+    required String baseUrl,
+    required String token,
+    required String artworkUrl,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final uri = Uri.parse(
+      '$normalized/api/dj/artwork?u=${Uri.encodeQueryComponent(artworkUrl)}',
+    );
+    final client = _clientFor(uri);
+    try {
+      final response = await client
+          .get(uri, headers: {'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException(
+          'Cover art is not available.',
+          statusCode: response.statusCode,
+        );
+      }
+      return response.bodyBytes;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Downloads one prepared DJ song into [destination]. The file is written
+  /// next to it first and renamed into place only once it is complete.
+  Future<void> downloadDjAudio({
+    required String baseUrl,
+    required String token,
+    required String audioKey,
+    required File destination,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final uri = Uri.parse(
+      '$normalized/api/dj/audio/${Uri.encodeComponent(audioKey)}',
+    );
+    final request = http.Request('GET', uri)
+      ..headers['Authorization'] = 'Bearer $token';
+    final client = _clientFor(uri);
+    final partial = File('${destination.path}.part');
+    IOSink? sink;
+    try {
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _decodeJsonResponse(await http.Response.fromStream(response));
+        throw ApiException(
+          'Download failed with status ${response.statusCode}.',
+          statusCode: response.statusCode,
+        );
+      }
+      final total = response.contentLength;
+      var received = 0;
+      sink = partial.openWrite();
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 30),
+      )) {
+        sink.add(chunk);
+        received += chunk.length;
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (total != null && received != total) {
+        throw ApiException('The song download was cut short.');
+      }
+      await partial.rename(destination.path);
+    } catch (error) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (await partial.exists()) await partial.delete();
+      } catch (_) {}
+      if (error is ApiException) rethrow;
+      throw ApiException('The song did not download. Retrying shortly.');
+    } finally {
+      client.close();
+    }
+  }
+
   Future<Map<String, dynamic>> _requestJson(
     String method,
     String url, {
     String? token,
     Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 6),
   }) async {
     final headers = <String, String>{'Accept': 'application/json'};
 
@@ -3256,7 +3362,7 @@ class ApiClient {
     }
     late final http.Response response;
     try {
-      response = await responseFuture.timeout(const Duration(seconds: 6));
+      response = await responseFuture.timeout(timeout);
     } on TimeoutException {
       throw ApiException(
         'The server did not respond in time.',

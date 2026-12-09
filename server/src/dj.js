@@ -4,7 +4,7 @@
 // plug.dj. The owner switches it on in Server Admin > DJ. Everyone with the
 // server open hears the same song at the same moment without joining voice,
 // at their own volume. Members queue songs, like or dislike what is playing,
-// vote to skip, and keep shared server playlists. Added in schema 14.
+// vote to skip, and keep shared server playlists. Added in schema 15.
 //
 // How playback stays in sync: the backend matches each queued request to a
 // YouTube or SoundCloud upload (dj-match.js, ported from the Synopti bot),
@@ -1006,6 +1006,36 @@ function registerDjRoutes({
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     return res.sendFile(file, { dotfiles: 'deny' });
+  });
+
+  // Cover art goes through the backend, so clients never contact YouTube,
+  // Spotify or SoundCloud themselves. Only the image hosts the matcher
+  // accepts are fetched, redirects are refused, and results are cached.
+  const artworkCache = new Map();
+  app.get('/api/dj/artwork', downloadRateLimit, authRequired, requireAccess('view'), async (req, res) => {
+    const url = match.safeArtwork(String(req.query.u || ''));
+    if (!url) return apiError(res, 404, 'dj_artwork_not_found', 'That cover art is not available.');
+    let entry = artworkCache.get(url);
+    if (!entry) {
+      try {
+        const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+        const type = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!response.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('bad');
+        const length = Number(response.headers.get('content-length') || 0);
+        if (length > 2 * 1024 * 1024) throw new Error('large');
+        const body = Buffer.from(await response.arrayBuffer());
+        if (body.length > 2 * 1024 * 1024) throw new Error('large');
+        entry = { type, body };
+        if (artworkCache.size >= 200) artworkCache.delete(artworkCache.keys().next().value);
+        artworkCache.set(url, entry);
+      } catch {
+        return apiError(res, 404, 'dj_artwork_not_found', 'That cover art is not available.');
+      }
+    }
+    res.setHeader('Content-Type', entry.type);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.end(entry.body);
   });
 
   app.get('/api/dj/history', authRequired, requireAccess('view'), (req, res) => {

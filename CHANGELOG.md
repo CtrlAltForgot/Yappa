@@ -6,6 +6,15 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ: a shared listening room for servers, like plug.dj. The owner turns it
+  on in Server Admin > DJ and it appears in the channel list. Everyone with
+  the server open hears the same song at the same time without joining
+  voice, at their own volume. Search for songs or paste YouTube, Spotify or
+  SoundCloud links (matched the same way as the Synopti bot), like or dislike
+  what is playing, vote to skip, and build server playlists, with an
+  optional autoplay playlist for when the queue is empty. Songs play as
+  320 kbps MP3s. Requires backend schema 15; the backend image now includes
+  FFmpeg, yt-dlp and ytmusicapi.
 - Reordering the channel list is less fiddly: drop anywhere on a channel or
   category, the top half places it above and the bottom half below, with the
   insertion line drawn on that edge.
