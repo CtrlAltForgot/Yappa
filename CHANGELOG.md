@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Server updates from the client refuse to install a release older than the
+  code the server already runs, restart the proxy after swapping the backend
+  (the server stayed unreachable after the first update), and the Server
+  Updates page explains connection problems in plain language at the top.
 - Calendar events can use any colour from a colour wheel, and double-clicking
   a day starts a new event on it.
 - The Server Admin heading divider now lines up with the page heading's.

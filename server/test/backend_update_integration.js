@@ -196,13 +196,17 @@ function writeExecutable(file, text) {
   fs.writeFileSync(file, text, { mode: 0o755 });
 }
 
-function makeSourceTarball(file, commit, marker) {
+function makeSourceTarball(file, commit, marker, schema = 13) {
   const root = fs.mkdtempSync(path.join(testDir, 'source-'));
   const server = path.join(root, `Yappa-${commit}`, 'server');
   fs.mkdirSync(path.join(server, 'src'), { recursive: true });
   fs.writeFileSync(path.join(server, 'src', 'server.js'), `// ${marker}\n`);
   fs.writeFileSync(path.join(server, 'package.json'), `{"name":"${marker}"}\n`);
   fs.writeFileSync(path.join(server, 'package-lock.json'), '{}\n');
+  fs.writeFileSync(
+    path.join(server, 'install-manifest.json'),
+    `{\n  "release": {\n    "databaseSchemaVersion": ${schema},\n    "x": 1\n  }\n}\n`,
+  );
   for (const name of ['backend-updater.sh', 'update-in-place.sh']) {
     fs.copyFileSync(path.join(serverRoot, name), path.join(server, name));
   }
@@ -354,6 +358,13 @@ function checkHostHelper() {
   const env = setUpHost();
   makeSourceTarball(path.join(env.fixtures, `source-${COMMIT_B}.tar.gz`), COMMIT_B, 'release-b');
   makeSourceTarball(path.join(env.fixtures, `source-${COMMIT_C}.tar.gz`), COMMIT_C, 'release-c');
+  const COMMIT_D = 'd'.repeat(40);
+  makeSourceTarball(path.join(env.fixtures, `source-${COMMIT_D}.tar.gz`), COMMIT_D, 'release-d', 12);
+  // The running backend reports database version 13.
+  fs.writeFileSync(
+    path.join(env.deploy, 'data', 'backend-info.json'),
+    '{"schemaVersion": 13, "startedAt": "2026-12-09T13:00:00Z"}',
+  );
   setLatest(env, 'v0.1.0-dev.20261209.10', COMMIT_B);
 
   // A heartbeat run never writes through a link the container planted.
@@ -388,6 +399,12 @@ function checkHostHelper() {
   assert.ok(deployed(env, 'backend-updater/backend-updater.sh').includes('# release-b'));
   const backups = fs.readdirSync(path.join(env.host, 'yappa-update-backups'));
   assert.equal(backups.length, 1);
+  // The proxy is restarted after the backend is recreated, so it resolves the
+  // new container.
+  assert.match(
+    fs.readFileSync(path.join(env.fixtures, 'docker.log'), 'utf8'),
+    /^restart yappa-proxy$/m,
+  );
 
   // A heartbeat keeps the finished result.
   status = runHelper(env);
@@ -397,6 +414,16 @@ function checkHostHelper() {
   request(env);
   status = runHelper(env);
   assert.equal(status.state, 'up_to_date');
+
+  // A release older than the running code (lower database version) is
+  // refused before anything changes.
+  setLatest(env, 'v0.1.0-dev.20261209.11', COMMIT_D);
+  request(env);
+  status = runHelper(env);
+  assert.equal(status.state, 'failed', JSON.stringify(status));
+  assert.match(status.error, /older than the one the server runs/);
+  assert.equal(deployed(env, 'src/server.js'), '// release-b\n');
+  assert.equal(status.installedCommit, COMMIT_B);
 
   // A tag that does not point at the commit the release names is refused.
   setLatest(env, 'v0.1.0-dev.20261209.11', COMMIT_C, COMMIT_A);
@@ -416,6 +443,30 @@ function checkHostHelper() {
   assert.equal(status.targetCommit, COMMIT_C);
   assert.equal(status.installedCommit, COMMIT_B);
   assert.equal(deployed(env, 'src/server.js'), '// release-b\n');
+
+  // Running update-in-place.sh by hand forgets the release record, since the
+  // helper can no longer know which release is installed.
+  fs.writeFileSync(path.join(env.fixtures, 'health'), 'healthy\n');
+  const manual = spawnSync(
+    'bash',
+    [path.join(env.helperDir, 'update-in-place.sh'), COMMIT_C],
+    {
+      env: {
+        ...process.env,
+        PATH: `${env.bin}:${process.env.PATH}`,
+        YAPPA_DEPLOY_DIR: env.deploy,
+        YAPPA_UPDATE_SOURCE_URL: `file://${path.join(env.fixtures, `source-${COMMIT_C}.tar.gz`)}`,
+        YAPPA_UPDATE_HEALTH_ATTEMPTS: '2',
+        YAPPA_UPDATE_HEALTH_DELAY: '0',
+      },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(manual.status, 0, `${manual.stdout}\n${manual.stderr}`);
+  assert.equal(deployed(env, 'src/server.js'), '// release-c\n');
+  assert.ok(!fs.existsSync(path.join(env.helperDir, 'installed-release')));
+  status = runHelper(env);
+  assert.equal(status.installedTag, null);
 }
 
 // ---------------------------------------------------------------------------
@@ -541,6 +592,11 @@ async function checkRoutes() {
       assert.equal(refused.status, 403, route);
       assert.equal(fs.existsSync(path.join(routeDataDir, REQUEST_FILE)), false);
     }
+
+    const info = JSON.parse(
+      fs.readFileSync(path.join(routeDataDir, 'backend-info.json'), 'utf8'),
+    );
+    assert.equal(info.schemaVersion, require('../src/db').CURRENT_SCHEMA_VERSION);
 
     let response = await call(owner, 'GET', '/api/server/backend-update');
     assert.equal(response.status, 200);

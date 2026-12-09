@@ -31,7 +31,7 @@ umask 022
 export LC_ALL=C
 export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-HELPER_VERSION=2
+HELPER_VERSION=3
 REPOSITORY="${YAPPA_UPDATE_REPOSITORY:-CtrlAltForgot/Yappa}"
 GITHUB_API="${YAPPA_UPDATE_GITHUB_API:-https://api.github.com}"
 CODELOAD="${YAPPA_UPDATE_CODELOAD:-https://codeload.github.com}"
@@ -324,6 +324,7 @@ run_update() {
   chmod 600 "$LOG_FILE"
   set +e
   YAPPA_DEPLOY_DIR="$DEPLOY_DIR" \
+    YAPPA_UPDATE_CALLER="backend-updater" \
     YAPPA_UPDATE_SOURCE_URL="file://$work/source.tar.gz" \
     "$HELPER_DIR/update-in-place.sh" "$TARGET_COMMIT" 2>&1 \
     | while IFS= read -r line; do

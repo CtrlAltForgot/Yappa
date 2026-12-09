@@ -28,6 +28,7 @@ main() {
   DEPLOY_DIR="${YAPPA_DEPLOY_DIR:-/mnt/user/appdata/yappa}"
   REPOSITORY="CtrlAltForgot/Yappa"
   BACKEND_CONTAINER="newchat-node"
+  PROXY_CONTAINER="yappa-proxy"
   SOURCE_URL="${YAPPA_UPDATE_SOURCE_URL:-https://codeload.github.com/$REPOSITORY/tar.gz/$REF}"
   HEALTH_ATTEMPTS="${YAPPA_UPDATE_HEALTH_ATTEMPTS:-60}"
   HEALTH_DELAY="${YAPPA_UPDATE_HEALTH_DELAY:-3}"
@@ -75,6 +76,24 @@ main() {
   [[ -n "$NEW" && -f "$NEW/src/server.js" && -f "$NEW/package.json" \
     && -f "$NEW/package-lock.json" ]] \
     || die "the download does not contain the Yappa backend. Nothing was changed."
+
+  # Never install code older than what runs: an older backend refuses the
+  # newer database and the update would only roll back. The running backend
+  # records its database version in data/backend-info.json.
+  target_schema=""
+  if [[ -f "$NEW/install-manifest.json" ]]; then
+    target_schema="$(sed -n 's/^[[:space:]]*"databaseSchemaVersion":[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+      "$NEW/install-manifest.json" | head -n 1)"
+  fi
+  current_schema=""
+  if [[ -f data/backend-info.json && ! -L data/backend-info.json ]]; then
+    current_schema="$(head -c 4096 data/backend-info.json \
+      | grep -oE '"schemaVersion": *[0-9]{1,6}' | grep -oE '[0-9]+$' | head -n 1 || true)"
+  fi
+  if [[ "$target_schema" =~ ^[0-9]+$ && "$current_schema" =~ ^[0-9]+$ ]] \
+    && (( target_schema < current_schema )); then
+    die "this version is older than the one the server runs (database version $target_schema, the server is on $current_schema). Nothing was changed."
+  fi
 
   if diff -rq "$NEW/src" src >/dev/null 2>&1 \
     && cmp -s "$NEW/package.json" package.json \
@@ -129,6 +148,24 @@ main() {
     return 1
   }
 
+  # Recreating the backend container can leave the proxy unable to resolve
+  # its name ("lookup newchat-node: no such host") until the proxy restarts,
+  # which was seen on Unraid on 2026-12-09. Restart it after every swap.
+  refresh_proxy() {
+    if docker inspect "$PROXY_CONTAINER" >/dev/null 2>&1; then
+      docker restart "$PROXY_CONTAINER" >/dev/null 2>&1 \
+        || echo "Note: restarting $PROXY_CONTAINER failed; run 'docker restart $PROXY_CONTAINER'."
+    fi
+  }
+
+  # A manual run changes the code without telling the client updater which
+  # release this is, so its record would go stale.
+  forget_release_record() {
+    if [[ "${YAPPA_UPDATE_CALLER:-}" != "backend-updater" ]]; then
+      rm -f -- "$DEPLOY_DIR/backend-updater/installed-release" 2>/dev/null || true
+    fi
+  }
+
   say "Building the new backend (the current one keeps running)"
   install_code "$NEW"
   if ! compose build; then
@@ -141,11 +178,14 @@ main() {
   if ! cp -a data "$BACKUP/data"; then
     install_code "$BACKUP/code"
     compose up -d || true
+    refresh_proxy
     die "the data folder could not be backed up. The previous backend was started again."
   fi
 
   say "Starting the updated backend"
   if compose up -d && backend_healthy; then
+    refresh_proxy
+    forget_release_record
     say "Yappa's backend is updated to $REF and healthy."
     echo "The previous code and data are kept in $BACKUP"
     compose ps || true
@@ -161,8 +201,10 @@ main() {
   compose build || true
   compose up -d || true
   if backend_healthy; then
+    refresh_proxy
     die "the update failed and the previous backend is running again. The data from the failed attempt is in $DEPLOY_DIR/data.failed-update-$STAMP."
   fi
+  refresh_proxy
   die "the update failed and the previous backend did not come back either. Code and data backups are in $BACKUP."
 }
 

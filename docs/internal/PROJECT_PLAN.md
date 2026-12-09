@@ -688,9 +688,11 @@ The backend container stays unprivileged: it writes a request file into
 `data/`, and the root helper run from cron resolves and verifies the newest
 GitHub release itself, runs `update-in-place.sh`, and reports progress through
 `data/backend-update-status.json`. Details and security notes:
-[BACKEND_UPDATES.md](../maintainers/BACKEND_UPDATES.md). Neither this backend
-version nor the helper has been deployed to Unraid yet; the first deployment
-of both is manual.
+[BACKEND_UPDATES.md](../maintainers/BACKEND_UPDATES.md). The owner installed both on Unraid on
+2026-12-09. The first client-triggered update tried an older release over
+newer hand-installed code, rolled back correctly, and left the proxy unable to
+resolve the backend until `docker restart yappa-proxy`; the safeguards for both
+are described in BACKEND_UPDATES.md.
 
 1. Inspect container status and the current deployment.
 2. Back up material data before a risky migration:

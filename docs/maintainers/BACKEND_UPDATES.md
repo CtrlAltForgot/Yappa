@@ -45,6 +45,25 @@ The helper writes a heartbeat to the status file every minute, which is how
 the backend knows it is installed. Without a heartbeat in the last five
 minutes the button is disabled and the client shows the setup command.
 
+## Safeguards added after the first Unraid run (2026-12-09)
+
+The first real run on Unraid rolled back and then left the server unreachable:
+
+- The owner had installed the newest `main` by hand with `update-in-place.sh`
+  (database version 13), but the helper's record still said release `.9`, so
+  it "updated" to release `.11` (database version 12). That backend refused
+  the newer database and the update rolled back, as designed.
+- After the swap, the proxy kept failing with
+  `lookup newchat-node on 127.0.0.11:53: no such host` until
+  `docker restart yappa-proxy`.
+
+Fixes: the backend writes its database version to `data/backend-info.json` at
+start, and `update-in-place.sh` refuses (before changing anything) any code
+whose `install-manifest.json` `databaseSchemaVersion` is lower. A manual run
+of `update-in-place.sh` deletes the helper's `installed-release` record, since
+the installed release is no longer known. `update-in-place.sh` restarts
+`yappa-proxy` after every backend swap, including rollbacks.
+
 ## Automatic updates
 
 The owner's switch is stored in `data/backend-update-settings.json`. When it is
