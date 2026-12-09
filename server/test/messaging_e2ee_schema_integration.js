@@ -37,6 +37,8 @@ try {
     );
     INSERT INTO channels (id, name, type, position, created_at)
     VALUES (1, 'legacy-general', 'text', 1, '2026-07-24T00:00:00.000Z');
+    INSERT INTO channels (id, name, type, position, created_at)
+    VALUES (2, 'legacy-lobby', 'voice', 2, '2026-07-24T00:00:00.000Z');
     INSERT INTO messages (channel_id, user_id, content, created_at)
     VALUES (1, 1, 'honestly retained legacy plaintext',
       '2026-07-24T00:00:00.000Z');
@@ -57,6 +59,16 @@ try {
     encryption_mode: 'legacy',
     encryption_version: 0,
   });
+  // Schema 10: voice channels hold no history, so they enter the encrypted
+  // boundary to carry their MLS side text feed.
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT encryption_mode, encryption_version FROM channels WHERE id = 2',
+      )
+      .get(),
+    { encryption_mode: 'e2ee', encryption_version: 1 },
+  );
   assert.equal(
     db.prepare('SELECT content FROM messages WHERE id = 1').get().content,
     'honestly retained legacy plaintext',

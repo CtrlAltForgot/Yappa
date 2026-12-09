@@ -1191,7 +1191,7 @@ class AppState extends ChangeNotifier {
       if (server != null &&
           token != null &&
           channel != null &&
-          channel.type == ChannelType.text) {
+          channel.hasTextFeed) {
         try {
           if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
               channel.encryptionVersion == 1) {
@@ -1644,7 +1644,7 @@ class AppState extends ChangeNotifier {
       throw Exception('No active text channel selected.');
     }
 
-    if (channel.type != ChannelType.text) {
+    if (!channel.hasTextFeed) {
       throw Exception('Files can only be uploaded in text channels.');
     }
     if (!channel.allowsPlaintextMessaging) {
@@ -1688,7 +1688,7 @@ class AppState extends ChangeNotifier {
     }
     final channel = _channelById(selectedChannelId);
     if (channel == null ||
-        channel.type != ChannelType.text ||
+        !channel.hasTextFeed ||
         channel.encryptionMode != ChannelEncryptionMode.e2ee ||
         channel.encryptionVersion != 1) {
       throw StateError('No ready encrypted text channel is selected.');
@@ -1823,7 +1823,7 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    if (channel.type != ChannelType.text) {
+    if (!channel.hasTextFeed) {
       return;
     }
     if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
@@ -1893,7 +1893,7 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    if (channel.type != ChannelType.text) {
+    if (!channel.hasTextFeed) {
       return;
     }
 
@@ -1944,7 +1944,7 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    if (channel.type != ChannelType.text) {
+    if (!channel.hasTextFeed) {
       return;
     }
 
@@ -2758,7 +2758,7 @@ class AppState extends ChangeNotifier {
     if (_registeredHistoryRecoveryServerIds.contains(server.id) ||
         !_channelsForServer(server.id).any(
           (channel) =>
-              channel.type == ChannelType.text &&
+              channel.hasTextFeed &&
               channel.encryptionMode == ChannelEncryptionMode.e2ee &&
               channel.encryptionVersion == 1,
         )) {
@@ -3156,7 +3156,7 @@ class AppState extends ChangeNotifier {
         : channels.first.id;
 
     final targetChannel = _channelById(targetChannelId);
-    if (targetChannel == null || targetChannel.type != ChannelType.text) {
+    if (targetChannel == null || !targetChannel.hasTextFeed) {
       return;
     }
 
@@ -3291,7 +3291,7 @@ class AppState extends ChangeNotifier {
     final current = _messagesByChannel[channel.id] ?? const <ChatMessage>[];
     if (server == null ||
         token == null ||
-        channel.type != ChannelType.text ||
+        !channel.hasTextFeed ||
         !channel.allowsPlaintextMessaging ||
         _hasOlderMessagesByChannel[channel.id] != true ||
         cursor == null ||
@@ -3355,7 +3355,7 @@ class AppState extends ChangeNotifier {
     final current = _messagesByChannel[channel.id] ?? const <ChatMessage>[];
     if (server == null ||
         token == null ||
-        channel.type != ChannelType.text ||
+        !channel.hasTextFeed ||
         !channel.allowsPlaintextMessaging ||
         cursor == null ||
         _loadingNewerMessageChannelIds.contains(channel.id)) {
@@ -3515,7 +3515,7 @@ class AppState extends ChangeNotifier {
     required ChatChannel channel,
   }) async {
     if (channel.serverId != server.id ||
-        channel.type != ChannelType.text ||
+        !channel.hasTextFeed ||
         channel.encryptionMode != ChannelEncryptionMode.e2ee ||
         channel.encryptionVersion != 1) {
       throw StateError('Invalid encrypted channel lifecycle.');

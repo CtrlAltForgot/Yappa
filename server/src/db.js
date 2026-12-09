@@ -9,7 +9,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 9;
+const CURRENT_SCHEMA_VERSION = 10;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -668,6 +668,21 @@ function runMigrations(db) {
     SELECT RAISE(ABORT, 'channel encryption downgrade forbidden');
   END;
   `);
+
+  // Schema 10: every voice channel carries its own encrypted side text feed.
+  // Voice channels never accepted messages, so a legacy voice row holds no
+  // history and can enter the MLS boundary at version 1 without a plaintext
+  // window. The guard on messages keeps the migration honest if one ever did.
+  db.prepare(`
+    UPDATE channels
+    SET encryption_mode = 'e2ee', encryption_version = 1
+    WHERE type = 'voice'
+      AND encryption_mode = 'legacy'
+      AND encryption_version = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM messages WHERE messages.channel_id = channels.id
+      )
+  `).run();
 }
 
 function ensureServerConfig(db, defaults) {
@@ -744,14 +759,21 @@ function seedDefaultChannels(db) {
     return;
   }
 
-  const insert = db.prepare('INSERT INTO channels (name, type, position, created_at) VALUES (?, ?, ?, ?)');
+  const insert = db.prepare(`
+    INSERT INTO channels (
+      name, type, position, created_at, encryption_mode, encryption_version
+    )
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
   const createdAt = nowIso();
+  // Voice channels start inside the encrypted boundary because their side
+  // text feed is MLS-only.
   const defaults = [
-    ['general', 'text', 1, createdAt],
-    ['screenshots', 'text', 2, createdAt],
-    ['ideas', 'text', 3, createdAt],
-    ['Lobby', 'voice', 4, createdAt],
-    ['Gaming', 'voice', 5, createdAt],
+    ['general', 'text', 1, createdAt, 'legacy', 0],
+    ['screenshots', 'text', 2, createdAt, 'legacy', 0],
+    ['ideas', 'text', 3, createdAt, 'legacy', 0],
+    ['Lobby', 'voice', 4, createdAt, 'e2ee', 1],
+    ['Gaming', 'voice', 5, createdAt, 'e2ee', 1],
   ];
 
   const tx = db.transaction((rows) => {

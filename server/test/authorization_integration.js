@@ -945,6 +945,43 @@ async function run() {
     (await plaintextIntoEncryptedChannel.json()).error?.code,
     'encrypted_channel_requires_e2ee',
   );
+  // Voice channels carry their own encrypted side text feed: they are created
+  // inside the MLS boundary and reject plaintext like an encrypted text feed.
+  const voiceFeedCreateResponse = await request('/api/admin/channels', {
+    method: 'POST',
+    token: owner.token,
+    body: { name: 'voice-with-chat', type: 'voice' },
+  });
+  assert.equal(voiceFeedCreateResponse.status, 201);
+  const voiceFeedChannel = (await voiceFeedCreateResponse.json()).channel;
+  assert.equal(voiceFeedChannel.type, 'voice');
+  assert.equal(voiceFeedChannel.encryptionMode, 'e2ee');
+  assert.equal(voiceFeedChannel.encryptionVersion, 1);
+  assert.equal(voiceChannel.encryptionMode, 'e2ee');
+  assert.equal(voiceChannel.encryptionVersion, 1);
+  const plaintextIntoVoiceFeed = await request(
+    `/api/channels/${voiceFeedChannel.id}/messages`,
+    {
+      method: 'POST',
+      token: owner.token,
+      body: { content: 'plaintext must never enter a voice side chat' },
+    },
+  );
+  assert.equal(plaintextIntoVoiceFeed.status, 409);
+  assert.equal(
+    (await plaintextIntoVoiceFeed.json()).error?.code,
+    'encrypted_channel_requires_e2ee',
+  );
+  const voiceFeedDelivery = await request(
+    `/api/channels/${voiceFeedChannel.id}/mls/messages?after=0`,
+    { token: owner.token },
+  );
+  assert.equal(voiceFeedDelivery.status, 409);
+  assert.equal(
+    (await voiceFeedDelivery.json()).error?.code,
+    'mls_group_not_initialized',
+  );
+
   const downgradeEncryptedChannel = await request(
     `/api/admin/channels/${encryptedChannelId}`,
     {

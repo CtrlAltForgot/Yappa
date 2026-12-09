@@ -9,6 +9,11 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Every voice deck now has its own text chat for sharing links and notes
+  during a call. Press Chat in the call view to open it beside the call; a
+  number on the button shows messages you have not seen yet. Voice chat is
+  end-to-end encrypted like new text feeds, and typing in it never triggers
+  push-to-talk.
 - New text feeds now prepare end-to-end encrypted messaging automatically from
   the moment they are created. Yappa will not silently fall back to plaintext
   if preparation fails. Existing feeds keep their honest legacy status and

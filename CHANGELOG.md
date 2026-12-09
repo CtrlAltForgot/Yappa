@@ -40,6 +40,10 @@ a complete semantic-versioning policy.
 - Server apps live in the channel list: the calendar is now an entry there
   (placed like a channel, draggable into any category) and opens in the main
   area instead of a top-bar button and dialog.
+- Every voice deck now has its own text chat. Open it with the Chat button in
+  the call view; it sits beside the call, counts new messages while hidden,
+  and is end-to-end encrypted like encrypted text feeds. Requires backend
+  schema 10 (existing voice decks move into the encrypted boundary).
 
 ## Current pre-alpha prerelease
 
