@@ -276,8 +276,11 @@ class AppUpdateService {
     http.Client Function()? createClient,
   }) : _createClient = createClient ?? http.Client.new;
 
-  Uri get _releasesUri =>
-      Uri.parse('https://api.github.com/repos/$repository/releases?per_page=15');
+  // Everyday pretests are Linux-only, so the newest release with a Windows
+  // package can sit well behind the newest release. Ask for a full page.
+  Uri get _releasesUri => Uri.parse(
+    'https://api.github.com/repos/$repository/releases?per_page=100',
+  );
 
   static const Map<String, String> _headers = {
     'Accept': 'application/vnd.github+json',

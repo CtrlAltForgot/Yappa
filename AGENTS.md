@@ -18,6 +18,12 @@ of the definition of done. In particular:
 - Never commit server credentials, private SSH keys, tokens, or production
   `.env` contents.
 
+## Releases Are Linux-Only by Default
+
+Publish everyday pretest releases from the Linux build only. Do not run the
+Windows build unless the project owner says a milestone was reached; then do
+a full Linux + Windows release. Steps: `docs/maintainers/RELEASING.md`.
+
 ## Documentation Is Part of the Work
 
 Keep the repository handoff documents synchronized with the implementation:

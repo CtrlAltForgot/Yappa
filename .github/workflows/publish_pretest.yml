@@ -1,8 +1,14 @@
 name: Publish Pretest Release
 
-# Publishes the desktop artifacts that the manual Linux and Windows build
-# workflows already produced for one exact commit as a GitHub prerelease.
-# Nothing is rebuilt here, and the release is never marked stable or latest.
+# Publishes the desktop artifacts that the manual build workflows already
+# produced for one exact commit as a GitHub prerelease. Nothing is rebuilt
+# here, and the release is never marked stable or latest.
+#
+# Everyday pretests are Linux-only. A milestone release also carries the
+# Windows package: run this manually with "windows" ticked after the Windows
+# build succeeded on the same commit. A pushed tag includes Windows only when
+# a successful Windows build of that commit already exists. Windows clients
+# skip releases that have no Windows package.
 #
 # Start it either by pushing a development pretest tag (for example
 # v0.1.0-dev.20261208) or by running it manually with a new tag name; the
@@ -22,6 +28,11 @@ on:
         description: "Full commit SHA the builds were made from (default: head of the selected branch)"
         required: false
         type: string
+      windows:
+        description: "Milestone release: also require and publish the Windows build"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -39,6 +50,8 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       RELEASE_COMMIT: ${{ inputs.commit || github.sha }}
+      # true/false on a manual run; "auto" for a pushed tag.
+      INCLUDE_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.windows || (github.event_name == 'workflow_dispatch' && 'false' || 'auto') }}
 
     steps:
       - name: Validate the requested tag and commit
@@ -67,9 +80,17 @@ jobs:
           set -euo pipefail
           mkdir -p pretest
           for workflow in build_linux.yml build_windows.yml; do
+            if [[ "$workflow" == build_windows.yml && "$INCLUDE_WINDOWS" == "false" ]]; then
+              echo "Linux-only pretest: skipping the Windows build."
+              continue
+            fi
             run_id="$(gh api \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?head_sha=${RELEASE_COMMIT}&status=success&per_page=1" \
               --jq '.workflow_runs[0].id // empty')"
+            if [[ -z "$run_id" && "$workflow" == build_windows.yml && "$INCLUDE_WINDOWS" == "auto" ]]; then
+              echo "No successful Windows build for ${RELEASE_COMMIT}: publishing Linux only."
+              continue
+            fi
             if [[ -z "$run_id" ]]; then
               echo "No successful ${workflow} run exists for ${RELEASE_COMMIT}." >&2
               echo "Run that build workflow on this commit, then publish again." >&2
@@ -91,9 +112,17 @@ jobs:
             -exec cp -n {} release-assets/ \;
           cd release-assets
           ls -l
+          shopt -s nullglob
+          linux_packages=(Yappa-*-linux-x64.tar.gz)
+          windows_packages=(Yappa-*-windows-x64.zip)
+          [[ "${#linux_packages[@]}" -eq 1 ]] || { echo "Expected exactly one Linux package." >&2; exit 1; }
+          expected_packages=1
+          if [[ "$INCLUDE_WINDOWS" == "true" || "${#windows_packages[@]}" -gt 0 ]]; then
+            [[ "${#windows_packages[@]}" -eq 1 ]] || { echo "Expected exactly one Windows package." >&2; exit 1; }
+            expected_packages=2
+          fi
           packages=0
-          for package in Yappa-*-linux-x64.tar.gz Yappa-*-windows-x64.zip; do
-            [[ -f "$package" ]] || { echo "Missing package ${package}." >&2; exit 1; }
+          for package in "${linux_packages[@]}" "${windows_packages[@]}"; do
             [[ -f "${package}.sha256" ]] || { echo "Missing checksum for ${package}." >&2; exit 1; }
             expected="$(grep -oiE '[a-f0-9]{64}' "${package}.sha256" | head -n 1 | tr 'A-F' 'a-f')"
             actual="$(sha256sum "$package" | cut -d ' ' -f 1)"
@@ -103,7 +132,7 @@ jobs:
             fi
             packages=$((packages + 1))
           done
-          [[ "$packages" -eq 2 ]]
+          [[ "$packages" -eq "$expected_packages" ]]
 
       - name: Write release notes
         run: |
@@ -115,14 +144,18 @@ jobs:
             echo "about an unknown publisher."
             echo
             echo "- **Linux x64:** extract the \`.tar.gz\`, keep the files together, run \`./run-yappa.sh\`."
-            echo "- **Windows x64:** extract the \`.zip\`, keep the files together, run \`yappa.exe\`."
+            if compgen -G 'release-assets/Yappa-*-windows-x64.zip' >/dev/null; then
+              echo "- **Windows x64:** extract the \`.zip\`, keep the files together, run \`yappa.exe\`."
+            else
+              echo "- **Windows x64:** not included in this pretest. Windows builds ship with milestone releases; Windows clients stay on the last one."
+            fi
             echo
             echo "Exact source commit: \`${RELEASE_COMMIT}\`"
             echo
             echo "SHA-256 checksums:"
             echo
             echo '```'
-            (cd release-assets && sha256sum Yappa-*-linux-x64.tar.gz Yappa-*-windows-x64.zip)
+            (cd release-assets && shopt -s nullglob && sha256sum Yappa-*-linux-x64.tar.gz Yappa-*-windows-x64.zip)
             echo '```'
             echo
             echo "What changed is summarized in [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/${RELEASE_COMMIT}/CHANGELOG.md)."

@@ -164,6 +164,49 @@ void main() {
       expect(windows!.packageName, 'Yappa-0.1.0-dev-windows-x64.zip');
     });
 
+    test('Windows skips Linux-only releases and keeps its newest build', () {
+      final releases = [
+        _release(
+          tag: 'v0.1.0-dev.20261209.20',
+          commit: _otherCommit,
+          publishedAt: '2026-12-09T21:00:00Z',
+          windows: false,
+        ),
+        _release(
+          tag: 'v0.1.0-dev.20261208',
+          commit: _newCommit,
+          publishedAt: '2026-12-09T05:00:00Z',
+        ),
+      ];
+
+      final linux = selectAppUpdate(
+        releases: releases,
+        platform: AppUpdatePlatform.linuxX64,
+        build: _runningBuild,
+      );
+      expect(linux!.tag, 'v0.1.0-dev.20261209.20');
+
+      final windows = selectAppUpdate(
+        releases: releases,
+        platform: AppUpdatePlatform.windowsX64,
+        build: _runningBuild,
+      );
+      expect(windows!.tag, 'v0.1.0-dev.20261208');
+
+      // A Windows client already on the newest Windows build is offered
+      // nothing, however many Linux-only releases follow it.
+      final upToDate = selectAppUpdate(
+        releases: releases,
+        platform: AppUpdatePlatform.windowsX64,
+        build: YappaBuildInfo(
+          version: '0.1.0-dev',
+          commit: _newCommit,
+          committedAt: DateTime.utc(2026, 12, 9, 4),
+        ),
+      );
+      expect(upToDate, isNull);
+    });
+
     test('offers nothing when already on the newest release', () {
       final update = selectAppUpdate(
         releases: [

@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Everyday test releases are now Linux-only; Windows builds ship with
+  milestone releases. Windows clients skip releases without a Windows package
+  and keep offering the newest one that has it. Maintainer-facing change.
 - DJ: fixed the app freezing and closing ("Stack Overflow") when a server
   owner opened the DJ while a song was showing. The click-and-drag seek bar
   added in the previous build nested itself inside itself without end. Tests
