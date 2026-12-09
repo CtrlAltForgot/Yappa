@@ -424,6 +424,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                     required name,
                                     String? glyph,
                                     bool? enhancedEncryption,
+                                    voiceSettings,
                                   }) async {
                                     await widget.appState
                                         .updateChannelOnSelectedServer(
@@ -432,6 +433,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                           glyph: glyph,
                                           enhancedEncryption:
                                               enhancedEncryption,
+                                          voiceSettings: voiceSettings,
                                         );
                                   },
                               onCreateChannel:

@@ -52,7 +52,7 @@ native two-client, inspection, vector, and independent-review gates below pass.
   10 moved existing voice channels (which never held messages) to `e2ee`/`1`
   and new voice channels are created there, so voice chat has no plaintext
   path. Its readers are the same server members as any other encrypted feed.
-- Per-channel enhanced encryption (schema 16, 2026-12-09). The owner can
+- Per-channel enhanced encryption (schema 17, 2026-12-09). The owner can
   switch it on for any `e2ee` channel; it is off by default and a `legacy`
   channel cannot claim it. It adds two rules and removes none. In a voice
   channel the room takes a new epoch, and therefore a new random key,

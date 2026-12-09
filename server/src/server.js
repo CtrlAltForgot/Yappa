@@ -19,6 +19,11 @@ const { readStorageCapacity } = require('./storage-capacity');
 const { registerModerationRoutes } = require('./moderation');
 const { PROFILE_FONT_IDS, parseProfileFont, storedProfileFont } = require('./profile-fonts');
 const {
+  parseVoiceSettingsPatch,
+  serializeVoiceSettingsForStorage,
+  storedVoiceSettings,
+} = require('./voice-settings');
+const {
   createBackendUpdater,
   registerBackendUpdateRoutes,
 } = require('./backend-update');
@@ -2164,6 +2169,11 @@ function serializeChannel(row, currentServerId) {
       row.category_id === null || row.category_id === undefined
         ? null
         : toId(row.category_id),
+    // Voice decks always carry a complete settings object; text channels
+    // have none.
+    ...(row.type === 'voice'
+      ? { voiceSettings: storedVoiceSettings(row.voice_settings) }
+      : {}),
   };
 }
 
@@ -7430,7 +7440,7 @@ app.post(
   const channelRow = db
   .prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version, category_id,
+         encryption_mode, encryption_version, category_id, voice_settings,
          enhanced_encryption
   FROM channels
   WHERE id = ?
@@ -7462,8 +7472,8 @@ app.patch(
   const existing = db
     .prepare(`
     SELECT id, name, type, position, glyph, created_at,
-           encryption_mode, encryption_version, category_id,
-         enhanced_encryption
+           encryption_mode, encryption_version, category_id, voice_settings,
+           enhanced_encryption
     FROM channels
     WHERE id = ?
     `)
@@ -7521,7 +7531,12 @@ app.patch(
     );
   }
 
-  if (!hasName && !hasGlyph && !hasEnhanced) {
+  const hasVoiceSettings = Object.prototype.hasOwnProperty.call(
+    patch,
+    'voiceSettings',
+  );
+
+  if (!hasName && !hasGlyph && !hasVoiceSettings && !hasEnhanced) {
     return apiError(
       res,
       400,
@@ -7571,6 +7586,31 @@ app.patch(
     nextGlyph = glyphResult.value;
   }
 
+  let nextVoiceSettings = existing.voice_settings ?? null;
+  if (hasVoiceSettings) {
+    if (existing.type !== 'voice') {
+      return apiError(
+        res,
+        400,
+        'invalid_voice_settings',
+        'Only voice decks have voice settings.',
+      );
+    }
+    const settingsResult = parseVoiceSettingsPatch(
+      patch.voiceSettings,
+      storedVoiceSettings(existing.voice_settings),
+    );
+    if (!settingsResult.ok) {
+      return apiError(
+        res,
+        settingsResult.status,
+        settingsResult.code,
+        settingsResult.message,
+      );
+    }
+    nextVoiceSettings = serializeVoiceSettingsForStorage(settingsResult.value);
+  }
+
   const previousEnhanced = Number(existing.enhanced_encryption || 0) === 1;
   const nextEnhanced = hasEnhanced
     ? patch.enhancedEncryption === true
@@ -7579,9 +7619,15 @@ app.patch(
   db.transaction(() => {
     db.prepare(`
     UPDATE channels
-    SET name = ?, glyph = ?, enhanced_encryption = ?
+    SET name = ?, glyph = ?, voice_settings = ?, enhanced_encryption = ?
     WHERE id = ?
-    `).run(nextName, nextGlyph, nextEnhanced ? 1 : 0, channelId);
+    `).run(
+      nextName,
+      nextGlyph,
+      nextVoiceSettings,
+      nextEnhanced ? 1 : 0,
+      channelId,
+    );
     if (nextEnhanced && !previousEnhanced) {
       cancelChannelHistoryRecoveryTransfers(channelId);
     }
@@ -7595,8 +7641,8 @@ app.patch(
   const channelRow = db
     .prepare(`
     SELECT id, name, type, position, glyph, created_at,
-           encryption_mode, encryption_version, category_id,
-         enhanced_encryption
+           encryption_mode, encryption_version, category_id, voice_settings,
+           enhanced_encryption
     FROM channels
     WHERE id = ?
     `)
@@ -8165,7 +8211,7 @@ io.on('connection', (socket) => {
     }
 
     const channel = db
-    .prepare('SELECT id, name, type FROM channels WHERE id = ?')
+    .prepare('SELECT id, name, type, voice_settings FROM channels WHERE id = ?')
     .get(channelId);
     if (!channel || channel.type !== 'voice') {
       if (typeof ack === 'function') {
@@ -8178,6 +8224,32 @@ io.on('connection', (socket) => {
         });
       }
       return;
+    }
+
+    // Member limit: counts distinct other people already in the deck. The
+    // owner can always get in, and someone already inside (rejoining, or on
+    // a second device) is never locked out.
+    const { userLimit } = storedVoiceSettings(channel.voice_settings);
+    if (userLimit > 0 && socket.user.role !== 'owner') {
+      const occupants = new Set();
+      for (const presence of socketPresence.values()) {
+        if (Number(presence.voiceChannelId) === channelId) {
+          occupants.add(toId(presence.userId));
+        }
+      }
+      if (
+        !occupants.has(toId(socket.user.id)) &&
+        occupants.size >= userLimit
+      ) {
+        ack?.({
+          ok: false,
+          error: {
+            code: 'voice_channel_full',
+            message: `That voice deck is full (${userLimit} of ${userLimit}).`,
+          },
+        });
+        return;
+      }
     }
 
     const current = socketPresence.get(socket.id);

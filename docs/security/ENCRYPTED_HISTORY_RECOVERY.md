@@ -90,7 +90,7 @@ history-capable device is removed.
 
 ## Channels That Opt Out
 
-A channel with enhanced encryption (`channels.enhanced_encryption`, schema 16)
+A channel with enhanced encryption (`channels.enhanced_encryption`, schema 17)
 has no history recovery. Creating a transfer returns
 `history_recovery_blocked_by_enhanced_encryption`, switching the flag on
 cancels that channel's `uploading` and `ready` transfers and deletes their

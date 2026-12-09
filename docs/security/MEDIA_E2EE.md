@@ -165,7 +165,7 @@ choose room-key bytes.
 ### Enhanced channels: a new key for every join
 
 When the owner has switched on enhanced encryption for the voice channel
-(`channels.enhanced_encryption`, schema 16), every membership change starts a
+(`channels.enhanced_encryption`, schema 17), every membership change starts a
 new epoch, including a plain join that leaves the leader unchanged. The
 joining device is therefore never given a key that protected earlier media.
 

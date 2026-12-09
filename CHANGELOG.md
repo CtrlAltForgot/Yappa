@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Right-clicking a picture or file in chat now offers Edit and Delete next to
+  Download File, for your own messages and wherever your role allows it.
+  Before, the picture's own menu only had Download.
+- The message box placeholder now reads "Message" plus the channel name in
+  text feeds and voice deck chats.
 - Talk over music (client only): the DJ music on a device fades to 35% (a
   setting) while someone else in its voice deck is speaking and back up
   0.7 s after they stop. Local to each device. Half as deep for the person
@@ -23,7 +28,17 @@ a complete semantic-versioning policy.
   empty placeholder pages (Emojis, Stickers, Soundboard, Invites, Access)
   were removed, Roles is kept as the place for roles and permissions, and
   the dialog reopens on the last page used. No setting changed behaviour.
-- Enhanced encryption per channel (needs the server update, schema 16).
+- Voice: each voice deck has its own quality settings (backend schema 16).
+  The owner sets them in the deck's Edit Channel dialog: microphone bitrate
+  (16-256 kbps), "save data during silence" (Opus DTX), camera quality
+  (360p, 720p, 1080p), the best screen share quality allowed and a member
+  limit (the owner can always join a full deck). Defaults are 96 kbps with
+  DTX off, 720p camera, no screen share ceiling and no limit; before this,
+  microphones published at 48 kbps with DTX on. A bitrate change reaches
+  people already in the deck; the other settings apply the next time the
+  camera, screen share or call starts. Shared screen audio follows the
+  deck's audio settings too.
+- Enhanced encryption per channel (needs the server update, schema 17).
   Server owners can switch it on under Edit Channel for any encrypted
   channel. A voice channel then switches to a new key every time someone
   joins, so nobody can decode what was said before they arrived. A text

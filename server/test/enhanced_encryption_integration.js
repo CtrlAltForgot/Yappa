@@ -231,19 +231,19 @@ async function connectRealtime(token) {
 function checkMigration() {
   const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
   const migrationPath = path.join(testDir, 'migration.db');
-  const defaults = { serverName: 'Migration test', serverDescription: '15 to 16' };
+  const defaults = { serverName: 'Migration test', serverDescription: '16 to 17' };
   let db = createDb(migrationPath, defaults);
   db.exec(`
     ALTER TABLE channels DROP COLUMN enhanced_encryption;
-    DELETE FROM schema_migrations WHERE version >= 16;
+    DELETE FROM schema_migrations WHERE version >= 17;
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
-    VALUES (15, '2026-12-09T00:00:00.000Z');
+    VALUES (16, '2026-12-09T00:00:00.000Z');
   `);
   db.close();
 
   db = createDb(migrationPath, defaults);
   try {
-    assert.ok(CURRENT_SCHEMA_VERSION >= 16);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 17);
     assert.equal(
       db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get().value,
       CURRENT_SCHEMA_VERSION,

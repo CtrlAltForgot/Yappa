@@ -34,6 +34,7 @@ import '../models/calendar_model.dart';
 import '../models/file_library_model.dart';
 import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
+import '../models/voice_channel_settings.dart';
 import '../models/member_model.dart';
 import '../models/link_preview_model.dart';
 import '../models/message_model.dart';
@@ -2619,6 +2620,7 @@ class AppState extends ChangeNotifier {
     required String name,
     String? glyph,
     bool? enhancedEncryption,
+    VoiceChannelSettings? voiceSettings,
   }) async {
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
@@ -2641,6 +2643,7 @@ class AppState extends ChangeNotifier {
         name: name,
         glyph: glyph,
         enhancedEncryption: enhancedEncryption,
+        voiceSettings: voiceSettings,
       );
 
       if (enhancedEncryption != null &&
@@ -4575,6 +4578,18 @@ class AppState extends ChangeNotifier {
     _voiceDeckStatesByServerId[serverId] = states;
   }
 
+  VoiceChannelSettings _voiceSettingsForChannel(
+    String serverId,
+    String channelId,
+  ) {
+    for (final channel in _channels) {
+      if (channel.serverId == serverId && channel.id == channelId) {
+        return channel.voiceSettings;
+      }
+    }
+    return VoiceChannelSettings.defaults;
+  }
+
   Future<void> _startVoiceTransportForCurrentDeck({
     required String serverId,
     required String channelId,
@@ -4610,6 +4625,7 @@ class AppState extends ChangeNotifier {
           .map((device) => device.id)
           .toList(growable: false),
       roomName: credentials.roomName,
+      channelSettings: _voiceSettingsForChannel(serverId, channelId),
       lanHost: _api.hasLanRoute(server.address) ? server.lanAddress : null,
       lanTlsPort: _api.hasLanRoute(server.address) ? server.lanTlsPort : null,
     );
@@ -4962,6 +4978,21 @@ class AppState extends ChangeNotifier {
 
       return a.name.compareTo(b.name);
     });
+
+    // The deck this device is in may have just had its quality settings
+    // changed by the owner.
+    final joinedChannelId = _voiceTransport.snapshot.voiceChannelId;
+    if (joinedChannelId != null) {
+      for (final channel in channels) {
+        if (channel.id == joinedChannelId &&
+            channel.type == ChannelType.voice) {
+          unawaited(
+            _voiceTransport.updateChannelSettings(channel.voiceSettings),
+          );
+          break;
+        }
+      }
+    }
   }
 
   void _upsertMessage(ChatMessage message) {

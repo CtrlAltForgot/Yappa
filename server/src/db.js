@@ -11,7 +11,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 16;
+const CURRENT_SCHEMA_VERSION = 17;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -204,6 +204,7 @@ function createBaseTables(db) {
     encryption_mode TEXT NOT NULL DEFAULT 'legacy',
     encryption_version INTEGER NOT NULL DEFAULT 0,
     category_id INTEGER,
+    voice_settings TEXT,
     enhanced_encryption INTEGER NOT NULL DEFAULT 0
       CHECK (enhanced_encryption IN (0, 1))
   );
@@ -860,7 +861,12 @@ function createDb(dbPath, defaults) {
           'ALTER TABLE server_settings ADD COLUMN display_name_min_length INTEGER NOT NULL DEFAULT 2',
         );
       }
-      // Schema 16: per-channel enhanced encryption. Also checked by
+      // Schema 16: per-voice-channel quality settings (JSON, NULL = defaults).
+      // Also checked by structure.
+      if (!hasColumn(db, 'channels', 'voice_settings')) {
+        db.exec('ALTER TABLE channels ADD COLUMN voice_settings TEXT');
+      }
+      // Schema 17: per-channel enhanced encryption. Also checked by
       // structure.
       if (!hasColumn(db, 'channels', 'enhanced_encryption')) {
         db.exec(
@@ -948,7 +954,7 @@ function updateServerSettings(db, patch) {
 function getAllChannels(db) {
   return db.prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version, category_id,
+         encryption_mode, encryption_version, category_id, voice_settings,
          enhanced_encryption
   FROM channels
   ORDER BY position ASC, id ASC

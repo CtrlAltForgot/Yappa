@@ -6,6 +6,7 @@ import 'package:yappa/features/channels/channel_emoji_catalog.dart';
 import 'package:yappa/features/channels/channel_sidebar.dart';
 import 'package:yappa/models/channel_layout_model.dart';
 import 'package:yappa/models/channel_model.dart';
+import 'package:yappa/models/voice_channel_settings.dart';
 import 'package:yappa/models/server_model.dart';
 
 ChatChannel _channel(
@@ -368,6 +369,7 @@ void main() {
                       required name,
                       glyph,
                       enhancedEncryption,
+                      voiceSettings,
                     }) async => log.add('$channelId:$enhancedEncryption'),
               ),
             ),
@@ -416,6 +418,8 @@ void main() {
         find.textContaining('new key every time someone joins'),
         findsOneWidget,
       );
+      await tester.ensureVisible(find.byKey(toggle));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(toggle));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
@@ -423,6 +427,76 @@ void main() {
 
       expect(log, ['2:null', '2:true', '3:false']);
     });
+
+    testWidgets(
+      'a voice deck edits its quality settings, a text feed has none',
+      (tester) async {
+        final saved = <VoiceChannelSettings?>[];
+        tester.view.physicalSize = const Size(1200, 1400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildYappaTheme(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 300,
+                child: ChannelSidebar(
+                  server: server,
+                  channels: _channels,
+                  members: const [],
+                  voiceDeckStates: const [],
+                  selectedChannelId: '1',
+                  onChannelSelected: (_) {},
+                  canOpenAdminPanel: true,
+                  onUpdateChannel:
+                      ({
+                        required channelId,
+                        required name,
+                        glyph,
+                        enhancedEncryption,
+                        voiceSettings,
+                      }) async => saved.add(voiceSettings),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('general'), buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit Channel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Voice quality'), findsNothing);
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Lobby'), buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit Channel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Voice quality'), findsOneWidget);
+        // Saving untouched settings sends none.
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Lobby'), buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit Channel'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('128 kbps'));
+        await tester.pump();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        expect(saved, [
+          null,
+          null,
+          const VoiceChannelSettings(audioBitrateKbps: 128),
+        ]);
+      },
+    );
 
     testWidgets('the channel icon picker searches emojis and icons', (
       tester,
@@ -451,6 +525,7 @@ void main() {
                       required name,
                       glyph,
                       enhancedEncryption,
+                      voiceSettings,
                     }) async => log.add('$channelId:$glyph'),
               ),
             ),

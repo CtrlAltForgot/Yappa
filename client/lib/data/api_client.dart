@@ -16,6 +16,7 @@ import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
 import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
+import '../models/voice_channel_settings.dart';
 import '../models/file_library_model.dart';
 import '../models/link_preview_model.dart';
 import '../models/member_model.dart';
@@ -1851,6 +1852,7 @@ class ApiClient {
     required String name,
     String? glyph,
     bool? enhancedEncryption,
+    VoiceChannelSettings? voiceSettings,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
     final json = await _requestJson(
@@ -1862,6 +1864,9 @@ class ApiClient {
         'glyph': glyph,
         // Left out when unchanged, so an older server never sees the field.
         'enhancedEncryption': ?enhancedEncryption,
+        // Sent only when the editor changed them, so an older server (which
+        // has no voice settings) is never asked to store any.
+        if (voiceSettings != null) 'voiceSettings': voiceSettings.toJson(),
       },
     );
 
