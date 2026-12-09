@@ -36,6 +36,7 @@ const {
 } = require('./file-library');
 const { registerDjRoutes, registerDjSocket } = require('./dj');
 const djSources = require('./dj-sources');
+const { registerTtsRoutes } = require('./tts');
 const {
   describeLayout: describeChannelLayout,
   maxItemPosition,
@@ -458,6 +459,23 @@ const djDownloadRateLimit = createRateLimiter({
   max: integerEnvironmentValue('DJ_DOWNLOAD_RATE_LIMIT_MAX', 1200),
   code: 'dj_download_rate_limited',
   message: 'Too many DJ downloads. Try again shortly.',
+  keyFor: (req) => (req.auth?.user?.id ? `user:${req.auth.user.id}` : null),
+});
+
+// Spoken TTS clips: each device in a call fetches every clip once.
+const ttsDownloadRateLimit = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: integerEnvironmentValue('TTS_DOWNLOAD_RATE_LIMIT_MAX', 600),
+  code: 'tts_download_rate_limited',
+  message: 'Too many TTS downloads. Try again shortly.',
+  keyFor: (req) => (req.auth?.user?.id ? `user:${req.auth.user.id}` : null),
+});
+// Messages sent to be read aloud, per account.
+const ttsSpeakRateLimit = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: integerEnvironmentValue('TTS_SPEAK_RATE_LIMIT_MAX', 60),
+  code: 'tts_rate_limited',
+  message: 'TTS is reading as fast as it can. Wait a moment.',
   keyFor: (req) => (req.auth?.user?.id ? `user:${req.auth.user.id}` : null),
 });
 
@@ -7685,6 +7703,45 @@ const djRuntime = registerDjRoutes({
   apiError,
   providers: djSources,
   log: (...parts) => console.warn(`[dj] ${parts.filter((part) => part != null && part !== '').join(': ')}`),
+});
+
+registerTtsRoutes({
+  app,
+  db,
+  io,
+  dataRoot: serverRoot,
+  authRequired,
+  ownerOnly,
+  settingsRateLimit: accountMutationRateLimit,
+  contentRateLimit: ttsSpeakRateLimit,
+  lookupRateLimit: expensiveOperationRateLimit,
+  downloadRateLimit: ttsDownloadRateLimit,
+  apiError,
+  voice: {
+    channelForUser(userId) {
+      const channelId = getVoicePresenceForUser(userId)?.voiceChannelId;
+      return Number.isInteger(channelId) ? channelId : null;
+    },
+    socketIdsIn(channelId) {
+      const ids = [];
+      for (const [socketId, presence] of socketPresence.entries()) {
+        if (Number(presence.voiceChannelId) === Number(channelId) && presence.voiceChannelId != null) ids.push(socketId);
+      }
+      return ids;
+    },
+    socketIdsForUser(userId) {
+      const ids = [];
+      for (const [socketId, presence] of socketPresence.entries()) {
+        if (Number(presence.userId) === Number(userId)) ids.push(socketId);
+      }
+      return ids;
+    },
+    displayName(user) {
+      const row = db.prepare('SELECT display_name, username FROM users WHERE id = ?').get(user.id);
+      return row?.display_name || row?.username || user.username;
+    },
+  },
+  log: (...parts) => console.warn(`[tts] ${parts.filter((part) => part != null && part !== '').join(': ')}`),
 });
 
 registerCalendarRoutes({
