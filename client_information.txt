@@ -138,7 +138,9 @@ independent review justify that claim.
 - Deleting an encrypted text feed now works instead of failing on the server.
 - Server owners can now organize the channel list with categories: right-click
   the list to create one, right-click a category to rename or delete it, and
-  drag channels, categories and the calendar to reorder them. Deleting a
+  drag channels, categories and the calendar to reorder them. Drop onto the
+  top half of a channel or category to place it above, or the bottom half to
+  place it below; a line shows where it will land. Deleting a
   category keeps its channels. Anyone can click a category name to collapse
   it. Existing servers start with "Text Feeds" and "Voice Decks" categories.
   The server needs the current Yappa backend for this.

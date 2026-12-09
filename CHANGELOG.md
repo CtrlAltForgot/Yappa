@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Reordering the channel list is less fiddly: drop anywhere on a channel or
+  category, the top half places it above and the bottom half below, with the
+  insertion line drawn on that edge.
 - Server updates from the client refuse to install a release older than the
   code the server already runs, restart the proxy after swapping the backend
   (the server stayed unreachable after the first update), and the Server

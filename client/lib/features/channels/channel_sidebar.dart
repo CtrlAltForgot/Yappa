@@ -1289,41 +1289,59 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
   }
 
   /// Wraps a sidebar entry so the owner can drag it, and so other entries
-  /// can be dropped above it.
+  /// and categories can be dropped anywhere on it: over the top half to go
+  /// above it, over the bottom half to go below it.
   Widget _draggableEntry({
     required String dragKey,
     required String label,
     required IconData icon,
     required Widget child,
-    required bool Function(String key) accepts,
-    required void Function(String key) onDrop,
+    required void Function(String key, bool after) onDrop,
   }) {
     if (!_canRearrange) return child;
-    return DragTarget<String>(
-      onWillAcceptWithDetails: (details) =>
-          details.data != dragKey && accepts(details.data),
-      onAcceptWithDetails: (details) => onDrop(details.data),
-      builder: (context, candidates, rejected) {
-        return Stack(
-          children: [
-            Draggable<String>(
-              data: dragKey,
-              axis: Axis.vertical,
-              feedback: _DragFeedback(label: label, icon: icon),
-              childWhenDragging: Opacity(opacity: 0.35, child: child),
-              child: child,
-            ),
-            if (candidates.isNotEmpty)
-              const Positioned(
-                left: 16,
-                right: 16,
-                top: 0,
-                child: _DropIndicator(),
-              ),
-          ],
-        );
-      },
+    return _DropZone(
+      dragKey: dragKey,
+      onDrop: onDrop,
+      child: Draggable<String>(
+        data: dragKey,
+        axis: Axis.vertical,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: Transform.translate(
+          offset: const Offset(-28, -20),
+          child: _DragFeedback(label: label, icon: icon),
+        ),
+        childWhenDragging: Opacity(opacity: 0.35, child: child),
+        child: child,
+      ),
     );
+  }
+
+  /// Where a category dropped on an entry of section [sectionIndex] goes:
+  /// right after that section's category (first, for the entries above
+  /// every category).
+  void _dropCategoryAfterSection(String dragged, int sectionIndex) {
+    final categoryId = dragged.substring('category:'.length);
+    final sections = _layout.sections;
+    if (sectionIndex == 0) {
+      final firstOther = sections
+          .skip(1)
+          .map((s) => s.category?.id)
+          .firstWhere(
+            (id) => id != null && id != categoryId,
+            orElse: () => null,
+          );
+      _dropCategory(categoryId, firstOther);
+      return;
+    }
+    String? beforeId;
+    for (final section in sections.skip(sectionIndex + 1)) {
+      final id = section.category?.id;
+      if (id != null && id != categoryId) {
+        beforeId = id;
+        break;
+      }
+    }
+    _dropCategory(categoryId, beforeId);
   }
 
   /// A thin drop zone at the end of a section, for dropping an entry last.
@@ -1389,20 +1407,26 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                   label: category.name,
                   icon: Icons.folder_rounded,
                   child: header,
-                  accepts: (_) => true,
-                  onDrop: (dragged) {
+                  onDrop: (dragged, after) {
                     if (dragged.startsWith('category:')) {
-                      _dropCategory(
-                        dragged.substring('category:'.length),
-                        category.id,
-                      );
-                    } else {
-                      // Dropping on a heading puts the entry first in it.
+                      if (after) {
+                        _dropCategoryAfterSection(dragged, sectionIndex);
+                      } else {
+                        _dropCategory(
+                          dragged.substring('category:'.length),
+                          category.id,
+                        );
+                      }
+                    } else if (after) {
+                      // Below a heading: first in that category.
                       _dropItem(
                         dragged,
                         sectionIndex,
                         visible.isEmpty ? null : visible.first.key,
                       );
+                    } else {
+                      // Above a heading: last in the group before it.
+                      _dropItem(dragged, sectionIndex - 1, null);
                     }
                   },
                 ),
@@ -1411,7 +1435,11 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
         widgets.add(const SizedBox(height: 8));
       }
 
-      for (final item in visible) {
+      for (var position = 0; position < visible.length; position++) {
+        final item = visible[position];
+        final nextKey = position + 1 < visible.length
+            ? visible[position + 1].key
+            : null;
         final isSelectedChannel =
             item is SidebarChannelItem &&
             selectedApp == null &&
@@ -1492,8 +1520,13 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
               label: label,
               icon: icon,
               child: tile,
-              accepts: (dragged) => !dragged.startsWith('category:'),
-              onDrop: (dragged) => _dropItem(dragged, sectionIndex, item.key),
+              onDrop: (dragged, after) {
+                if (dragged.startsWith('category:')) {
+                  _dropCategoryAfterSection(dragged, sectionIndex);
+                } else {
+                  _dropItem(dragged, sectionIndex, after ? nextKey : item.key);
+                }
+              },
             ),
           ),
         );
@@ -1864,6 +1897,67 @@ class _AppTileState extends State<_AppTile> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Accepts a dragged sidebar entry anywhere over [child] and remembers
+/// whether the pointer is over its top or bottom half, drawing the insertion
+/// line on that edge.
+class _DropZone extends StatefulWidget {
+  final String dragKey;
+  final void Function(String key, bool after) onDrop;
+  final Widget child;
+
+  const _DropZone({
+    required this.dragKey,
+    required this.onDrop,
+    required this.child,
+  });
+
+  @override
+  State<_DropZone> createState() => _DropZoneState();
+}
+
+class _DropZoneState extends State<_DropZone> {
+  bool _after = false;
+
+  bool _isLowerHalf(Offset globalPointer) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    return box.globalToLocal(globalPointer).dy > box.size.height / 2;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) {
+        if (details.data == widget.dragKey) return false;
+        _after = _isLowerHalf(details.offset);
+        return true;
+      },
+      onMove: (details) {
+        final after = _isLowerHalf(details.offset);
+        if (after != _after) setState(() => _after = after);
+      },
+      onAcceptWithDetails: (details) =>
+          widget.onDrop(details.data, _isLowerHalf(details.offset)),
+      builder: (context, candidates, rejected) {
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            widget.child,
+            if (candidates.isNotEmpty)
+              Positioned(
+                left: 16,
+                right: 16,
+                top: _after ? null : -1,
+                bottom: _after ? -1 : null,
+                child: const _DropIndicator(),
+              ),
+          ],
+        );
+      },
     );
   }
 }
