@@ -1060,7 +1060,13 @@ Current shared-music state (DJ app, schema 15, 2026-12-09; design in
   logged because media URLs carry signed credentials. Cover art is fetched by
   the backend only from the matcher's image-host allowlist, with redirects
   refused, `image/jpeg|png|webp` only and a 2 MB cap, so clients never contact
-  providers directly. Song and cover-art downloads have their own per-account
+  providers directly. For songs without an album cover the backend asks
+  Apple's iTunes Search API and Deezer's public API (fixed hosts, HTTPS,
+  no redirects, spaced requests, 2 MB cap, no account or key), sending only
+  the song's ISRC or its artist and title; those services therefore see
+  the server's address and which songs it plays, as YouTube already does.
+  Their image hosts (`*.mzstatic.com`, `*.dzcdn.net`) joined the cover
+  allowlist. Song and cover-art downloads have their own per-account
   limit (checked after authentication). Owner-only playback controls (pause,
   seek, back) sit beside the existing owner-only stop and reorder routes.
   Search and queue requests share the expensive-operation

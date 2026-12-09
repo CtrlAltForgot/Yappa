@@ -16,6 +16,9 @@
 //   unless the Spotify title asks for them, and an explicit Spotify track only
 //   accepts a candidate whose metadata marks it explicit.
 // * A plain text search plays YouTube's top result, as in Synopti.
+// * When Synopti's rules refuse everything, progressively looser tiers
+//   (close, loose, best effort) and a second round of searches keep the room
+//   playing: a song is only skipped when no upload resembles it at all.
 //
 // Everything that reaches the network is passed in as a provider so the
 // matching itself is pure and testable. Providers live in dj-sources.js.
@@ -70,25 +73,57 @@ function matchError(message, code = 'dj_request_invalid') {
   return error;
 }
 
+// Cover art hosts the backend will fetch on a client's behalf: Spotify,
+// YouTube, YouTube Music, SoundCloud, and the two lookup services used when
+// the source has no album cover (Apple's iTunes Search and Deezer).
 function safeArtwork(value) {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' &&
-      (['i.scdn.co', 'image-cdn-ak.spotifycdn.com', 'i.ytimg.com', 'img.youtube.com', 'lh3.googleusercontent.com'].includes(url.hostname) ||
-        url.hostname.endsWith('.sndcdn.com') || url.hostname.endsWith('.ytimg.com'))
-      ? url.toString()
-      : null;
+    const host = url.hostname;
+    const allowed = url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+      (['i.scdn.co', 'i.ytimg.com', 'img.youtube.com', 'lh3.googleusercontent.com'].includes(host) ||
+        ['.spotifycdn.com', '.sndcdn.com', '.ytimg.com', '.mzstatic.com', '.dzcdn.net'].some((suffix) => host.endsWith(suffix)));
+    if (!allowed) return null;
+    // YouTube Music hands out 60 or 120 pixel covers; the same address serves
+    // any size.
+    if (host === 'lh3.googleusercontent.com') {
+      url.pathname = url.pathname.replace(/=w\d+-h\d+(?=-|$)/, '=w544-h544');
+    }
+    return url.toString();
   } catch {
     return null;
   }
 }
 
+// A video thumbnail is a frame of the upload, not the album cover, so a real
+// cover replaces it whenever one can be found.
+function isVideoThumbnail(value) {
+  try {
+    const host = new URL(value).hostname;
+    return host === 'img.youtube.com' || host === 'i.ytimg.com' || host.endsWith('.ytimg.com');
+  } catch {
+    return false;
+  }
+}
+
+function largestImage(list) {
+  if (!Array.isArray(list)) return null;
+  const size = (x) => Number(x?.width ?? x?.maxWidth ?? x?.height ?? x?.maxHeight) || 0;
+  return [...list].filter((x) => x?.url).sort((a, b) => size(b) - size(a))[0]?.url || null;
+}
+
 function spotifyArtwork(track, root) {
+  // A playlist's own picture is not the cover of the songs in it.
+  const rootIsPlaylist = root && root !== track && (root.type === 'playlist' || /playlist/i.test(String(root.uri || '')));
   const sources = [
-    track?.image, track?.thumbnail, track?.coverArt?.sources?.at?.(-1)?.url,
-    track?.album?.images?.[0]?.url, track?.album?.image,
-    track?.albumOfTrack?.coverArt?.sources?.at?.(-1)?.url,
-    root?.image, root?.coverArt?.sources?.at?.(-1)?.url,
+    track?.image, track?.thumbnail, largestImage(track?.coverArt?.sources),
+    largestImage(track?.visualIdentity?.image), largestImage(track?.images),
+    largestImage(track?.album?.images), track?.album?.image,
+    largestImage(track?.albumOfTrack?.coverArt?.sources),
+    ...(rootIsPlaylist ? [] : [
+      root?.image, largestImage(root?.coverArt?.sources),
+      largestImage(root?.visualIdentity?.image), largestImage(root?.images),
+    ]),
   ];
   return sources.map(safeArtwork).find(Boolean) || null;
 }
@@ -245,6 +280,18 @@ async function searchCatalog(query, { metadata, searchMusic, limit = 12 }) {
 // Every acceptable YouTube upload for a queued track, best first. The caller
 // tries them in order and plays the first one it can fetch, which is what
 // Synopti's playable() does with stream URLs.
+//
+// Tiers, each only adding uploads the ones before it did not take:
+//   strict       Synopti's rules (scoreSpotifyCandidate).
+//   close        same version, most of the title, close length, the artist
+//                unless the length is within 8 s.
+//   loose        same version (an unlabelled radio edit or clean cut counts),
+//                half the title, any credited artist, length within 35%.
+//   best-effort  the same song in another cut (live, acoustic, clean) rather
+//                than nothing. Never a cover, remix, instrumental or a
+//                sped-up/slowed edit.
+// When strict and close find nothing, a second round of searches (shorter
+// title, "artist - title", lyrics/audio uploads, the bare ISRC) runs first.
 async function matchCandidates(track, { metadata, searchMusic }) {
   if (track.url) {
     const parsed = parseMusicInput(track.url);
@@ -260,105 +307,282 @@ async function matchCandidates(track, { metadata, searchMusic }) {
   const queries = track.spotifyExplicit === true
     ? [...(isrc ? [`${baseQuery} ${isrc}`] : []), `${baseQuery} explicit`, `${baseQuery} uncensored`, baseQuery]
     : [...(isrc ? [`${baseQuery} ${isrc}`] : []), `${baseQuery} official audio`, baseQuery];
-  const uniqueQueries = [...new Set(queries)];
   const candidates = new Map();
   const isrcSearchIds = new Set();
+  const asked = new Set();
   // Gather the full result set before choosing. Returning the first playable
   // ISRC-query result let a clean or radio cut win before the explicit search
   // had even run; search provenance alone does not identify the audio.
-  const [musicResults, searchResults] = await Promise.all([
-    Promise.resolve().then(() => searchMusic(baseQuery)).catch(() => []),
-    Promise.all(uniqueQueries.map(async (query) => {
-      try {
-        return { query, data: await metadata(`ytsearch20:${query}`, true) };
-      } catch {
-        return { query, data: null };
-      }
-    })),
-  ]);
-  for (const { query, data } of searchResults) {
-    for (const candidate of data?.entries || []) {
-      if (candidate?.id && !candidate.is_live) {
-        candidates.set(candidate.id, candidate);
-        if (isrc && query.toUpperCase().includes(isrc)) isrcSearchIds.add(candidate.id);
+  const gather = async (musicQueries, videoQueries) => {
+    const fresh = (list, kind) => [...new Set(list.map((q) => q.replace(/\s+/g, ' ').trim()).filter(Boolean))]
+      .filter((q) => !asked.has(`${kind}:${q.toLowerCase()}`) && asked.add(`${kind}:${q.toLowerCase()}`));
+    const [musicResults, searchResults] = await Promise.all([
+      Promise.all(fresh(musicQueries, 'm').map((query) => Promise.resolve().then(() => searchMusic(query)).catch(() => []))),
+      Promise.all(fresh(videoQueries, 'v').map(async (query) => {
+        try {
+          return { query, data: await metadata(`ytsearch20:${query}`, true) };
+        } catch {
+          return { query, data: null };
+        }
+      })),
+    ]);
+    for (const { query, data } of searchResults) {
+      for (const candidate of data?.entries || []) {
+        if (candidate?.id && /^[\w-]{11}$/.test(candidate.id) && !candidate.is_live && candidate.live_status !== 'is_live') {
+          candidates.set(candidate.id, { ...candidates.get(candidate.id), ...candidate });
+          if (isrc && query.toUpperCase().includes(isrc)) isrcSearchIds.add(candidate.id);
+        }
       }
     }
-  }
-  // YouTube Music exposes an explicit flag for catalog songs. Attach it to the
-  // same video IDs from ordinary search, or admit a catalog result directly
-  // when ordinary search omitted it. This catches radio edits that carry no
-  // "Clean" label.
-  for (const row of musicResults || []) {
-    if (!row?.id || typeof row.explicit !== 'boolean') continue;
-    const catalogCandidate = { id: row.id, title: row.title, artists: row.artists, artist: row.artists?.join(', '), duration: Number(row.duration) || 0, thumbnail: row.thumbnail, ytmusicExplicit: row.explicit, ytmusicSearchMatch: true };
-    const existing = candidates.get(row.id);
-    candidates.set(row.id, existing ? { ...existing, ytmusicExplicit: row.explicit, ytmusicSearchMatch: true, ytmusicTitle: row.title } : catalogCandidate);
-  }
-  const ranked = [...candidates.values()].map((candidate) => {
-    const identified = { ...candidate, spotifyIsrcSearchMatch: isrcSearchIds.has(candidate.id) };
-    const match = scoreSpotifyCandidate(track, identified, spotifyTitle, spotifyArtists);
-    return match ? { ...match, candidate: identified } : null;
-  }).filter(Boolean).sort((a, b) => b.score - a.score);
-  const markedExplicit = track.spotifyExplicit === true
-    ? ranked.filter((x) => candidateEdit(x.candidate) === 'explicit')
-      .sort((a, b) => Number(b.candidate.ytmusicExplicit === true) - Number(a.candidate.ytmusicExplicit === true) || b.score - a.score)
-    : [];
-  const isrcMatched = ranked.filter((x) => x.candidate.spotifyIsrcSearchMatch);
-  const ordinary = ranked.filter((x) => !x.candidate.spotifyIsrcSearchMatch);
-  let ordered = track.spotifyExplicit === true ? markedExplicit : [...isrcMatched, ...ordinary];
-  let fallback = false;
+    // YouTube Music exposes an explicit flag for catalog songs. Attach it to
+    // the same video IDs from ordinary search, or admit a catalog result
+    // directly when ordinary search omitted it. This catches radio edits
+    // that carry no "Clean" label.
+    for (const row of musicResults.flat()) {
+      if (!row?.id || !/^[\w-]{11}$/.test(row.id) || row.available === false) continue;
+      const flags = {
+        ...(typeof row.explicit === 'boolean' ? { ytmusicExplicit: row.explicit } : {}),
+        ytmusicSearchMatch: true,
+        ytmusicTitle: row.title,
+        ...(row.thumbnail ? { ytmusicThumbnail: row.thumbnail } : {}),
+      };
+      const existing = candidates.get(row.id);
+      candidates.set(row.id, existing
+        ? { ...existing, ...flags }
+        : { id: row.id, title: row.title, artists: row.artists, artist: row.artists?.join(', '), duration: Number(row.duration) || 0, thumbnail: row.thumbnail, ...flags });
+    }
+  };
+  const strictAndClose = () => {
+    const pool = [...candidates.values()];
+    const ranked = pool.map((candidate) => {
+      // A catalog row without an explicit flag was never considered by
+      // Synopti; leave those to the looser tiers.
+      if (candidate.ytmusicSearchMatch && typeof candidate.ytmusicExplicit !== 'boolean' && !candidate.channel && !candidate.uploader) return null;
+      const identified = { ...candidate, spotifyIsrcSearchMatch: isrcSearchIds.has(candidate.id) };
+      const match = scoreSpotifyCandidate(track, identified, spotifyTitle, spotifyArtists);
+      return match ? { ...match, candidate: identified } : null;
+    }).filter(Boolean).sort((a, b) => b.score - a.score);
+    const markedExplicit = track.spotifyExplicit === true
+      ? ranked.filter((x) => candidateEdit(x.candidate) === 'explicit')
+        .sort((a, b) => Number(b.candidate.ytmusicExplicit === true) - Number(a.candidate.ytmusicExplicit === true) || b.score - a.score)
+      : [];
+    const isrcMatched = ranked.filter((x) => x.candidate.spotifyIsrcSearchMatch);
+    const ordinary = ranked.filter((x) => !x.candidate.spotifyIsrcSearchMatch);
+    const strict = track.spotifyExplicit === true ? markedExplicit : [...isrcMatched, ...ordinary];
+    return [
+      ...strict.map((m) => ({ ...m, tier: 'strict' })),
+      ...tierCandidates(track, pool, spotifyTitle, spotifyArtists, 'close'),
+    ];
+  };
+
+  await gather([baseQuery], queries);
+  let ordered = strictAndClose();
   if (!ordered.length) {
-    // Synopti's rules above refuse anything they cannot prove. For a room
-    // that should keep playing, fall back to the closest same-version upload:
-    // most title words, a close length, and the artist where it is known.
-    ordered = lenientCandidates(track, [...candidates.values()], spotifyTitle, spotifyArtists);
-    fallback = ordered.length > 0;
+    const core = coreTitle(spotifyTitle);
+    const primary = artistNames(spotifyArtists)[0] || '';
+    await gather(
+      [`${core} ${primary}`, `${primary} ${core}`],
+      [`${primary} - ${core}`, `${core} ${primary} lyrics`, `${core} ${primary} audio`, ...(isrc ? [`"${isrc}"`] : [])],
+    );
+    ordered = strictAndClose();
   }
-  return ordered.map((m) => {
+  const pool = [...candidates.values()];
+  ordered.push(
+    ...tierCandidates(track, pool, spotifyTitle, spotifyArtists, 'loose'),
+    ...tierCandidates(track, pool, spotifyTitle, spotifyArtists, 'best-effort'),
+  );
+  const seen = new Set();
+  return ordered.filter((m) => !seen.has(m.candidate.id) && seen.add(m.candidate.id)).map((m) => {
     const source = youtubeTrack(m.candidate);
+    const catalogArtwork = safeArtwork(m.candidate.ytmusicThumbnail);
     return {
       url: source.url,
       title: spotifyTitle,
       artist: spotifyArtists.join(', '),
       duration: source.duration,
-      artwork: track.artwork || source.artwork || null,
+      artwork: track.artwork || catalogArtwork || source.artwork || null,
+      // Kept apart so the caller can prefer an album cover over a video frame.
+      catalogArtwork: catalogArtwork || null,
+      videoArtwork: source.artwork && isVideoThumbnail(source.artwork) ? source.artwork : null,
       matchedTitle: cleanText(m.candidate.title),
-      match: { score: Number(m.score.toFixed(3)), isrcSearch: m.candidate.spotifyIsrcSearchMatch === true, ytmusicExplicit: m.candidate.ytmusicExplicit === true, fallback },
+      match: {
+        score: Number(m.score.toFixed(3)),
+        isrcSearch: isrcSearchIds.has(m.candidate.id),
+        ytmusicExplicit: m.candidate.ytmusicExplicit === true,
+        tier: m.tier,
+        fallback: m.tier !== 'strict',
+      },
     };
   });
 }
 
-// Looser second pass, used only when nothing passes Synopti's rules. Still
-// refuses other versions (remix, live, sped up...) and lengths that are far
-// off, and needs most of the title. The artist may be missing from the
-// upload if the length is very close.
-function lenientCandidates(track, candidates, spotifyTitle, spotifyArtists) {
-  const titleWords = contentWords(coreSpotifyTitle(spotifyTitle || String(track.title || '')));
-  if (!titleWords.length) return [];
+// A stored YouTube or SoundCloud link can stop working (removed, private,
+// blocked for the server's country). Rather than skip the song, look for the
+// same recording elsewhere, working out the artist and title from what was
+// stored.
+async function alternativeCandidates(track, providers) {
+  const song = guessSong(track);
+  if (!song) return [];
+  const original = track.url ? parseMusicInput(track.url).url : null;
+  const found = await matchCandidates({
+    title: song.title,
+    spotifyTitle: song.title,
+    spotifyArtists: song.artists,
+    duration: Number(track.duration) || 0,
+    artwork: track.artwork && !isVideoThumbnail(track.artwork) ? track.artwork : null,
+  }, providers);
+  return found.filter((c) => c.url !== original).map((c) => ({ ...c, title: track.title, artist: track.artist || c.artist, match: { ...c.match, replacement: true } }));
+}
+
+// The song a stored track most likely is: Spotify's own names when present,
+// otherwise the artist and title read from a video title such as
+// "Artist - Title (Official Video)".
+function guessSong(track) {
+  if (track?.spotifyTitle && track.spotifyArtists?.length) {
+    return {
+      title: track.spotifyTitle,
+      artists: track.spotifyArtists,
+      isrc: spotifyRecordingId({ isrc: track.spotifyIsrc }),
+      explicit: typeof track.spotifyExplicit === 'boolean' ? track.spotifyExplicit : null,
+      duration: Number(track.duration) || 0,
+      exact: true,
+    };
+  }
+  let title = String(track?.title || '')
+    .replace(/\s*[([][^)\]]*\b(?:official|video|audio|lyrics?|visuali[sz]er|explicit|hd|hq|4k|mv|full album|out now)\b[^)\]]*[)\]]/gi, ' ')
+    .replace(/\s*[|｜].*$/, ' ')
+    .replace(/\s+/g, ' ').trim();
+  let artist = String(track?.artist || '').replace(/\s+-\s+Topic$/i, '').replace(/\s*VEVO$/i, '').replace(/\s+official$/i, '').trim();
+  const split = title.match(/^(.{1,80}?)\s+[-–—]\s+(.+)$/);
+  if (split && !/^\d+$/.test(split[1])) {
+    artist = split[1].trim();
+    title = split[2].replace(/^["“](.+)["”]$/, '$1').trim();
+  }
+  if (!title || !artist) return null;
+  return { title, artists: artistNames(artist.replace(/\s+(?:x|feat\.?|ft\.?|featuring)\s+/gi, ', ')), isrc: null, explicit: null, duration: Number(track?.duration) || 0, exact: false };
+}
+
+const SOFT_VARIANTS = new Set(['radio-edit', 'clean-edit', 'extended']);
+const OTHER_SONG_VARIANTS = new Set(['remix', 'cover', 'instrumental', 'speed-up', 'slow-down', 'bass-boost', 'reverb']);
+
+// The song's own name: featured credits and release notes ("2011 Remaster",
+// "Album Version", "From the Motion Picture...") are dropped, because uploads
+// rarely repeat them.
+function coreTitle(value = '') {
+  const notes = 'remaster(?:ed)?|bonus track|album version|single version|original mix|original version|deluxe|mono|stereo|explicit|soundtrack|motion picture';
+  const core = coreSpotifyTitle(value)
+    .replace(/\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]/gi, ' ')
+    .replace(/\s*[([]\s*from\s[^)\]]*[)\]]/gi, ' ')
+    .replace(new RegExp(`\\s*[([][^)\\]]*\\b(?:${notes})\\b[^)\\]]*[)\\]]`, 'gi'), ' ')
+    .replace(new RegExp(`\\s+[-–—]\\s+(?:(?:[^-–—]*\\b(?:${notes})\\b)|from\\s|feat\\.?\\s|ft\\.?\\s|featuring\\s|with\\s).*$`, 'i'), ' ')
+    .replace(/\s+(?:feat\.?|ft\.?|featuring)\s.*$/i, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return core || String(value).trim();
+}
+
+// Title words with censoring kept ("f**kin") so they can be compared with an
+// uncensored spelling.
+function titleWords(value) {
+  const words = (String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().match(/[\p{L}\p{N}*]+/gu) || [])
+    .filter((word) => /[\p{L}\p{N}]/u.test(word))
+    .map((word) => (['feat', 'ft', 'featuring'].includes(word) ? 'featuring' : word));
+  const content = words.filter((word) => !genericWords.has(word));
+  return content.length ? content : words;
+}
+
+function sameWord(a, b) {
+  if (a === b || adjacentTransposition(a, b)) return true;
+  const stem = (word) => word.replace(/ing$/, 'in').replace(/(.{3,})s$/, '$1');
+  if (!a.includes('*') && !b.includes('*')) return stem(a) === stem(b);
+  const squash = (word) => word.replace(/\*+/g, '*');
+  if (a.includes('*') && b.includes('*')) return squash(a) === squash(b);
+  const [masked, plain] = a.includes('*') ? [a, b] : [b, a];
+  const pattern = squash(masked).split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\p{L}\\p{N}]{1,6}');
+  return new RegExp(`^${pattern}g?$`, 'u').test(plain) || new RegExp(`^${pattern}$`, 'u').test(stem(plain));
+}
+
+// How much of the expected title the candidate's titles contain, 0 to 1.
+function titleCoverage(expectedTitle, candidateTitles) {
+  const expected = titleWords(coreTitle(expectedTitle));
+  if (!expected.length) return 0;
+  const found = titleWords([candidateTitles].flat().filter(Boolean).join(' '));
+  return expected.filter((word) => found.some((actual) => sameWord(word, actual))).length / expected.length;
+}
+
+// Whether any of the names is credited in the text. "A$AP" also matches
+// "ASAP", and "The Weeknd" matches "Weeknd".
+function creditsArtist(names, text) {
+  const source = String(text || '');
+  const haystacks = [compact(source), compact(source.replace(/\$/g, 's'))];
+  const words = new Set([...contentWords(source), ...contentWords(source.replace(/\$/g, 's'))]);
+  return names.some((name) => {
+    const spellings = new Set([name, name.replace(/\$/g, 's'), name.replace(/^the\s+/i, ''), name.replace(/\s*&\s*/g, ' and ')]);
+    return [...spellings].some((spelling) => {
+      const squashed = compact(spelling);
+      // Run-together channel names ("ASAPROCKYUPTOWN"); short names must match
+      // as whole words so "Drake" is not found in "Drakeo".
+      if (squashed.length >= 6 && haystacks.some((h) => h.includes(squashed))) return true;
+      const parts = contentWords(spelling);
+      if (!parts.length) return false;
+      const hits = parts.filter((word) => words.has(word)).length;
+      return parts.length === 1 ? hits === 1 : hits / parts.length >= 0.5 && hits >= Math.min(2, parts.length);
+    });
+  });
+}
+
+function variantGap(candidateTitles, expectedTitle) {
+  const found = new Set(candidateTitles.flatMap((title) => [...variantSet(title)]));
+  const expected = variantSet(expectedTitle);
+  return {
+    extra: [...found].filter((name) => !expected.has(name)),
+    missing: [...expected].filter((name) => !found.has(name)),
+  };
+}
+
+// The looser tiers, used after Synopti's rules. See matchCandidates.
+function tierCandidates(track, candidates, spotifyTitle, spotifyArtists, tier) {
+  const expectedTitle = spotifyTitle || String(track.title || '');
+  if (!titleWords(coreTitle(expectedTitle)).length) return [];
   const expected = Number(track.duration) || 0;
-  const primary = artistNames(spotifyArtists)[0] || '';
-  const artistWords = contentWords(primary);
-  const artistCompact = compact(primary);
+  const names = artistNames(spotifyArtists);
+  const credited = tier === 'close' ? names.slice(0, 1) : names;
   const out = [];
   for (const candidate of candidates) {
     const titles = [candidate.title, candidate.ytmusicTitle].filter(Boolean);
-    if (!titles.length || !titles.some((title) => isCleanMatch(title, spotifyTitle))) continue;
-    // Never swap an explicit song for a labelled clean edit.
-    if (track.spotifyExplicit === true && candidateEdit(candidate) === 'clean') continue;
-    const words = new Set(contentWords(titles.join(' ')));
-    const coverage = titleWords.filter((word) => titleWordMatches(word, words)).length / titleWords.length;
-    if (coverage < 0.6) continue;
+    if (!titles.length) continue;
+    const { extra, missing } = variantGap(titles, expectedTitle);
+    const edit = candidateEdit(candidate);
+    const explicitWanted = track.spotifyExplicit === true;
+    const coverage = titleCoverage(expectedTitle, titles);
     const length = Number(candidate.duration) || 0;
     const diff = expected && length ? Math.abs(length - expected) : null;
-    if (diff != null && diff > Math.max(20, expected * 0.15)) continue;
-    const publisher = [candidate.title, candidate.artist, candidate.artists, candidate.creator, candidate.channel, candidate.uploader].flat().filter(Boolean).join(' ');
-    const publisherWords = new Set(contentWords(publisher));
-    const artistHit = !primary || (artistCompact && compact(publisher).includes(artistCompact)) ||
-      (artistWords.length && artistWords.filter((word) => publisherWords.has(word)).length / artistWords.length >= 0.5);
-    if (!artistHit && !(diff != null && diff <= 8)) continue;
-    const durationScore = diff == null ? 0.4 : 1 - Math.min(1, diff / Math.max(20, expected * 0.15));
-    const score = coverage * 0.45 + (artistHit ? 0.3 : 0) + durationScore * 0.2 + (candidate.ytmusicSearchMatch ? 0.05 : 0);
-    out.push({ candidate: { ...candidate, spotifyIsrcSearchMatch: false }, score });
+    const closeLength = Math.max(20, expected * 0.15);
+    const publisher = [titles, candidate.artist, candidate.artists, candidate.creator, candidate.channel, candidate.uploader].flat().filter(Boolean).join(' ');
+    const artistHit = !credited.length || creditsArtist(credited, publisher);
+    if (tier === 'close') {
+      if (extra.length || missing.length) continue;
+      // Never swap an explicit song for a labelled clean edit.
+      if (explicitWanted && edit === 'clean') continue;
+      if (coverage < 0.6) continue;
+      if (diff != null && diff > closeLength) continue;
+      if (!artistHit && !(diff != null && diff <= 8)) continue;
+    } else if (tier === 'loose') {
+      if (extra.length || missing.some((name) => !SOFT_VARIANTS.has(name))) continue;
+      if (explicitWanted && edit === 'clean') continue;
+      if (coverage < 0.5) continue;
+      if (diff != null && diff > Math.max(45, expected * 0.35)) continue;
+      if (!artistHit && !(coverage === 1 && diff != null && diff <= 10)) continue;
+    } else {
+      if ([...extra, ...missing].some((name) => OTHER_SONG_VARIANTS.has(name))) continue;
+      if (coverage < 0.5) continue;
+      if (diff != null && (length < expected * 0.5 || length > expected * 2)) continue;
+      if (!artistHit && !(coverage === 1 && diff != null && diff <= closeLength)) continue;
+    }
+    const durationScore = diff == null ? 0.4 : 1 - Math.min(1, diff / closeLength);
+    const score = coverage * 0.45 + (artistHit && credited.length ? 0.3 : 0) + durationScore * 0.2 + (candidate.ytmusicSearchMatch ? 0.05 : 0) -
+      extra.length * 0.1 - missing.length * 0.05 +
+      (explicitWanted ? (edit === 'explicit' ? 0.05 : edit === 'clean' ? -0.15 : edit === 'non-explicit' ? -0.05 : 0) : 0);
+    out.push({ candidate, score, tier });
   }
   return out.sort((a, b) => b.score - a.score);
 }
@@ -478,7 +702,15 @@ function scoreSpotifyCandidate(track,candidate,spotifyTitle=track.spotifyTitle,s
 
 module.exports = {
   MAX_IMPORTED_TRACKS,
+  alternativeCandidates,
+  artistNames,
   candidateEdit,
+  coreTitle,
+  creditsArtist,
+  guessSong,
+  isVideoThumbnail,
+  titleCoverage,
+  variantGap,
   isCleanMatch,
   matchCandidates,
   parseMusicInput,

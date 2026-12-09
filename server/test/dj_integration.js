@@ -13,6 +13,7 @@ const express = require('express');
 const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
 const dj = require('../src/dj');
 const match = require('../src/dj-match');
+const artwork = require('../src/dj-artwork');
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yappa-dj-test-'));
 
@@ -68,7 +69,10 @@ async function checkSpotifyMatching() {
     metadata: async () => ({ entries }),
     searchMusic: async () => [],
   });
-  assert.deepEqual(candidates.map((c) => c.url), ['https://www.youtube.com/watch?v=aaaaaaaaaa2']);
+  // The strict match leads; the labelled clean cut is only a last resort
+  // behind it, and the slowed edit, wrong length and other song never appear.
+  assert.deepEqual(candidates.map((c) => c.url), ['https://www.youtube.com/watch?v=aaaaaaaaaa2', 'https://www.youtube.com/watch?v=aaaaaaaaaa5']);
+  assert.deepEqual(candidates.map((c) => c.match.tier), ['strict', 'best-effort']);
   assert.equal(candidates[0].title, 'Super Soakers');
   assert.equal(candidates[0].artist, 'Sauce Twinz');
 
@@ -78,7 +82,7 @@ async function checkSpotifyMatching() {
     metadata: async () => ({ entries }),
     searchMusic: async () => [{ id: 'aaaaaaaaaa2', title: 'Super Soakers', artists: ['Sauce Twinz'], duration: 225, explicit: true }],
   });
-  assert.deepEqual(explicit.map((c) => c.url), ['https://www.youtube.com/watch?v=aaaaaaaaaa2']);
+  assert.deepEqual(explicit.map((c) => [c.url.slice(-11), c.match.tier]), [['aaaaaaaaaa2', 'strict'], ['aaaaaaaaaa5', 'best-effort']]);
   // Nothing passes the strict rules: the lenient pass still finds the same
   // version, never the labelled clean edit, a remix or a far-off length.
   const loose = await match.matchCandidates({ ...track, spotifyExplicit: true }, {
@@ -86,7 +90,10 @@ async function checkSpotifyMatching() {
   });
   assert.equal(loose[0].url, 'https://www.youtube.com/watch?v=aaaaaaaaaa2');
   assert.equal(loose[0].match.fallback, true);
-  assert.ok(!loose.some((c) => /aaaaaaaaaa[135]/.test(c.url)));
+  assert.equal(loose[0].match.tier, 'close');
+  assert.ok(!loose.some((c) => /aaaaaaaaaa[13]/.test(c.url)));
+  assert.equal(loose.at(-1).url, 'https://www.youtube.com/watch?v=aaaaaaaaaa5');
+  assert.equal(loose.at(-1).match.tier, 'best-effort');
   const unattributed = await match.matchCandidates(
     { title: 'Xtal', spotifyTitle: 'Xtal', spotifyArtists: ['Aphex Twin'], spotifyExplicit: false, duration: 294 },
     {
@@ -119,6 +126,219 @@ async function checkSpotifyMatching() {
   assert.equal(resolved.tracks.length, 1);
   assert.equal(resolved.tracks[0].spotifyExplicit, true);
   assert.equal(resolved.tracks[0].duration, 200);
+}
+
+// Songs the stricter rules used to skip: censored titles, featured credits
+// in the Spotify title, release notes, differently spelled artists, and
+// uploads that only a second round of searches finds.
+async function checkHardMatches() {
+  const problems = {
+    title: "F**kin' Problems (feat. Drake, 2 Chainz & Kendrick Lamar)",
+    spotifyTitle: "F**kin' Problems (feat. Drake, 2 Chainz & Kendrick Lamar)",
+    spotifyArtists: ['A$AP Rocky', 'Drake', '2 Chainz', 'Kendrick Lamar'],
+    spotifyExplicit: true, duration: 234, source: 'Spotify match',
+  };
+  let found = await match.matchCandidates(problems, {
+    metadata: async () => ({ entries: [
+      { id: 'ccccccccc01', title: "ASAP Rocky - Fuckin' Problems ft. Drake", channel: 'ASAPROCKYUPTOWN', duration: 240 },
+      { id: 'ccccccccc02', title: "Fuckin' Problems (Karaoke Version)", channel: 'Karaoke Hits', duration: 234 },
+      { id: 'ccccccccc03', title: "A$AP Rocky - F**kin' Problems (Clean)", channel: 'Radio Edits', duration: 233 },
+    ] }),
+    searchMusic: async () => [],
+  });
+  assert.equal(found[0].url, 'https://www.youtube.com/watch?v=ccccccccc01');
+  assert.equal(found[0].match.tier, 'close');
+  assert.ok(!found.some((c) => c.url.endsWith('ccccccccc02')), 'a karaoke version is never a match');
+  assert.equal(found.at(-1).url, 'https://www.youtube.com/watch?v=ccccccccc03');
+
+  // A catalog song supplies the album cover even when the import had none.
+  found = await match.matchCandidates(problems, {
+    metadata: async () => ({ entries: [] }),
+    searchMusic: async () => [{
+      id: 'ccccccccc04', title: "F**kin' Problems (feat. Drake, 2 Chainz & Kendrick Lamar)", artists: ['A$AP Rocky'],
+      duration: 234, explicit: true, thumbnail: 'https://lh3.googleusercontent.com/cover=w120-h120-l90-rj',
+    }],
+  });
+  assert.equal(found[0].match.tier, 'strict');
+  assert.equal(found[0].catalogArtwork, 'https://lh3.googleusercontent.com/cover=w544-h544-l90-rj');
+  assert.equal(found[0].artwork, found[0].catalogArtwork);
+
+  // Nothing in the first searches: the second round asks differently.
+  const asked = [];
+  found = await match.matchCandidates({
+    title: 'Heroes - 2017 Remaster', spotifyTitle: 'Heroes - 2017 Remaster', spotifyArtists: ['David Bowie'],
+    spotifyExplicit: false, spotifyIsrc: 'USJT11700001', duration: 371,
+  }, {
+    metadata: async (target) => {
+      asked.push(target);
+      return target.includes('lyrics')
+        ? { entries: [{ id: 'ccccccccc05', title: 'David Bowie Heroes (lyrics)', channel: 'lyric vids', duration: 368 }] }
+        : { entries: [] };
+    },
+    searchMusic: async () => [],
+  });
+  assert.deepEqual(found.map((c) => c.url), ['https://www.youtube.com/watch?v=ccccccccc05']);
+  assert.ok(asked.includes('ytsearch20:David Bowie - Heroes'));
+  assert.ok(asked.includes('ytsearch20:"USJT11700001"'));
+
+  // Only a live recording exists: play it instead of skipping. A cover or a
+  // remix is still refused.
+  found = await match.matchCandidates({
+    title: 'Hallelujah', spotifyTitle: 'Hallelujah', spotifyArtists: ['Jeff Buckley'], spotifyExplicit: false, duration: 413,
+  }, {
+    metadata: async () => ({ entries: [
+      { id: 'ccccccccc06', title: 'Jeff Buckley - Hallelujah (Live in Chicago)', channel: 'Jeff Buckley', duration: 480 },
+      { id: 'ccccccccc07', title: 'Hallelujah (Jeff Buckley cover)', channel: 'Busker', duration: 410 },
+      { id: 'ccccccccc08', title: 'Jeff Buckley - Hallelujah (Club Remix)', channel: 'DJ', duration: 413 },
+    ] }),
+    searchMusic: async () => [],
+  });
+  assert.deepEqual(found.map((c) => [c.url.slice(-11), c.match.tier]), [['ccccccccc06', 'best-effort']]);
+
+  // A dead YouTube link is replaced by another upload of the same song.
+  const replacement = await match.alternativeCandidates(
+    { title: 'Rick Astley - Never Gonna Give You Up (Official Video)', artist: 'Rick Astley', url: 'https://www.youtube.com/watch?v=ccccccccc09', duration: 213 },
+    {
+      metadata: async () => ({ entries: [
+        { id: 'ccccccccc09', title: 'Rick Astley - Never Gonna Give You Up (Official Video)', channel: 'Rick Astley', duration: 213 },
+        { id: 'ccccccccc10', title: 'Never Gonna Give You Up', channel: 'Rick Astley - Topic', duration: 214 },
+      ] }),
+      searchMusic: async () => [],
+    },
+  );
+  assert.deepEqual(replacement.map((c) => c.url), ['https://www.youtube.com/watch?v=ccccccccc10']);
+  assert.equal(replacement[0].match.replacement, true);
+
+  assert.equal(match.coreTitle('Come Together - Remastered 2009'), 'Come Together');
+  assert.equal(match.coreTitle('Stereo Hearts (feat. Adam Levine)'), 'Stereo Hearts');
+  assert.equal(match.titleCoverage('N****s In Paris', ['Niggas in Paris']), 1);
+  assert.equal(match.creditsArtist(['Drake'], 'Drakeo the Ruler'), false);
+}
+
+// Album covers: what the sources give, and the lookup for the rest.
+async function checkArtwork() {
+  // Spotify's embed keeps a single track's cover under visualIdentity, on
+  // more than one image host; a playlist's own picture is not a song cover.
+  const single = match.spotifyTrackFrom({
+    name: 'One', artists: [{ name: 'Artist A' }], duration: 200000,
+    visualIdentity: { image: [
+      { url: 'https://image-cdn-fa.spotifycdn.com/image/small', maxWidth: 64 },
+      { url: 'https://image-cdn-fa.spotifycdn.com/image/large', maxWidth: 640 },
+    ] },
+  }, null, 'https://open.spotify.com/track/1UESI2oDxXpRuekc013MFU');
+  assert.equal(single.artwork, 'https://image-cdn-fa.spotifycdn.com/image/large');
+  const playlist = { type: 'playlist', coverArt: { sources: [{ url: 'https://i.scdn.co/image/playlist' }] } };
+  assert.equal(match.spotifyTrackFrom({ title: 'One', subtitle: 'Artist A' }, playlist, 'x').artwork, null);
+  const album = { type: 'album', coverArt: { sources: [{ url: 'https://i.scdn.co/image/album' }] } };
+  assert.equal(match.spotifyTrackFrom({ title: 'One', subtitle: 'Artist A' }, album, 'x').artwork, 'https://i.scdn.co/image/album');
+  assert.equal(match.safeArtwork('https://i.scdn.co.evil.example/x.jpg'), null);
+  assert.equal(match.safeArtwork('https://is1-ssl.mzstatic.com:8443/x.jpg'), null);
+
+  const song = { title: "F**kin' Problems (feat. Drake)", artists: ['A$AP Rocky', 'Drake'], isrc: 'USRC11201241', duration: 234, explicit: true, exact: true };
+  const itunes = { results: [
+    { trackName: "Fuckin' Problems (Karaoke Version)", artistName: 'ASAP Rocky Tribute', trackTimeMillis: 234000, artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/karaoke/100x100bb.jpg' },
+    { trackName: 'Problems', artistName: 'Someone Else', trackTimeMillis: 234000, artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/other/100x100bb.jpg' },
+    { trackName: "F**kin' Problems (feat. Drake, 2 Chainz & Kendrick Lamar)", artistName: 'A$AP Rocky', trackTimeMillis: 233900, trackExplicitness: 'explicit', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/right/100x100bb.jpg' },
+  ] };
+  const asked = [];
+  // The recording code answers first.
+  let art = await artwork.findArtwork(song, { fetchJson: async (url) => {
+    asked.push(url);
+    return { title: "F**kin' Problems", artist: { name: 'A$AP Rocky' }, album: { cover_xl: 'https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg' } };
+  } });
+  assert.deepEqual(asked, ['https://api.deezer.com/track/isrc:USRC11201241']);
+  assert.equal(art.source, 'deezer-isrc');
+  assert.equal(art.artwork, 'https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg');
+  // Unknown code: the title search picks the right release, at full size.
+  art = await artwork.findArtwork(song, { fetchJson: async (url) => (url.includes('itunes') ? itunes : null) });
+  assert.deepEqual(art, { artwork: 'https://is1-ssl.mzstatic.com/image/thumb/right/600x600bb.jpg', source: 'itunes', complete: true });
+  // Nothing agrees: no cover rather than a wrong one, and YouTube Music is asked last.
+  art = await artwork.findArtwork({ ...song, isrc: null }, {
+    fetchJson: async (url) => (url.includes('itunes') ? { results: itunes.results.slice(0, 2) } : { data: [] }),
+    searchMusic: async () => [{ id: 'ccccccccc11', title: "F**kin' Problems", artists: ['A$AP Rocky'], duration: 234, thumbnail: 'https://lh3.googleusercontent.com/ytm=w60-h60-l90-rj' }],
+  });
+  assert.equal(art.source, 'ytmusic');
+  assert.equal(art.artwork, 'https://lh3.googleusercontent.com/ytm=w544-h544-l90-rj');
+  art = await artwork.findArtwork({ ...song, isrc: null }, { fetchJson: async () => ({ results: [], data: [] }) });
+  assert.deepEqual(art, { artwork: null, source: null, complete: true });
+  // A failing service is reported, so the miss is not remembered.
+  art = await artwork.findArtwork(song, { fetchJson: async () => { throw new Error('down'); } });
+  assert.deepEqual(art, { artwork: null, source: null, complete: false });
+}
+
+// The room: covers reach listeners and history, stored songs without one
+// are filled in, and a dead link is replaced instead of skipped.
+async function checkRoomCovers() {
+  const db = createDb(path.join(testDir, 'covers.db'), { serverName: 'Covers', serverDescription: '' });
+  const root = path.join(testDir, 'covers');
+  const io = fakeIo();
+  const lookedUp = [];
+  const providers = {
+    ...fakeProviders(testDir),
+    metadata: async (target) => (target.startsWith('ytsearch20:')
+      ? { entries: [
+        { id: 'ddddddddd01', title: 'Artist A - First Song', channel: 'Artist A', duration: 200, thumbnails: [{ url: 'https://i.ytimg.com/vi/ddddddddd01/hq720.jpg' }] },
+        { id: 'ddddddddd02', title: 'Dead Song', channel: 'Band B - Topic', duration: 100 },
+      ] }
+      : { entries: [] }),
+    searchMusic: async () => [],
+    findArtwork: async (song) => {
+      lookedUp.push(song.title);
+      if (song.title === 'Down Song') return { artwork: null, source: null, complete: false };
+      if (song.title === 'No Cover Song') return { artwork: null, source: null, complete: true };
+      return { artwork: `https://is1-ssl.mzstatic.com/image/thumb/${encodeURIComponent(song.title)}/600x600bb.jpg`, source: 'itunes', complete: true };
+    },
+  };
+  try {
+    dj.readSettings(db);
+    db.prepare('UPDATE dj_settings SET enabled = 1 WHERE id = 1').run();
+    const runtime = new dj.DjRuntime({ db, io, cacheRoot: path.join(root, 'cache'), workRoot: path.join(root, 'work'), providers });
+    await runtime.checkTools();
+    const queue = db.prepare('INSERT INTO dj_queue (position, track_json, queued_by_user_id, created_at) VALUES (?, ?, NULL, ?)');
+    const spotify = (title, extra = {}) => ({ title, artist: 'Artist A', spotifyTitle: title, spotifyArtists: ['Artist A'], spotifyExplicit: false, duration: 200, source: 'Spotify match', ...extra });
+    const at = new Date().toISOString();
+    queue.run(1, JSON.stringify(spotify('First Song')), at);
+    // Stored with only a video thumbnail, and its link no longer plays.
+    queue.run(2, JSON.stringify({ title: 'Band B - Dead Song (Official Video)', artist: 'Band B', url: 'https://www.youtube.com/watch?v=broken00001', duration: 100, source: 'YouTube', artwork: 'https://i.ytimg.com/vi/broken00001/hq720.jpg' }), at);
+    queue.run(3, JSON.stringify(spotify('Own Cover Song', { artwork: 'https://i.scdn.co/image/own' })), at);
+    queue.run(4, JSON.stringify(spotify('No Cover Song')), at);
+    queue.run(5, JSON.stringify(spotify('Down Song')), at);
+
+    runtime.setListening('s1', 1, true);
+    await runtime.chain;
+    let state = runtime.snapshot();
+    assert.equal(state.current.title, 'First Song');
+    assert.equal(state.current.artwork, 'https://is1-ssl.mzstatic.com/image/thumb/First%20Song/600x600bb.jpg');
+    assert.equal(JSON.parse(db.prepare('SELECT track_json FROM dj_history ORDER BY id DESC LIMIT 1').get().track_json).artwork, state.current.artwork);
+
+    // The backfill covers the waiting songs; one with its own cover is left alone.
+    await runtime.backfillArt();
+    state = runtime.snapshot();
+    assert.deepEqual(state.queue.map((t) => t.artwork), [
+      'https://is1-ssl.mzstatic.com/image/thumb/Dead%20Song/600x600bb.jpg',
+      'https://i.scdn.co/image/own',
+      null,
+      null,
+    ]);
+    assert.ok(!lookedUp.includes('Own Cover Song'));
+    // "No cover exists" is remembered; a failed lookup is retried.
+    const before = lookedUp.length;
+    await runtime.backfillArt();
+    assert.deepEqual(lookedUp.slice(before), ['Down Song']);
+    if (runtime.artTimer) clearTimeout(runtime.artTimer);
+
+    // The dead link plays from the other upload of the same song.
+    await runtime.enqueueWork(() => runtime.advance('skipped'));
+    state = runtime.snapshot();
+    assert.equal(state.current.title, 'Band B - Dead Song (Official Video)');
+    assert.equal(state.current.matchedTitle, 'Dead Song');
+    assert.equal(state.current.artwork, 'https://is1-ssl.mzstatic.com/image/thumb/Dead%20Song/600x600bb.jpg');
+    assert.ok(providers.prepared.includes('https://www.youtube.com/watch?v=ddddddddd02'));
+    if (runtime.timer) clearTimeout(runtime.timer);
+    if (runtime.artTimer) clearTimeout(runtime.artTimer);
+  } finally {
+    db.close();
+  }
 }
 
 // ---- HTTP flow with fake providers ----
@@ -504,6 +724,9 @@ async function checkHttpFlow() {
     checkMigration();
     checkInputParsing();
     await checkSpotifyMatching();
+    await checkHardMatches();
+    await checkArtwork();
+    await checkRoomCovers();
     await checkHttpFlow();
     console.log('DJ integration checks passed.');
   } finally {

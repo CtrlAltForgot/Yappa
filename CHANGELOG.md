@@ -6,6 +6,20 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ (backend): far fewer skipped songs. After the strict rules, matching
+  now works down through looser tiers and a second round of searches, and
+  only skips a song when no upload resembles it. Censored titles
+  ("F**kin'"), featured credits and "Remastered" notes in Spotify titles,
+  and artist spellings such as "A$AP"/"ASAP" no longer block a match. A
+  live or clean cut plays when it is the only version there is; covers,
+  remixes, karaoke and sped-up edits are still refused. A saved YouTube
+  link that stopped working is replaced by another upload of the same song.
+- DJ (backend): album covers for every song they can be found for. Spotify
+  links now keep their cover (single-track links lost it), YouTube Music
+  covers are full size, and songs without a cover are looked up on Deezer
+  and Apple's catalog by recording code, artist and title, including songs
+  already in the queue, playlists and history. A cover is only used when
+  the artist and title agree.
 - DJ: the small player above the voice controls now has media controls.
   Everyone gets like, dislike and voteskip plus their own volume; people who
   run the room also get back, play/pause, next and a timeline they can drag

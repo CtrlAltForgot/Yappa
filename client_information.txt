@@ -25,6 +25,9 @@ independent review justify that claim.
   click. Paste a Spotify playlist link to import the whole thing, even
   thousands of songs, once your server owner has connected Spotify with the
   "Set up Spotify" guide in Server Admin > DJ. Your server needs the latest Yappa backend for this.
+  The DJ now finds far more songs instead of skipping them, and shows the
+  album cover for nearly every song, including ones already in your queue,
+  playlists and history (after your server owner updates the server).
 - Calendar events can now have a colour, pictures and files, and details
   with bold, italics and clickable links. Use the colour dots, the
   formatting buttons and Attach files when adding or editing an event.

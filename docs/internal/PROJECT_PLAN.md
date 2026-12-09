@@ -2646,7 +2646,7 @@ TeamSpeak-style file area per server, separate from chat attachments.
 ## DJ App
 
 Added 2026-12-09 (backend schema 15, `server/src/dj.js`, `dj-match.js`,
-`dj-sources.js`, `dj-ytmusic-search.py`; client `client/lib/data/dj_controller.dart`
+`dj-sources.js`, `dj-artwork.js`, `dj-ytmusic-search.py`; client `client/lib/data/dj_controller.dart`
 and `client/lib/features/dj/`). Details and operating notes:
 [DJ.md](DJ.md).
 

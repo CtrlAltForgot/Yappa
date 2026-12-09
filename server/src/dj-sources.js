@@ -144,6 +144,50 @@ async function searchMusic(query) {
   return promise;
 }
 
+// JSON from the two cover lookup services (dj-artwork.js). Requests to each
+// host are spaced out: Apple allows roughly 20 searches a minute per address.
+const JSON_HOSTS = Object.freeze({ 'itunes.apple.com': 3200, 'api.deezer.com': 250 });
+const jsonQueues = new Map();
+
+function fetchJson(target) {
+  const url = new URL(target);
+  const gap = JSON_HOSTS[url.hostname];
+  if (url.protocol !== 'https:' || url.port || gap == null) return Promise.reject(new Error('host_not_allowed'));
+  const queue = jsonQueues.get(url.hostname) || { tail: Promise.resolve(), waiting: 0 };
+  jsonQueues.set(url.hostname, queue);
+  if (queue.waiting >= 30) return Promise.reject(new Error('busy'));
+  queue.waiting += 1;
+  const result = queue.tail.then(async () => {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; music-cover-lookup)' },
+      signal: AbortSignal.timeout(8000),
+      redirect: 'error',
+    });
+    if (!res.ok) throw new Error(`lookup_http_${res.status}`);
+    const text = await res.text();
+    if (text.length > 2 * 1024 * 1024) throw new Error('lookup_too_large');
+    const data = JSON.parse(text);
+    // Deezer reports failures (rate limit, unknown ISRC) inside a 200 reply.
+    if (data?.error) {
+      if (Number(data.error.code) === 800) return null;
+      throw new Error('lookup_refused');
+    }
+    return data;
+  });
+  queue.tail = result.catch(() => {}).then(() => {
+    queue.waiting -= 1;
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, gap);
+      timer.unref?.();
+    });
+  });
+  return result;
+}
+
+function findArtwork(song) {
+  return require('./dj-artwork').findArtwork(song, { fetchJson, searchMusic });
+}
+
 let spotifyClient = null;
 function spotifyData(url) {
   if (!spotifyClient) {
@@ -244,6 +288,8 @@ async function prepareAudio(url, { cacheRoot, workRoot, key, maxSeconds }) {
 module.exports = {
   Limiter,
   MP3_BITRATE,
+  fetchJson,
+  findArtwork,
   metadata,
   prepareAudio,
   searchMusic,

@@ -10,6 +10,7 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
 | --- | --- |
 | `server/src/dj-match.js` | Song matching, ported from the Synopti bot (`DiscordVoiceBot/src/music.js` and `policy.js`). Pure: providers are passed in. |
 | `server/src/dj-sources.js` | Providers: yt-dlp metadata and download, ytmusicapi search, Spotify embed metadata, FFmpeg conversion, process limits. |
+| `server/src/dj-artwork.js` | Album cover lookup (Deezer by ISRC, iTunes Search, Deezer search, YouTube Music) for songs whose source gave none. Pure: `fetchJson` and `searchMusic` are passed in. |
 | `server/src/dj-ytmusic-search.py` | YouTube Music song search (unchanged from Synopti apart from the docstring). |
 | `server/src/dj.js` | Tables, settings, the room runtime (queue, preparation, timing, votes, listeners, cache), routes and the `dj:listen` socket handler. |
 | `client/lib/data/dj_controller.dart` | Room state, clock sync, song downloads and the local `audioplayers` player. Owned by `AppState.dj`. |
@@ -28,12 +29,10 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    the last 20 played), matches it if needed, and prepares it: yt-dlp
    `bestaudio`, FFmpeg to MP3 320 kbps 48 kHz stereo, ffprobe for the exact
    length. Up to five candidates are tried; a song that cannot be prepared is
-   skipped with a `dj:notice`. Matching runs Synopti's rules first; when
-   nothing passes, a lenient pass takes the closest same-version upload
-   (title coverage at least 60%, length within max(20 s, 15%), and the
-   artist unless the length is within 8 s; never another version label or a
-   labelled clean edit of an explicit song). Those candidates carry
-   `match.fallback`. After ten failures in a row the room pauses
+   skipped with a `dj:notice`. Matching is tiered (see "Matching tiers"
+   below) so a song is only skipped when no upload resembles it, and a
+   stored YouTube or SoundCloud link that no longer plays is replaced by
+   another upload of the same song. After ten failures in a row the room pauses
    for 15 seconds and then carries on with the rest of the queue, so a run of
    unmatched songs in a big import does not stop playback.
 3. The song starts at `now + 2 s`. `dj:state` gives `current.audioKey`,
@@ -47,6 +46,78 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    client compares the player's position and re-seeks past 600 ms of drift
    (at most every 3 s). The next two songs (`upNext`) are downloaded early,
    and the backend prepares them early too.
+
+## Matching tiers
+
+`matchCandidates` returns every acceptable upload, best first, and the room
+tries up to eight. Each tier only adds uploads the earlier ones did not
+take; `match.tier` names it and `match.fallback` is true for all but
+`strict`.
+
+| Tier | Accepts |
+| --- | --- |
+| `strict` | Synopti's rules, unchanged (`scoreSpotifyCandidate`). |
+| `close` | Same version labels, 60% of the title, length within max(20 s, 15%), and the first artist unless the length is within 8 s. Never a labelled clean edit of an explicit song. |
+| `loose` | No extra version label (an unlabelled radio edit, clean cut or extended cut counts), half the title, any credited artist (or the whole title and a length within 10 s), length within max(45 s, 35%). |
+| `best-effort` | The same song in another cut (live, acoustic, clean, radio edit) with half the title, a length between half and double, and an artist or close length. Never a cover, remix, karaoke, instrumental, sped-up, slowed, bass-boosted or reverb edit. |
+
+Titles are compared by the song's own name (`coreTitle`): featured credits
+("(feat. Drake, 2 Chainz & Kendrick Lamar)") and release notes ("2011
+Remaster", "Album Version", "From ...") are dropped, because uploads rarely
+repeat them. Censored words match their plain spelling ("F**kin'" and
+"Fuckin'"), "-in'" matches "-ing", and artists match across "$"/"S" ("A$AP"
+and "ASAP"), a leading "The", and run-together channel names.
+
+The first round of searches is Synopti's (YouTube Music for "title artists",
+YouTube for the ISRC, explicit/official-audio and plain queries). Only when
+`strict` and `close` find nothing, a second round runs: YouTube Music for
+the short title with the first artist, and YouTube for "artist - title",
+lyrics and audio uploads, and the bare ISRC.
+
+When every candidate for a stored link fails to download,
+`alternativeCandidates` reads the artist and title from the stored names
+("Artist - Title (Official Video)") and matches them the same way, leaving
+out the dead link. Those carry `match.replacement` and the client's
+"matched" title shows what is actually playing.
+
+The sandbox this was written in cannot reach YouTube, so the tiers are
+covered by fixtures in `server/test/dj_integration.js`, not by live
+results. `[dj]` log lines show lookup and download failures on a real
+server.
+
+## Album covers
+
+What a song shows, in order:
+
+1. The cover its source gave: Spotify's album image (the client import, or
+   the embed's `visualIdentity`/`coverArt`; a playlist's own picture is
+   never used for its songs), a YouTube Music catalog cover (asked for at
+   544 px), or SoundCloud's artwork.
+2. A cover found for it and kept in `dj_artwork` (keyed like the song's
+   queue identity). A YouTube Music catalog match supplies one directly.
+   Otherwise `dj-artwork.js` asks, in order: Deezer by ISRC, Apple's iTunes
+   Search, Deezer search, YouTube Music song search. A result is used only
+   when its title and artist agree with the song and it is not a karaoke,
+   cover or remix release, so a wrong cover is not shown.
+3. The video thumbnail it was stored with.
+
+A video thumbnail counts as "no cover": YouTube songs get the lookup too,
+with the artist and title read from the video title, and for those the
+length must agree as well.
+
+The lookup runs when a song is prepared (it holds the start for at most
+6 s; a later answer goes out in a new `dj:state`) and in a background
+backfill over the queue, the last 300 history rows and every playlist,
+400 songs a run, started 30 s after boot and after every queue or
+playlist addition. iTunes requests are spaced 3.2 s apart (Apple allows
+about 20 a minute), Deezer 250 ms. "Nothing found" is remembered for a
+week; a failed service is not remembered, and after five failures in a row
+the backfill waits ten minutes. Covers are applied when tracks are
+serialized, so queue, playlists, history and popular songs all show them
+without rewriting stored rows; new history rows store the cover.
+
+`dj_artwork` was added within schema 15 (`CREATE TABLE IF NOT EXISTS`); it
+is a cache and safe to empty.
 
 ## Owner controls
 
