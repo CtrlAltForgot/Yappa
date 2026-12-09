@@ -20,9 +20,11 @@ Server Updates** in the client, by hand with one click or automatically.
    request id, `manual` or `auto`, and a timestamp.
 2. Within a minute the helper's cron run sees the file, deletes it, and keeps
    only the id and mode. Any other content is ignored.
-3. The helper asks GitHub itself for the newest release of
-   `CtrlAltForgot/Yappa` (`releases?per_page=1`), requires a valid tag and the
-   release body's `Exact source commit`, confirms through `git/ref/tags/<tag>`
+3. The helper asks GitHub itself for the releases of `CtrlAltForgot/Yappa`
+   and picks the newest by version-sorting the tags (GitHub's list is not in
+   release order: it puts `.9` before `.10`), reads that release
+   (`releases/tags/<tag>`), requires the release body's
+   `Exact source commit`, confirms through `git/ref/tags/<tag>`
    that the tag points at that commit, and downloads the source tarball of that
    exact commit over HTTPS. If that commit is already installed it reports
    `up_to_date`.
@@ -101,4 +103,7 @@ helper against a stand-in deployment with stand-in `curl` and `docker`: a
 planted status symlink is not written through, a request that names another
 version is ignored, a release installs and refreshes the helper, an unchanged
 release reports up to date, a tag pointing at the wrong commit is refused, and
-an unhealthy release is rolled back. It has not yet run on the Unraid host.
+an unhealthy release is rolled back, with an older release listed first so the
+newest has to be picked by version. On 2026-12-09 the helper's release lookup
+was also run against live GitHub and chose `v0.1.0-dev.20261209.10` and its
+commit correctly. It has not yet run on the Unraid host.
