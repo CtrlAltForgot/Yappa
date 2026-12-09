@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
 import '../data/dj_controller.dart';
+import '../data/tts_controller.dart';
 import '../data/encrypted_attachment_failure.dart';
 import '../data/history_recovery_identity.dart';
 import '../data/history_recovery_channel_controller.dart';
@@ -93,6 +94,13 @@ class AppState extends ChangeNotifier {
 
   void _syncSingAlong() =>
       _singAlong.setActive(_voiceTransport.joined && dj.audible);
+
+  /// The selected server's text to speech and this device's speech player.
+  late final TtsController tts = TtsController(
+    api: _api,
+    currentVoiceChannelId: () => currentVoiceChannelIdForSelectedServer,
+    onPlayingChanged: (playing) => dj.setSpeechPlaying('tts', playing),
+  );
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -2166,6 +2174,7 @@ class AppState extends ChangeNotifier {
         _messagesByChannel[channel.id] = await encrypted.projectedMessages();
         _lastError = null;
         notifyListeners();
+        _speakSentMessage(channel, text);
         await _persist();
       } catch (error) {
         _lastError = error.toString();
@@ -2196,11 +2205,23 @@ class AppState extends ChangeNotifier {
       _upsertMessage(message);
       _lastError = null;
       notifyListeners();
+      _speakSentMessage(channel, text, hasImage: attachmentIds.isNotEmpty);
       await _persist();
     } catch (error) {
       _lastError = error.toString();
       notifyListeners();
     }
+  }
+
+  /// Has a message this person just sent in their voice channel's chat read
+  /// aloud to the call, when TTS is on for them.
+  void _speakSentMessage(
+    ChatChannel channel,
+    String text, {
+    bool hasImage = false,
+  }) {
+    if (channel.type != ChannelType.voice) return;
+    unawaited(tts.speak(text, channelId: channel.id, hasImage: hasImage));
   }
 
   Future<void> editMessage(ChatMessage target, String content) async {
@@ -2981,6 +3002,7 @@ class AppState extends ChangeNotifier {
     _singAlong.dispose();
     dj.removeListener(_handleDjChanged);
     dj.dispose();
+    tts.dispose();
     for (final runtime in _mlsRuntimesByServerId.values) {
       unawaited(runtime.close());
     }
@@ -4198,6 +4220,7 @@ class AppState extends ChangeNotifier {
         unawaited(refreshSelectedServerCalendar());
         unawaited(refreshSelectedServerFileLibrary());
         dj.handleConnected();
+        tts.handleConnected();
       },
       onMessagesCleared: (channelId, messageIds) {
         _applyClearedMessages(serverId, channelId, messageIds);
@@ -4232,6 +4255,22 @@ class AppState extends ChangeNotifier {
       onDjPlaylists: () {
         if (_activeServerId != serverId) return;
         dj.handlePlaylistsChanged();
+      },
+      onTtsSpeak: (clip) {
+        if (_activeServerId != serverId) return;
+        tts.handleSpeak(clip);
+      },
+      onTtsStop: (channelId) {
+        if (_activeServerId != serverId) return;
+        tts.handleStop(channelId);
+      },
+      onTtsChanged: () {
+        if (_activeServerId != serverId) return;
+        tts.handleChanged();
+      },
+      onTtsNotice: (message) {
+        if (_activeServerId != serverId) return;
+        tts.handleNotice(message);
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
       onSessionEnded: (reason, message) {
@@ -4272,6 +4311,7 @@ class AppState extends ChangeNotifier {
       token: token,
       emitListen: realtime.setDjListening,
     );
+    tts.attach(serverId: serverId, baseUrl: server.address, token: token);
     realtime.connect(
       server: server,
       token: token,
@@ -4299,6 +4339,7 @@ class AppState extends ChangeNotifier {
     _realtime?.dispose();
     _realtime = null;
     dj.detach();
+    tts.detach();
   }
 
   void _handleRealtimeUnavailable(String serverId) {
@@ -4461,6 +4502,10 @@ class AppState extends ChangeNotifier {
     required String? voiceChannelId,
     required DateTime? voiceJoinedAt,
   }) {
+    // Leaving a call (or moving to another) ends what TTS was reading.
+    if (voiceChannelId != currentVoiceChannelIdForSelectedServer) {
+      unawaited(tts.stopPlayback());
+    }
     final members = List<Member>.from(
       _membersByServer[serverId] ?? const <Member>[],
     );

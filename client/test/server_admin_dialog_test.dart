@@ -144,6 +144,7 @@ void main() {
       'Bans',
       'Calendar',
       'DJ',
+      'TTS',
     ]);
     expect(ServerAdminPage.values.map((p) => p.group).toSet().toList(), [
       'Server',

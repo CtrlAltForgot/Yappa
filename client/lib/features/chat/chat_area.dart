@@ -40,6 +40,8 @@ int voiceGridColumns(
 }
 
 class ChatArea extends StatefulWidget {
+  /// An extra control beside the message box (the TTS button in voice chat).
+  final Widget? composerAction;
   final ChatChannel channel;
   final List<ChatMessage> messages;
   final ValueChanged<String> onSend;
@@ -138,6 +140,7 @@ class ChatArea extends StatefulWidget {
     required this.channel,
     required this.messages,
     required this.onSend,
+    this.composerAction,
     this.onSendWithAttachments,
     this.onUploadAttachment,
     this.onSendEncryptedAttachment,
@@ -1316,6 +1319,7 @@ class _ChatAreaState extends State<ChatArea> {
         MessageInput(
           key: _messageInputKey,
           channel: widget.channel,
+          leadingAction: widget.composerAction,
           onSend: _handleLocalSend,
           onSendWithAttachments:
               widget.channel.encryptionMode == ChannelEncryptionMode.e2ee ||

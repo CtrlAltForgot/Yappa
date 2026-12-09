@@ -2738,3 +2738,44 @@ expectations must move together. If one of those is behind, the feature is not
 finished.
 
 [Project home](../../README.md) · [Documentation index](../README.md)
+
+## Text to Speech
+
+Added 2026-12-09 (backend schema 16, `server/src/tts.js`, `tts-text.js`,
+`tts-piper.js`, `tts-piper-worker.py`; client
+`client/lib/data/tts_controller.dart` and `client/lib/features/tts/`).
+Details and operating notes: [TTS.md](TTS.md).
+
+- What people type in a voice channel's chat while they are in that call is
+  read aloud to everyone in it. It replaces the Synopti Discord bot's TTS
+  for a group where one member has no microphone, and reads messages by
+  Synopti's rules (links, commands, shorthand, "Name says:" on a change of
+  speaker, 220-character chunks).
+- On by default with one built-in English voice. Server Admin > TTS (under
+  Apps) switches it on or off, sets whether names are announced, whether
+  members pick their own voice, the longest message, the default voice, the
+  voices installed (added from Piper's public voice library, switched on or
+  off, removed) and the people whose messages are not read.
+- Each member has a TTS button beside the voice chat message box: read my
+  messages on or off, my voice, TTS volume on this device, and "Don't play
+  TTS for me". The first two are stored on the server
+  (`tts_user_prefs`); the last two are local to the device.
+- Speech is made on the backend by Piper in a worker process that only
+  runs while TTS is in use. Each device in the call downloads the clip and
+  plays it itself; no bot joins the call and nothing is mixed into its
+  media. `TtsController.onPlayingChanged` is the hook for lowering DJ
+  music while speech plays.
+- Voice channel chats are end-to-end encrypted, so the text to read is
+  sent to the server in a separate request by the sender's own client. See
+  SECURITY_PLAN.md.
+- Backend image: the Dockerfile adds a `/opt/tts-tools` venv with pinned
+  `piper-tts` and the `en_US-lessac-medium` voice in `/opt/tts-voices`.
+  Server Updates rebuilds the image; `docker-compose.yml` is unchanged.
+  `GET /api/tts` reports `toolsReady: false` when the tools are missing.
+- Stage 2, not built: uploaded and recorded custom voices with a Voices app
+  tab (plan in TTS.md).
+- Verified by `server/test/tts_integration.js` and
+  `client/test/tts_test.dart`, plus a hand run of the real Piper library
+  with a stand-in model. A real voice on the Unraid server and two real
+  clients in one call have not been tried; not deployed to Unraid as of
+  2026-12-09.
