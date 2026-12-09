@@ -50,6 +50,25 @@ class _CachedAttachmentImageState extends State<_CachedAttachmentImage> {
   Future<Uint8List>? _future;
 
   @override
+  void initState() {
+    super.initState();
+    NetworkAssetRetry.signal.addListener(_onConnectionRestored);
+  }
+
+  @override
+  void dispose() {
+    NetworkAssetRetry.signal.removeListener(_onConnectionRestored);
+    super.dispose();
+  }
+
+  /// A failed download is dropped from the cache, so asking again after a
+  /// reconnect retries it; a picture that loaded returns the same future.
+  void _onConnectionRestored() {
+    if (!mounted) return;
+    setState(() => _future = _loadCached(context, widget.attachment));
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _future ??= _loadCached(context, widget.attachment);

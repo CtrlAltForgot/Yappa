@@ -14,8 +14,8 @@ WebRTC's audio processing module (APM) before Opus:
 4. High-pass filter (always requested; removes rumble below the voice).
 5. **Capture post-processing: Yappa's ML noise suppressor**, if noise
    suppression is High.
-6. Opus. Bitrate and DTX are not set here (LiveKit defaults until the
-   per-channel voice quality work lands); in-band FEC is on by WebRTC
+6. Opus. Bitrate and DTX come from the voice deck's quality settings
+   (`audioPublishOptionsFor` in `voice_transport_service.dart`); in-band FEC is on by WebRTC
    default, and RED is off because LiveKit disables it when media encryption
    is on.
 7. LiveKit frame encryption.

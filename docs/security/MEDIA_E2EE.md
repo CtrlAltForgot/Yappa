@@ -162,6 +162,28 @@ it grants no additional decryption privilege.
 The server may assign and broadcast membership sequence numbers, but it cannot
 choose room-key bytes.
 
+### Enhanced channels: a new key for every join
+
+When the owner has switched on enhanced encryption for the voice channel
+(`channels.enhanced_encryption`, schema 17), every membership change starts a
+new epoch, including a plain join that leaves the leader unchanged. The
+joining device is therefore never given a key that protected earlier media.
+
+- The backend rotates on any membership change in such a room, and rotates
+  once more when the flag is switched on or off during a call.
+- The leader's client remembers which devices were present when it generated
+  the current key and, in an enhanced channel, seals that key only for them.
+  A device added without a new epoch receives no envelope and cannot publish
+  or decode; it is not sent the old key.
+- Existing clients need no change to follow the extra rotations: they already
+  discard the key and wait for the leader on every new epoch.
+- Cost: each arrival puts the room through the rotation quarantine, which can
+  drop a fraction of a second of media for everyone.
+
+The flag is server-held metadata. A server that reports the channel as
+ordinary to the leader gets ordinary behaviour, so this rule does not defend
+against an actively malicious server.
+
 ## Sealed Key Envelope
 
 For each recipient, the sender creates an ephemeral X25519 key pair and derives:

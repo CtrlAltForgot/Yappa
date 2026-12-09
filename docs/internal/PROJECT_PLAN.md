@@ -2675,6 +2675,43 @@ TeamSpeak-style file area per server, separate from chat attachments.
 - Not done yet: client-side encryption, malware-scanning hooks, file type
   policy, per-role quotas, expiry, resumable uploads, and previews.
 
+## Voice Deck Quality Settings
+
+Added 2026-12-09 (backend schema 16, `server/src/voice-settings.js`; client
+`client/lib/models/voice_channel_settings.dart`,
+`client/lib/features/channels/voice_channel_settings_editor.dart`).
+
+- Each voice channel stores its own settings in `channels.voice_settings`
+  (JSON, NULL = defaults). Every serialized voice channel carries a complete
+  `voiceSettings` object: `audioBitrateKbps` (16-256, default 96), `audioDtx`
+  (default false), `cameraQuality` (`360p`/`720p`/`1080p`, default `720p`),
+  `screenShareMaxQuality` (one of the client's four screen share presets,
+  default `high1440p60`, i.e. no ceiling) and `userLimit` (0-99, 0 = none).
+  Text channels carry none.
+- `PATCH /api/admin/channels/:id` accepts a partial `voiceSettings` object
+  (owner only, voice channels only, unknown keys rejected with
+  `invalid_voice_settings`) and broadcasts through the normal server update.
+- The defaults follow the owner's direction: highest audio quality that
+  costs no delay. WebRTC/Opus latency does not depend on bitrate, so the
+  default raises the microphone from LiveKit's 48 kbps to 96 kbps (transparent
+  for a mono voice) and turns DTX off. Stereo is not offered: the pinned
+  `livekit_client` has no stereo publish option, and RED stays off because
+  LiveKit disables it whenever E2EE is on.
+- The client applies the settings in `VoiceTransportService`: room default
+  audio publish options (microphone and shared screen audio), camera capture
+  options, and a ceiling on the member's own screen share preference. A
+  bitrate change is pushed to the live microphone sender; DTX applies on the
+  next join, camera and screen share on their next start.
+- `userLimit` is enforced by the server in `voice:join`
+  (`voice_channel_full`). It counts distinct people; the owner, and anyone
+  already inside, always gets in. The LiveKit token route does not repeat
+  the check.
+- Verified by `server/test/voice_settings_integration.js` (15 to 16
+  migration, validation, permissions, broadcast, member limit) and
+  `client/test/voice_channel_settings_test.dart` plus the edit dialog case in
+  `client/test/channel_layout_test.dart`. Not yet heard in a real call and
+  not deployed to Unraid.
+
 ## DJ App
 
 Added 2026-12-09 (backend schema 15, `server/src/dj.js`, `dj-match.js`,
@@ -2742,6 +2779,30 @@ and `client/lib/features/dj/`). Details and operating notes:
   fake providers) and `client/test/dj_test.dart`. Real YouTube fetching and
   two-client sync have not been tried yet (the build sandbox cannot reach
   YouTube); not deployed to Unraid as of 2026-12-09.
+
+## Enhanced Encryption Per Channel
+
+Added 2026-12-09 (schema 17). Voice, camera and screen share already use
+client-held frame keys, and new text feeds and voice side chats already use
+MLS, so this is a stricter mode on top rather than a first layer. The owner
+switches it on per channel from Edit Channel (only `e2ee` channels show the
+switch), and enhanced channels carry a small shield in the sidebar.
+
+- Voice channel: a new room key every time someone joins, enforced by the
+  backend and by the leader's client. See `../security/MEDIA_E2EE.md`.
+- Text feed and voice side chat: no device-to-device history recovery. See
+  `../security/ENCRYPTED_HISTORY_RECOVERY.md`.
+- Contract: `enhancedEncryption` (boolean) on every serialized channel, and
+  accepted by `POST /api/admin/channels` and
+  `PATCH /api/admin/channels/:channelId`. A client talking to an older
+  backend reports that the server needs updating instead of showing a
+  switch that did nothing.
+- Considered and left out: disappearing messages. They need an agreed
+  deletion rule for the MLS delivery log, local stores and attachments, and
+  they remove history for everyone, so they are a separate product decision.
+- Not deployed to Unraid and not tested with two real clients as of
+  2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
+  remain outside end-to-end encryption.
 
 ## Release Principle
 
