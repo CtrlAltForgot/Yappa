@@ -2149,7 +2149,15 @@ Added 2026-12-09 (`server/src/moderation.js`, no schema change):
   and an optional `@name` into that request (`slash_commands.dart`). "Today"
   starts at local midnight on the sender's computer and "week" is the last
   seven days. It always confirms first. Any other text beginning with `/` is
-  still sent as an ordinary message; there is no command picker yet.
+  still sent as an ordinary message.
+- Command helper (2026-12-09): `slashAssistFor` in `slash_commands.dart`
+  works out, for the text typed so far, the command's syntax parts and the
+  choices for the part being typed; `SlashCommandPanel` shows them above the
+  message box. Tab takes the highlighted choice. Enter takes it only while
+  the typed part is unfinished or required (or after the arrow keys were
+  used); otherwise Enter sends. Accounts that cannot use a command are not
+  shown it. New commands need an entry in `slashAssistFor` and
+  `parseSlashCommand`; a test checks that every completion parses.
 - `POST /api/admin/members/:userId/kick` (owner only) deletes the member's
   sessions, disconnects their sockets and sets `users.kicked_at` (schema 8),
   which hides them from the member list until their next sign-in clears it.

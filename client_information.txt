@@ -63,6 +63,11 @@ independent review justify that claim.
   banned.
 - Fixed /clear being sent as an ordinary message in everyday feeds instead of
   clearing them.
+- Typing a slash at the start of a message now opens a command helper above
+  the message box. It lists the commands you can use, shows the shape of the
+  command you are typing, and narrows the choices as you type. Tab or Enter
+  fills in the highlighted choice, the arrow keys move between choices, and
+  Escape closes it.
 - When a server signs you out, Yappa now returns to sign-in right away instead
   of showing the server as unreachable.
 - Deleting an encrypted text feed now works instead of failing on the server.

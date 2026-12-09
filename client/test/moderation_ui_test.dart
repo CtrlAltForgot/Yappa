@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/realtime_client.dart';
@@ -264,6 +265,296 @@ void main() {
         );
       });
     }
+  });
+
+  group('command helper', () {
+    SlashAssist assist(String text, {bool canClear = true}) {
+      final result = slashAssistFor(text, members: members, canClear: canClear);
+      expect(result, isNotNull, reason: text);
+      return result!;
+    }
+
+    List<String> labels(String text) =>
+        assist(text).suggestions.map((item) => item.label).toList();
+
+    List<String> active(String text) => assist(
+      text,
+    ).syntax.where((part) => part.active).map((part) => part.text).toList();
+
+    test('ordinary text and unknown commands show nothing', () {
+      for (final text in ['', 'hello', 'a /clear', '/shrug', '/clearly', '/x']) {
+        expect(
+          slashAssistFor(text, members: members, canClear: true),
+          isNull,
+          reason: text,
+        );
+      }
+      expect(
+        slashAssistFor('/clear\nall', members: members, canClear: true),
+        isNull,
+      );
+      // Members who cannot clear are not offered the command at all.
+      for (final text in ['/', '/clear ', '/clear to']) {
+        expect(
+          slashAssistFor(text, members: members, canClear: false),
+          isNull,
+          reason: text,
+        );
+      }
+    });
+
+    test('a slash lists the commands and Enter fills one in', () {
+      for (final text in ['/', '/c', '/CL', '/clear']) {
+        final result = assist(text);
+        expect(result.syntax, isEmpty, reason: text);
+        expect(result.suggestions.single.label, '/clear');
+        expect(result.suggestions.single.completion, '/clear ');
+        expect(result.acceptOnEnter, isTrue, reason: text);
+      }
+    });
+
+    test('the amount comes first and fills in as it is typed', () {
+      expect(labels('/clear '), ['50', 'today', 'week', 'all']);
+      expect(active('/clear '), ['amount']);
+      expect(assist('/clear ').acceptOnEnter, isTrue);
+      expect(assist('/clear ').suggestions.first.completion, '/clear 50 ');
+
+      expect(labels('/clear t'), ['today']);
+      expect(assist('/clear t').suggestions.single.completion, '/clear today ');
+      expect(assist('/clear t').acceptOnEnter, isTrue);
+      expect(labels('/clear W'), ['week']);
+      expect(labels('/clear a'), ['all']);
+      expect(labels('/clear zebra'), isEmpty);
+      expect(assist('/clear zebra').acceptOnEnter, isFalse);
+
+      // A finished amount is sent by Enter, not filled in again.
+      for (final text in ['/clear today', '/clear all', '/clear 25']) {
+        expect(assist(text).acceptOnEnter, isFalse, reason: text);
+      }
+      expect(assist('/clear 25').suggestions.single.detail,
+          'The newest 25 messages');
+      expect(assist('/clear 1').suggestions.single.detail, 'The newest message');
+      expect(
+        assist('/clear 5000').suggestions.single.detail,
+        'Between 1 and 1000 at a time',
+      );
+    });
+
+    test('the optional @name follows and never blocks Enter until started', () {
+      expect(labels('/clear today '), ['@mishka', '@lexi', '@ajax']);
+      expect(active('/clear today '), ['@name']);
+      expect(assist('/clear today ').acceptOnEnter, isFalse);
+
+      expect(labels('/clear today @l'), ['@lexi']);
+      expect(assist('/clear today @l').acceptOnEnter, isTrue);
+      expect(
+        assist('/clear today @l').suggestions.single.completion,
+        '/clear today @lexi',
+      );
+      // Names are one word, so a second word after one is not a name.
+      expect(labels('/clear 50 @Ajax the'), isEmpty);
+      expect(labels('/clear 50 @aj'), ['@ajax']);
+      expect(
+        assist('/clear 50 @aj').suggestions.single.detail,
+        'Only messages from Ajax the Great',
+      );
+      expect(assist('/clear today @lexi').acceptOnEnter, isFalse);
+      expect(labels('/clear today @nobody'), isEmpty);
+
+      // Name first is allowed; the amount is still asked for afterwards.
+      expect(
+        assist('/clear @le').suggestions.single.completion,
+        '/clear @lexi ',
+      );
+      expect(labels('/clear @lexi '), ['50', 'today', 'week', 'all']);
+      expect(active('/clear @lexi '), ['amount']);
+      expect(
+        assist('/clear @lexi w').suggestions.single.completion,
+        '/clear @lexi week',
+      );
+
+      // Nothing more to add once both are given.
+      expect(labels('/clear today @lexi '), isEmpty);
+      expect(active('/clear today @lexi '), isEmpty);
+      expect(labels('/clear today week'), isEmpty);
+    });
+
+    test('every completion is a command the parser accepts', () {
+      for (final text in [
+        '/clear ',
+        '/clear t',
+        '/clear 7',
+        '/clear today ',
+        '/clear today @l',
+        '/clear @le',
+        '/clear @lexi a',
+      ]) {
+        for (final suggestion in assist(text).suggestions) {
+          final parsed = parseSlashCommand(suggestion.completion, members);
+          // A name on its own still needs its amount.
+          final needsAmount = suggestion.completion.trim().split(' ').length == 2 &&
+              suggestion.completion.contains('@');
+          expect(
+            parsed,
+            needsAmount ? isA<SlashCommandError>() : isA<SlashClear>(),
+            reason: suggestion.completion,
+          );
+        }
+      }
+    });
+  });
+
+  group('command helper in the message box', () {
+    Future<({List<String> sent, List<ClearCommand> cleared})> pumpChat(
+      WidgetTester tester, {
+      bool owner = true,
+    }) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final sent = <String>[];
+      final cleared = <ClearCommand>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildYappaTheme(),
+          home: Scaffold(
+            body: ChatArea(
+              channel: const ChatChannel(
+                id: 'general',
+                serverId: 'server',
+                name: 'general',
+                type: ChannelType.text,
+              ),
+              messages: const [],
+              members: members,
+              currentUserId: '1',
+              onSend: sent.add,
+              onSendWithAttachments: (content, attachmentIds) async =>
+                  sent.add(content),
+              onClearMessages: owner
+                  ? (command) async {
+                      cleared.add(command);
+                      return (deleted: 3, more: false);
+                    }
+                  : null,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (sent: sent, cleared: cleared);
+    }
+
+    final panel = find.byKey(const ValueKey('slash-command-panel'));
+    Finder row(String label) => find.byKey(ValueKey('slash-suggestion-$label'));
+    String typed(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    Future<void> type(WidgetTester tester, String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('typing a slash opens it and ordinary text closes it', (
+      tester,
+    ) async {
+      final chat = await pumpChat(tester);
+      expect(panel, findsNothing);
+
+      await type(tester, '/');
+      expect(panel, findsOneWidget);
+      expect(row('/clear'), findsOneWidget);
+
+      await type(tester, 'hello');
+      expect(panel, findsNothing);
+      expect(chat.sent, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Enter and Tab build the whole command step by step', (
+      tester,
+    ) async {
+      final chat = await pumpChat(tester);
+
+      await type(tester, '/c');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(typed(tester), '/clear ');
+      expect(chat.sent, isEmpty);
+      expect(row('today'), findsOneWidget);
+      expect(row('all'), findsOneWidget);
+
+      await type(tester, '/clear to');
+      expect(row('today'), findsOneWidget);
+      expect(row('all'), findsNothing);
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(typed(tester), '/clear today ');
+      expect(row('@lexi'), findsOneWidget);
+
+      await type(tester, '/clear today @l');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(typed(tester), '/clear today @lexi');
+      expect(chat.sent, isEmpty);
+      expect(chat.cleared, isEmpty);
+
+      // The command is complete now, so Enter runs it.
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(
+        find.text('Delete every message sent today from Lexi in general?'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('clear-messages-confirm')));
+      await tester.pumpAndSettle();
+      expect(chat.sent, isEmpty);
+      expect(chat.cleared.single.scope, ClearScope.today);
+      expect(chat.cleared.single.member?.id, '2');
+      expect(panel, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('arrow keys choose, clicking fills in, Escape closes', (
+      tester,
+    ) async {
+      final chat = await pumpChat(tester);
+
+      await type(tester, '/clear ');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(typed(tester), '/clear week ');
+
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(typed(tester), '/clear week @ajax');
+
+      await type(tester, '/clear ');
+      await tester.tap(row('all'));
+      await tester.pumpAndSettle();
+      expect(typed(tester), '/clear all ');
+
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(panel, findsNothing);
+      expect(typed(tester), '/clear all ');
+      await type(tester, '/clear all @');
+      expect(panel, findsOneWidget);
+      expect(chat.sent, isEmpty);
+      expect(chat.cleared, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('members are not shown commands they cannot use', (
+      tester,
+    ) async {
+      final chat = await pumpChat(tester, owner: false);
+      await type(tester, '/');
+      expect(panel, findsNothing);
+      await type(tester, '/shrug');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(chat.sent, ['/shrug']);
+    });
   });
 
   group('being signed out by the server', () {

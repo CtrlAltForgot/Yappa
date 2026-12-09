@@ -151,3 +151,187 @@ SlashCommandResult parseSlashCommand(String text, List<Member> members) {
   if (scope == null) return const SlashCommandError(clearCommandUsage);
   return SlashClear(ClearCommand(scope: scope, count: count, member: member));
 }
+
+// ---------------------------------------------------------------------------
+// The command helper shown above the message box while a command is typed.
+
+/// One choice in the command helper.
+class SlashSuggestion {
+  /// What is shown in bold, such as `/clear`, `today` or `@lexi`.
+  final String label;
+
+  /// A few plain words on what it means.
+  final String detail;
+
+  /// The whole message box text after this choice is taken.
+  final String completion;
+
+  const SlashSuggestion({
+    required this.label,
+    required this.detail,
+    required this.completion,
+  });
+}
+
+/// One piece of a command's shape, such as `amount` in `/clear amount @name`.
+class SlashSyntaxPart {
+  final String text;
+
+  /// The piece being typed right now.
+  final bool active;
+
+  const SlashSyntaxPart(this.text, {this.active = false});
+}
+
+/// What the command helper shows for the text typed so far.
+class SlashAssist {
+  /// The command's shape. Empty while the command itself is being chosen.
+  final List<SlashSyntaxPart> syntax;
+
+  final List<SlashSuggestion> suggestions;
+
+  /// Whether Enter should take the highlighted choice instead of sending,
+  /// because what is typed so far is not finished.
+  final bool acceptOnEnter;
+
+  const SlashAssist({
+    required this.syntax,
+    required this.suggestions,
+    required this.acceptOnEnter,
+  });
+}
+
+const int _maxMemberSuggestions = 6;
+
+/// Works out the command helper for [text]. Returns null when [text] is not
+/// the start of a command this account can use, so nothing is shown.
+SlashAssist? slashAssistFor(
+  String text, {
+  required List<Member> members,
+  required bool canClear,
+}) {
+  if (!canClear) return null;
+  if (!text.startsWith('/') || text.contains('\n')) return null;
+
+  final firstSpace = text.indexOf(' ');
+  if (firstSpace < 0) {
+    // Still typing the command's own name.
+    if (!'/clear'.startsWith(text.toLowerCase())) return null;
+    return const SlashAssist(
+      syntax: [],
+      suggestions: [
+        SlashSuggestion(
+          label: '/clear',
+          detail: 'Delete messages in this feed',
+          completion: '/clear ',
+        ),
+      ],
+      acceptOnEnter: true,
+    );
+  }
+
+  if (text.substring(0, firstSpace).toLowerCase() != '/clear') return null;
+
+  final endsWithSpace = text.endsWith(' ');
+  final words = text
+      .substring(firstSpace)
+      .split(' ')
+      .where((word) => word.isNotEmpty)
+      .toList();
+  final partial = endsWithSpace || words.isEmpty ? '' : words.removeLast();
+  final amountDone = words.any((word) => !word.startsWith('@'));
+  final memberDone = words.any((word) => word.startsWith('@'));
+  final finished = ['/clear', ...words].join(' ');
+
+  final typingMember =
+      !memberDone && (partial.startsWith('@') || (amountDone && partial.isEmpty));
+  final typingAmount = !amountDone && !partial.startsWith('@');
+
+  final suggestions = <SlashSuggestion>[];
+  if (typingAmount) {
+    final lowered = partial.toLowerCase();
+    // After the amount comes the optional @name, so leave room for it.
+    final tail = memberDone ? '' : ' ';
+    final number = int.tryParse(partial);
+    if (partial.isEmpty) {
+      suggestions.add(
+        SlashSuggestion(
+          label: '50',
+          detail: 'The newest 50 messages, or any number',
+          completion: '$finished 50$tail',
+        ),
+      );
+    } else if (number != null) {
+      final allowed = number >= 1 && number <= ClearCommand.maxCount;
+      suggestions.add(
+        SlashSuggestion(
+          label: partial,
+          detail: !allowed
+              ? 'Between 1 and ${ClearCommand.maxCount} at a time'
+              : number == 1
+              ? 'The newest message'
+              : 'The newest $number messages',
+          completion: '$finished $partial$tail',
+        ),
+      );
+    }
+    const ranges = [
+      ('today', 'Everything sent today'),
+      ('week', 'The last 7 days'),
+      ('all', 'Every message in this feed'),
+    ];
+    for (final (word, detail) in ranges) {
+      if (!word.startsWith(lowered)) continue;
+      suggestions.add(
+        SlashSuggestion(
+          label: word,
+          detail: detail,
+          completion: '$finished $word$tail',
+        ),
+      );
+    }
+  } else if (typingMember) {
+    final wanted = partial.isEmpty ? '' : partial.substring(1).toLowerCase();
+    // With the amount already given the command is complete after the name.
+    final tail = amountDone ? '' : ' ';
+    for (final member in members) {
+      if (suggestions.length >= _maxMemberSuggestions) break;
+      final username = member.username.toLowerCase();
+      if (username.isEmpty || username.contains(' ')) continue;
+      if (!username.startsWith(wanted) &&
+          !member.name.toLowerCase().startsWith(wanted)) {
+        continue;
+      }
+      suggestions.add(
+        SlashSuggestion(
+          label: '@${member.username}',
+          detail: member.name.toLowerCase() == username
+              ? 'Only their messages'
+              : 'Only messages from ${member.name}',
+          completion: '$finished @${member.username}$tail',
+        ),
+      );
+    }
+  }
+
+  final loweredPartial = partial.toLowerCase();
+  final alreadyComplete = suggestions.any(
+    (suggestion) => suggestion.label.toLowerCase() == loweredPartial,
+  );
+
+  return SlashAssist(
+    syntax: [
+      const SlashSyntaxPart('/clear'),
+      SlashSyntaxPart('amount', active: typingAmount),
+      SlashSyntaxPart('@name', active: typingMember),
+    ],
+    suggestions: suggestions,
+    // The amount is required, so Enter fills it in rather than sending a
+    // command that cannot run. The @name is optional, so Enter only takes a
+    // name once one has been started.
+    acceptOnEnter:
+        suggestions.isNotEmpty &&
+        !alreadyComplete &&
+        (partial.isNotEmpty || typingAmount),
+  );
+}
