@@ -143,6 +143,18 @@ class RealtimeClient {
   /// The shared files or this account's access to them changed.
   final RealtimeLifecycleCallback? onFilesChanged;
 
+  /// The DJ room changed: the song, votes, queue or listeners.
+  final void Function(Map<String, dynamic> state)? onDjState;
+
+  /// A short DJ room message, such as a song that was skipped.
+  final void Function(String message)? onDjNotice;
+
+  /// The DJ settings changed, which can grant or remove access.
+  final RealtimeLifecycleCallback? onDjChanged;
+
+  /// A server playlist was created, changed or deleted.
+  final RealtimeLifecycleCallback? onDjPlaylists;
+
   /// The channel categories and app placement, sent with every channel list.
   /// Null when the server is too old to have categories. Called just before
   /// [onHello] and [onServerUpdated].
@@ -181,6 +193,10 @@ class RealtimeClient {
     this.onHistoryRecoveryReady,
     this.onCalendarChanged,
     this.onFilesChanged,
+    this.onDjState,
+    this.onDjNotice,
+    this.onDjChanged,
+    this.onDjPlaylists,
     this.onChannelLayout,
     this.onMessagesCleared,
     this.onSessionEnded,
@@ -445,6 +461,29 @@ class RealtimeClient {
       onFilesChanged?.call();
     });
 
+    socket.on('dj:state', (payload) {
+      try {
+        onDjState?.call(_asMap(payload));
+      } catch (error) {
+        onError('Failed to parse DJ update: $error');
+      }
+    });
+
+    socket.on('dj:notice', (payload) {
+      try {
+        final message = _asMap(payload)['message']?.toString() ?? '';
+        if (message.isNotEmpty) onDjNotice?.call(message);
+      } catch (_) {}
+    });
+
+    socket.on('dj:changed', (_) {
+      onDjChanged?.call();
+    });
+
+    socket.on('dj:playlists', (_) {
+      onDjPlaylists?.call();
+    });
+
     socket.on('message:bulk-delete', (payload) {
       try {
         final map = _asMap(payload);
@@ -635,6 +674,13 @@ class RealtimeClient {
       return raw;
     }
     return 'http://$raw';
+  }
+
+  /// Tells the server whether this device is listening to the DJ room.
+  void setDjListening(bool listening) {
+    try {
+      _socket?.emit('dj:listen', {'listening': listening});
+    } catch (_) {}
   }
 
   void _startPresencePing() {

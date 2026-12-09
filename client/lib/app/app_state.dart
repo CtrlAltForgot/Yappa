@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
+import '../data/dj_controller.dart';
 import '../data/encrypted_attachment_failure.dart';
 import '../data/history_recovery_identity.dart';
 import '../data/history_recovery_channel_controller.dart';
@@ -66,6 +67,11 @@ class AppState extends ChangeNotifier {
   static const int _activeMessagesPerChannel = 200;
 
   final ApiClient _api = ApiClient();
+
+  /// The selected server's DJ room and this device's player for it.
+  late final DjController dj = DjController(api: _api)
+    ..addListener(_handleDjChanged);
+  bool _djVisible = false;
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -949,7 +955,17 @@ class AppState extends ChangeNotifier {
   Set<String> get visibleAppsForSelectedServer => {
     if (selectedServerCalendar.canView) ServerAppIds.calendar,
     if (selectedServerFileLibrary.canView) ServerAppIds.files,
+    if (dj.info.canView) ServerAppIds.dj,
   };
+
+  // The sidebar only needs rebuilding when the DJ app appears or disappears;
+  // the DJ widgets listen to [dj] themselves.
+  void _handleDjChanged() {
+    final visible = dj.info.canView;
+    if (visible == _djVisible) return;
+    _djVisible = visible;
+    notifyListeners();
+  }
 
   /// The channel sidebar of the selected server: categories, channels and
   /// apps in order.
@@ -2876,6 +2892,8 @@ class AppState extends ChangeNotifier {
     _voiceTransport.removeListener(_handleVoiceTransportChanged);
     _micInput.dispose();
     _voiceTransport.dispose();
+    dj.removeListener(_handleDjChanged);
+    dj.dispose();
     for (final runtime in _mlsRuntimesByServerId.values) {
       unawaited(runtime.close());
     }
@@ -4092,6 +4110,7 @@ class AppState extends ChangeNotifier {
         _resumeVoiceDeckAfterReconnect(serverId);
         unawaited(refreshSelectedServerCalendar());
         unawaited(refreshSelectedServerFileLibrary());
+        dj.handleConnected();
       },
       onMessagesCleared: (channelId, messageIds) {
         _applyClearedMessages(serverId, channelId, messageIds);
@@ -4110,6 +4129,22 @@ class AppState extends ChangeNotifier {
         _filesRevision += 1;
         notifyListeners();
         unawaited(refreshSelectedServerFileLibrary());
+      },
+      onDjState: (state) {
+        if (_activeServerId != serverId) return;
+        dj.handleRealtimeState(state);
+      },
+      onDjNotice: (message) {
+        if (_activeServerId != serverId) return;
+        dj.handleNotice(message);
+      },
+      onDjChanged: () {
+        if (_activeServerId != serverId) return;
+        dj.handleSettingsChanged();
+      },
+      onDjPlaylists: () {
+        if (_activeServerId != serverId) return;
+        dj.handlePlaylistsChanged();
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
       onSessionEnded: (reason, message) {
@@ -4143,7 +4178,14 @@ class AppState extends ChangeNotifier {
       },
     );
 
-    _realtime!.connect(
+    final realtime = _realtime!;
+    dj.attach(
+      serverId: serverId,
+      baseUrl: server.address,
+      token: token,
+      emitListen: realtime.setDjListening,
+    );
+    realtime.connect(
       server: server,
       token: token,
       useLanRoute: _api.hasLanRoute(server.address),
@@ -4169,6 +4211,7 @@ class AppState extends ChangeNotifier {
     });
     _realtime?.dispose();
     _realtime = null;
+    dj.detach();
   }
 
   void _handleRealtimeUnavailable(String serverId) {

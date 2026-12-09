@@ -216,6 +216,15 @@ added by a column check outside the version gate, and the existing settings
 row reads the old fixed minimum of 2, so no behaviour changes until the owner
 lowers or raises it. Existing display names are never rewritten.
 
+Schema 15 adds the DJ app tables: `dj_settings` (one row: enabled flag, view
+and queue roles, longest song, songs per person, voteskip percent, autoplay
+playlist; off by default), `dj_queue`, `dj_playlists`, `dj_playlist_tracks`
+and `dj_history`. All are created with `CREATE TABLE IF NOT EXISTS`, so the
+step applies whichever parallel schema lands first. No existing table or row
+changes. The DJ app placement is added by `ensureAppPlacements`. Song files
+live outside the database in `<server>/dj/cache` and can be deleted at any
+time. Not deployed to Unraid as of 2026-12-09.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

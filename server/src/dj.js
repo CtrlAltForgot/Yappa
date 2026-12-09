@@ -1,0 +1,1203 @@
+'use strict';
+
+// The DJ app: a shared listening room in the server sidebar, in the spirit of
+// plug.dj. The owner switches it on in Server Admin > DJ. Everyone with the
+// server open hears the same song at the same moment without joining voice,
+// at their own volume. Members queue songs, like or dislike what is playing,
+// vote to skip, and keep shared server playlists. Added in schema 15.
+//
+// How playback stays in sync: the backend matches each queued request to a
+// YouTube or SoundCloud upload (dj-match.js, ported from the Synopti bot),
+// fetches it once and stores a 320 kbps MP3 under `<server>/dj/cache`. When a
+// song starts, the backend picks a start time a moment in the future and tells
+// every client the song's audio id and start time. Each client downloads the
+// file (usually before its turn, since the next songs are prepared early) and
+// plays it from `now - startedAt`, correcting drift against the server clock.
+//
+// The queue, playlists, settings and play history live in the database. The
+// song that is playing, its votes and the listener list are held in memory;
+// after a backend restart the queue carries on from its next song.
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const match = require('./dj-match');
+
+const DJ_ROLES = Object.freeze(['owner', 'member']);
+const DEFAULT_VIEW_ROLES = Object.freeze(['owner', 'member']);
+const DEFAULT_QUEUE_ROLES = Object.freeze(['owner', 'member']);
+const DEFAULTS = Object.freeze({
+  maxTrackSeconds: 15 * 60,
+  maxQueuePerUser: 10,
+  skipPercent: 50,
+});
+const LIMITS = Object.freeze({
+  maxTrackSeconds: [60, 3 * 60 * 60],
+  maxQueuePerUser: [1, 100],
+  skipPercent: [1, 100],
+});
+const MAX_QUEUE = 200;
+const MAX_PLAYLISTS = 100;
+const MAX_PLAYLIST_TRACKS = 500;
+const MAX_PLAYLIST_NAME = 60;
+const START_LEAD_MS = 2000;
+const PREFETCH_COUNT = 2;
+const CACHE_MAX_BYTES = 3 * 1024 * 1024 * 1024;
+const AUDIO_KEY_PATTERN = /^[a-f0-9]{32}$/;
+
+function createDjTables(db) {
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS dj_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    view_roles_json TEXT NOT NULL DEFAULT '["owner","member"]',
+    queue_roles_json TEXT NOT NULL DEFAULT '["owner","member"]',
+    max_track_seconds INTEGER NOT NULL DEFAULT ${DEFAULTS.maxTrackSeconds},
+    max_queue_per_user INTEGER NOT NULL DEFAULT ${DEFAULTS.maxQueuePerUser},
+    skip_percent INTEGER NOT NULL DEFAULT ${DEFAULTS.skipPercent},
+    autoplay_playlist_id INTEGER,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS dj_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    position INTEGER NOT NULL,
+    track_json TEXT NOT NULL,
+    queued_by_user_id INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (queued_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS dj_playlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_by_user_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS dj_playlist_tracks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    playlist_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    track_json TEXT NOT NULL,
+    added_by_user_id INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (playlist_id) REFERENCES dj_playlists(id) ON DELETE CASCADE,
+    FOREIGN KEY (added_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS dj_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_json TEXT NOT NULL,
+    queued_by_user_id INTEGER,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    likes INTEGER NOT NULL DEFAULT 0,
+    dislikes INTEGER NOT NULL DEFAULT 0,
+    end_reason TEXT,
+    FOREIGN KEY (queued_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_dj_queue_position ON dj_queue (position, id);
+  CREATE INDEX IF NOT EXISTS idx_dj_playlist_tracks_order
+    ON dj_playlist_tracks (playlist_id, position, id);
+  CREATE INDEX IF NOT EXISTS idx_dj_history_started ON dj_history (id DESC);
+  `);
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function djError(status, code, message) {
+  const error = new Error(message);
+  error.dj = { status, code, message };
+  return error;
+}
+
+// ---- Settings and access ----
+
+function normalizeRoles(input) {
+  if (!Array.isArray(input)) return null;
+  const roles = new Set(['owner']);
+  for (const value of input) {
+    const role = String(value || '').trim().toLowerCase();
+    if (!DJ_ROLES.includes(role)) return null;
+    roles.add(role);
+  }
+  return DJ_ROLES.filter((role) => roles.has(role));
+}
+
+function parseRoles(json, fallback) {
+  try {
+    return normalizeRoles(JSON.parse(json)) || [...fallback];
+  } catch {
+    return [...fallback];
+  }
+}
+
+function readSettings(db) {
+  let row = db.prepare('SELECT * FROM dj_settings WHERE id = 1').get();
+  if (!row) {
+    db.prepare('INSERT OR IGNORE INTO dj_settings (id, updated_at) VALUES (1, ?)').run(nowIso());
+    row = db.prepare('SELECT * FROM dj_settings WHERE id = 1').get();
+  }
+  const viewRoles = parseRoles(row.view_roles_json, DEFAULT_VIEW_ROLES);
+  const queueRoles = parseRoles(row.queue_roles_json, DEFAULT_QUEUE_ROLES)
+    .filter((role) => viewRoles.includes(role));
+  return {
+    enabled: Number(row.enabled) === 1,
+    viewRoles,
+    queueRoles,
+    maxTrackSeconds: Number(row.max_track_seconds),
+    maxQueuePerUser: Number(row.max_queue_per_user),
+    skipPercent: Number(row.skip_percent),
+    autoplayPlaylistId: row.autoplay_playlist_id == null ? null : Number(row.autoplay_playlist_id),
+    updatedAt: row.updated_at,
+  };
+}
+
+function accessFor(user, settings) {
+  const role = String(user?.role || '');
+  const owner = role === 'owner';
+  const canView = settings.enabled && (owner || settings.viewRoles.includes(role));
+  const canQueue = canView && (owner || settings.queueRoles.includes(role));
+  return { canManage: owner, canView, canQueue };
+}
+
+function describeFor(user, settings, { toolsReady, autoplayPlaylist }) {
+  const access = accessFor(user, settings);
+  const shared = {
+    maxTrackSeconds: settings.maxTrackSeconds,
+    maxQueuePerUser: settings.maxQueuePerUser,
+    skipPercent: settings.skipPercent,
+    audioBitrateKbps: 320,
+  };
+  if (access.canManage) {
+    return {
+      enabled: settings.enabled,
+      viewRoles: settings.viewRoles,
+      queueRoles: settings.queueRoles,
+      availableRoles: [...DJ_ROLES],
+      autoplayPlaylist,
+      toolsReady,
+      ...shared,
+      ...access,
+    };
+  }
+  if (access.canView) return { enabled: true, toolsReady, ...shared, ...access };
+  return { enabled: false, canManage: false, canView: false, canQueue: false };
+}
+
+function parseBoundedInteger(value, key) {
+  const [min, max] = LIMITS[key];
+  const numeric = Number(value);
+  if (!Number.isSafeInteger(numeric) || numeric < min || numeric > max) {
+    throw djError(400, 'invalid_dj_settings', `That setting must be a whole number from ${min} to ${max}.`);
+  }
+  return numeric;
+}
+
+function applySettingsPatch(db, body) {
+  const next = { ...readSettings(db) };
+  if (body?.enabled !== undefined) {
+    if (typeof body.enabled !== 'boolean') {
+      throw djError(400, 'invalid_dj_settings', 'The DJ can only be turned on or off.');
+    }
+    next.enabled = body.enabled;
+  }
+  for (const key of ['viewRoles', 'queueRoles']) {
+    if (body?.[key] === undefined) continue;
+    const roles = normalizeRoles(body[key]);
+    if (!roles) throw djError(400, 'invalid_dj_roles', 'One of those roles does not exist on this server.');
+    next[key] = roles;
+  }
+  for (const key of Object.keys(LIMITS)) {
+    if (body?.[key] !== undefined) next[key] = parseBoundedInteger(body[key], key);
+  }
+  if (body?.autoplayPlaylistId !== undefined) {
+    if (body.autoplayPlaylistId === null || body.autoplayPlaylistId === '') {
+      next.autoplayPlaylistId = null;
+    } else {
+      const id = parseId(body.autoplayPlaylistId);
+      if (id == null || !db.prepare('SELECT id FROM dj_playlists WHERE id = ?').get(id)) {
+        throw djError(404, 'dj_playlist_not_found', 'That playlist could not be found.');
+      }
+      next.autoplayPlaylistId = id;
+    }
+  }
+  next.queueRoles = next.queueRoles.filter((role) => next.viewRoles.includes(role));
+  db.prepare(`
+    UPDATE dj_settings
+    SET enabled = ?, view_roles_json = ?, queue_roles_json = ?,
+        max_track_seconds = ?, max_queue_per_user = ?, skip_percent = ?,
+        autoplay_playlist_id = ?, updated_at = ?
+    WHERE id = 1
+  `).run(
+    next.enabled ? 1 : 0,
+    JSON.stringify(next.viewRoles),
+    JSON.stringify(next.queueRoles),
+    next.maxTrackSeconds,
+    next.maxQueuePerUser,
+    next.skipPercent,
+    next.autoplayPlaylistId,
+    nowIso(),
+  );
+  return readSettings(db);
+}
+
+function parseId(raw) {
+  const value = String(raw ?? '').trim();
+  if (!/^\d{1,15}$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+// ---- Tracks ----
+
+const TRACK_TEXT_FIELDS = ['title', 'artist', 'source', 'spotifyTitle', 'spotifyIsrc', 'spotifyUrl', 'url', 'artwork'];
+
+// Only fields the matcher produced are ever stored, each bounded, so a stored
+// track can always be fed back into the matcher.
+function sanitizeTrack(track) {
+  const clean = {};
+  for (const key of TRACK_TEXT_FIELDS) {
+    if (typeof track?.[key] === 'string' && track[key].trim()) clean[key] = track[key].trim().slice(0, 500);
+  }
+  if (clean.url) {
+    try {
+      const parsed = match.parseMusicInput(clean.url);
+      if (parsed.kind !== 'youtube' && parsed.kind !== 'soundcloud') delete clean.url;
+      else clean.url = parsed.url;
+    } catch {
+      delete clean.url;
+    }
+  }
+  if (clean.artwork && !match.safeArtwork(clean.artwork)) delete clean.artwork;
+  if (Array.isArray(track?.spotifyArtists)) {
+    clean.spotifyArtists = track.spotifyArtists.filter((a) => typeof a === 'string' && a.trim()).slice(0, 10).map((a) => a.trim().slice(0, 120));
+  }
+  if (typeof track?.spotifyExplicit === 'boolean') clean.spotifyExplicit = track.spotifyExplicit;
+  const duration = Number(track?.duration);
+  clean.duration = Number.isFinite(duration) && duration > 0 ? Math.round(duration * 1000) / 1000 : 0;
+  if (!clean.title) clean.title = 'Untitled track';
+  if (!clean.url && !(clean.spotifyTitle && clean.spotifyArtists?.length)) {
+    throw djError(400, 'dj_track_unplayable', 'That track cannot be played.');
+  }
+  return clean;
+}
+
+function parseTrackJson(json) {
+  try {
+    return sanitizeTrack(JSON.parse(json));
+  } catch {
+    return null;
+  }
+}
+
+function trackKey(track) {
+  const identity = track.url || `spotify:${track.spotifyIsrc || ''}:${track.spotifyTitle}:${(track.spotifyArtists || []).join(',')}:${track.spotifyExplicit}`;
+  return crypto.createHash('sha256').update(identity, 'utf8').digest('hex').slice(0, 32);
+}
+
+function audioKeyFor(url) {
+  return crypto.createHash('sha256').update(`yappa-dj-audio-v1.${url}`, 'utf8').digest('hex').slice(0, 32);
+}
+
+function publicTrack(track) {
+  return {
+    title: track.title,
+    artist: track.artist || null,
+    artwork: track.artwork || null,
+    duration: track.duration || 0,
+    source: track.source || null,
+    link: track.url || track.spotifyUrl || null,
+  };
+}
+
+function person(id, username, displayName) {
+  if (id == null) return null;
+  return { id: String(id), displayName: displayName || username || '' };
+}
+
+// ---- Runtime ----
+
+class DjRuntime {
+  constructor({ db, io, cacheRoot, workRoot, providers, log = () => {} }) {
+    this.db = db;
+    this.io = io;
+    this.cacheRoot = cacheRoot;
+    this.workRoot = workRoot;
+    this.providers = providers;
+    this.log = log;
+    this.listeners = new Map();
+    this.current = null;
+    this.status = 'idle';
+    this.timer = null;
+    this.chain = Promise.resolve();
+    this.preparing = new Map();
+    this.ready = new Map();
+    this.toolsReady = null;
+    this.recentKeys = [];
+    fs.mkdirSync(cacheRoot, { recursive: true });
+    fs.mkdirSync(workRoot, { recursive: true });
+    for (const name of fs.readdirSync(workRoot)) {
+      try {
+        fs.rmSync(path.join(workRoot, name), { force: true, recursive: true });
+      } catch {}
+    }
+  }
+
+  async checkTools() {
+    this.toolsReady = await this.providers.toolsAvailable().catch(() => false);
+    return this.toolsReady;
+  }
+
+  settings() {
+    return readSettings(this.db);
+  }
+
+  // Serialises every change to what is playing.
+  enqueueWork(task) {
+    const run = this.chain.then(task, task);
+    this.chain = run.catch((error) => this.log('dj work failed', error?.message));
+    return run;
+  }
+
+  // -- listeners
+
+  listenerUserIds() {
+    return [...new Set(this.listeners.values())];
+  }
+
+  setListening(socketId, userId, listening) {
+    const before = this.listeners.size;
+    if (listening) this.listeners.set(socketId, String(userId));
+    else this.listeners.delete(socketId);
+    if (this.listeners.size !== before || listening) {
+      if (listening && this.status === 'idle') this.enqueueWork(() => this.advance(null));
+      else this.broadcast();
+    }
+  }
+
+  dropSocket(socketId) {
+    if (this.listeners.delete(socketId)) {
+      this.checkSkipThreshold();
+      this.broadcast();
+    }
+  }
+
+  // -- queue reads
+
+  queueRows() {
+    return this.db.prepare(`
+      SELECT q.*, u.username, u.display_name
+      FROM dj_queue q LEFT JOIN users u ON u.id = q.queued_by_user_id
+      ORDER BY q.position ASC, q.id ASC
+    `).all();
+  }
+
+  queueItems() {
+    return this.queueRows().map((row) => {
+      const track = parseTrackJson(row.track_json);
+      if (!track) return null;
+      return {
+        id: String(row.id),
+        ...publicTrack(track),
+        queuedBy: person(row.queued_by_user_id, row.username, row.display_name),
+        ready: this.ready.has(trackKey(track)),
+      };
+    }).filter(Boolean);
+  }
+
+  playlistName(id) {
+    if (id == null) return null;
+    const row = this.db.prepare('SELECT id, name FROM dj_playlists WHERE id = ?').get(id);
+    return row ? { id: String(row.id), name: row.name } : null;
+  }
+
+  snapshot() {
+    const settings = this.settings();
+    const listeners = this.listenerUserIds();
+    const current = this.current;
+    return {
+      status: this.status,
+      serverTime: Date.now(),
+      listeners,
+      skipNeeded: this.skipNeeded(settings),
+      autoplayPlaylist: this.playlistName(settings.autoplayPlaylistId),
+      current: current ? {
+        playId: current.playId,
+        audioKey: current.audioKey,
+        ...publicTrack(current.track),
+        matchedTitle: current.matchedTitle || null,
+        durationMs: current.durationMs,
+        startedAt: current.startedAt,
+        queuedBy: current.queuedBy,
+        autoplay: current.autoplay,
+        likes: [...current.likes],
+        dislikes: [...current.dislikes],
+        skipVotes: [...current.skips],
+      } : null,
+      upNext: this.upNextKeys(),
+      queue: this.queueItems(),
+    };
+  }
+
+  // Audio ids clients may fetch ahead of time.
+  upNextKeys() {
+    const keys = [];
+    for (const row of this.queueRows().slice(0, PREFETCH_COUNT)) {
+      const track = parseTrackJson(row.track_json);
+      const ready = track && this.ready.get(trackKey(track));
+      if (ready) keys.push(ready.audioKey);
+    }
+    return keys;
+  }
+
+  servableKey(key) {
+    if (!AUDIO_KEY_PATTERN.test(String(key || ''))) return null;
+    if (this.current?.audioKey === key) return path.join(this.cacheRoot, `${key}.mp3`);
+    if (this.upNextKeys().includes(key)) return path.join(this.cacheRoot, `${key}.mp3`);
+    return null;
+  }
+
+  broadcast() {
+    if (!this.io) return;
+    const settings = this.settings();
+    const roleLookup = this.db.prepare('SELECT role FROM users WHERE id = ?');
+    let payload = null;
+    for (const socket of this.io.sockets.sockets.values()) {
+      if (!socket.user) continue;
+      const account = roleLookup.get(socket.user.id);
+      if (!account || !accessFor(account, settings).canView) continue;
+      payload ||= this.snapshot();
+      socket.emit('dj:state', payload);
+    }
+  }
+
+  notice(message) {
+    if (!this.io) return;
+    const settings = this.settings();
+    const roleLookup = this.db.prepare('SELECT role FROM users WHERE id = ?');
+    for (const socket of this.io.sockets.sockets.values()) {
+      if (!socket.user) continue;
+      const account = roleLookup.get(socket.user.id);
+      if (account && accessFor(account, settings).canView) socket.emit('dj:notice', { message });
+    }
+  }
+
+  // -- preparation
+
+  prepare(track) {
+    const key = trackKey(track);
+    if (this.ready.has(key)) {
+      const ready = this.ready.get(key);
+      if (fs.existsSync(path.join(this.cacheRoot, `${ready.audioKey}.mp3`))) return Promise.resolve(ready);
+      this.ready.delete(key);
+    }
+    if (this.preparing.has(key)) return this.preparing.get(key);
+    const settings = this.settings();
+    const promise = (async () => {
+      let candidates;
+      try {
+        candidates = await match.matchCandidates(track, this.providers);
+      } catch (error) {
+        throw djError(502, 'dj_match_failed', error?.djMatch?.message || 'This song could not be looked up.');
+      }
+      if (!candidates.length) {
+        throw djError(404, 'dj_no_match', 'No reliable YouTube match agrees with this Spotify track. Try an exact YouTube link.');
+      }
+      for (const candidate of candidates.slice(0, 5)) {
+        if (candidate.duration && candidate.duration > settings.maxTrackSeconds) continue;
+        const audioKey = audioKeyFor(candidate.url);
+        try {
+          const result = await this.providers.prepareAudio(candidate.url, {
+            cacheRoot: this.cacheRoot,
+            workRoot: this.workRoot,
+            key: audioKey,
+            maxSeconds: settings.maxTrackSeconds,
+          });
+          const ready = { audioKey, durationMs: result.durationMs, candidate };
+          this.ready.set(key, ready);
+          if (this.ready.size > 400) this.ready.delete(this.ready.keys().next().value);
+          return ready;
+        } catch (error) {
+          this.log('dj prepare failed', error?.message);
+        }
+      }
+      throw djError(502, 'dj_fetch_failed', 'The song could not be fetched. It may be unavailable, too long, or blocked for this server.');
+    })();
+    this.preparing.set(key, promise);
+    promise.then(() => this.broadcast(), () => {}).finally(() => this.preparing.delete(key));
+    return promise;
+  }
+
+  prefetch() {
+    for (const row of this.queueRows().slice(0, PREFETCH_COUNT)) {
+      const track = parseTrackJson(row.track_json);
+      if (track) this.prepare(track).catch(() => {});
+    }
+  }
+
+  // -- playback
+
+  skipNeeded(settings = this.settings()) {
+    return Math.max(1, Math.ceil(this.listenerUserIds().length * settings.skipPercent / 100));
+  }
+
+  finishCurrent(reason) {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const current = this.current;
+    if (!current) return;
+    this.current = null;
+    this.db.prepare(`
+      UPDATE dj_history SET ended_at = ?, likes = ?, dislikes = ?, end_reason = ?
+      WHERE id = ?
+    `).run(nowIso(), current.likes.size, current.dislikes.size, reason, current.historyId);
+  }
+
+  takeNext(settings) {
+    const row = this.db.prepare(`
+      SELECT q.*, u.username, u.display_name
+      FROM dj_queue q LEFT JOIN users u ON u.id = q.queued_by_user_id
+      ORDER BY q.position ASC, q.id ASC LIMIT 1
+    `).get();
+    if (row) {
+      this.db.prepare('DELETE FROM dj_queue WHERE id = ?').run(row.id);
+      const track = parseTrackJson(row.track_json);
+      if (!track) return this.takeNext(settings);
+      return {
+        track,
+        queuedById: row.queued_by_user_id,
+        queuedBy: person(row.queued_by_user_id, row.username, row.display_name),
+        autoplay: false,
+      };
+    }
+    if (settings.autoplayPlaylistId == null) return null;
+    const rows = this.db.prepare(`
+      SELECT id, track_json FROM dj_playlist_tracks WHERE playlist_id = ?
+    `).all(settings.autoplayPlaylistId);
+    if (!rows.length) return null;
+    const fresh = rows.filter((r) => {
+      const t = parseTrackJson(r.track_json);
+      return t && !this.recentKeys.includes(trackKey(t));
+    });
+    const pool = fresh.length ? fresh : rows;
+    const pick = pool[crypto.randomInt(pool.length)];
+    const track = parseTrackJson(pick.track_json);
+    return track ? { track, queuedById: null, queuedBy: null, autoplay: true } : null;
+  }
+
+  // Ends whatever is playing (if `reason` is given) and starts the next song.
+  async advance(reason) {
+    if (reason) this.finishCurrent(reason);
+    else if (this.current) return;
+    const settings = this.settings();
+    let failures = 0;
+    while (true) {
+      if (!settings.enabled || this.toolsReady === false || this.listeners.size === 0) break;
+      const next = this.takeNext(settings);
+      if (!next) break;
+      this.status = 'preparing';
+      this.broadcast();
+      let ready;
+      try {
+        ready = await this.prepare(next.track);
+      } catch (error) {
+        failures += 1;
+        this.notice(`Skipped "${next.track.title}": ${error?.dj?.message || 'it could not be played.'}`);
+        if (failures >= 5) break;
+        continue;
+      }
+      const startedAt = Date.now() + START_LEAD_MS;
+      const historyId = this.db.prepare(`
+        INSERT INTO dj_history (track_json, queued_by_user_id, started_at) VALUES (?, ?, ?)
+      `).run(JSON.stringify(next.track), next.queuedById, new Date(startedAt).toISOString()).lastInsertRowid;
+      this.current = {
+        playId: crypto.randomBytes(9).toString('base64url'),
+        audioKey: ready.audioKey,
+        track: {
+          ...next.track,
+          duration: ready.durationMs / 1000,
+          artwork: next.track.artwork || ready.candidate.artwork || undefined,
+        },
+        matchedTitle: next.track.url ? null : ready.candidate.matchedTitle,
+        durationMs: ready.durationMs,
+        startedAt,
+        queuedBy: next.queuedBy,
+        queuedById: next.queuedById == null ? null : String(next.queuedById),
+        autoplay: next.autoplay,
+        likes: new Set(),
+        dislikes: new Set(),
+        skips: new Set(),
+        historyId,
+      };
+      this.recentKeys = [trackKey(next.track), ...this.recentKeys].slice(0, 20);
+      this.status = 'playing';
+      const playId = this.current.playId;
+      this.timer = setTimeout(() => {
+        this.enqueueWork(() => (this.current?.playId === playId ? this.advance('finished') : undefined));
+      }, START_LEAD_MS + ready.durationMs + 500);
+      this.timer.unref?.();
+      this.prefetch();
+      this.evictCache();
+      this.broadcast();
+      return;
+    }
+    this.status = 'idle';
+    this.broadcast();
+  }
+
+  stop() {
+    return this.enqueueWork(() => {
+      this.finishCurrent('stopped');
+      this.status = 'idle';
+      this.broadcast();
+    });
+  }
+
+  vote(userId, vote) {
+    const current = this.current;
+    if (!current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
+    const id = String(userId);
+    current.likes.delete(id);
+    current.dislikes.delete(id);
+    if (vote === 'like') current.likes.add(id);
+    else if (vote === 'dislike') current.dislikes.add(id);
+    this.broadcast();
+  }
+
+  skipVote(userId, wantsSkip) {
+    const current = this.current;
+    if (!current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
+    if (wantsSkip) current.skips.add(String(userId));
+    else current.skips.delete(String(userId));
+    if (!this.checkSkipThreshold()) this.broadcast();
+  }
+
+  checkSkipThreshold() {
+    const current = this.current;
+    if (!current || current.skips.size === 0) return false;
+    if (current.skips.size >= this.skipNeeded()) {
+      const playId = current.playId;
+      this.notice(`"${current.track.title}" was voted off.`);
+      this.enqueueWork(() => (this.current?.playId === playId ? this.advance('voteskip') : undefined));
+      return true;
+    }
+    return false;
+  }
+
+  skip(user) {
+    const current = this.current;
+    if (!current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
+    if (user.role !== 'owner' && current.queuedById !== String(user.id)) {
+      throw djError(403, 'dj_skip_forbidden', 'Only the owner or the person who queued this song can skip it outright. Vote to skip instead.');
+    }
+    const playId = current.playId;
+    return this.enqueueWork(() => (this.current?.playId === playId ? this.advance('skipped') : undefined));
+  }
+
+  kick() {
+    if (this.status === 'idle' && this.listeners.size > 0) this.enqueueWork(() => this.advance(null));
+  }
+
+  evictCache() {
+    let entries;
+    try {
+      entries = fs.readdirSync(this.cacheRoot)
+        .filter((name) => /^[a-f0-9]{32}\.mp3$/.test(name))
+        .map((name) => {
+          const file = path.join(this.cacheRoot, name);
+          const stat = fs.statSync(file);
+          return { name, file, size: stat.size, mtime: stat.mtimeMs };
+        });
+    } catch {
+      return;
+    }
+    let total = entries.reduce((sum, e) => sum + e.size, 0);
+    if (total <= CACHE_MAX_BYTES) return;
+    const keep = new Set([this.current?.audioKey, ...this.upNextKeys()].filter(Boolean));
+    for (const entry of entries.sort((a, b) => a.mtime - b.mtime)) {
+      if (total <= CACHE_MAX_BYTES) break;
+      if (keep.has(entry.name.slice(0, 32))) continue;
+      try {
+        fs.rmSync(entry.file, { force: true });
+        total -= entry.size;
+      } catch {}
+    }
+    for (const [key, value] of this.ready) {
+      if (!fs.existsSync(path.join(this.cacheRoot, `${value.audioKey}.mp3`))) this.ready.delete(key);
+    }
+  }
+}
+
+// ---- Queue and playlist writes ----
+
+function nextPosition(db, table, where = '', params = []) {
+  return Number(db.prepare(`SELECT COALESCE(MAX(position), 0) AS value FROM ${table} ${where}`).get(...params).value) + 1;
+}
+
+function addToQueue(db, { tracks, user, settings }) {
+  const total = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue').get().value);
+  if (total + tracks.length > MAX_QUEUE) {
+    throw djError(409, 'dj_queue_full', `The queue holds at most ${MAX_QUEUE} songs.`);
+  }
+  if (user.role !== 'owner') {
+    const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(user.id).value);
+    if (mine + tracks.length > settings.maxQueuePerUser) {
+      throw djError(409, 'dj_queue_limit', `You can have at most ${settings.maxQueuePerUser} songs waiting in the queue.`);
+    }
+  }
+  const tooLong = tracks.find((t) => t.duration > settings.maxTrackSeconds);
+  if (tooLong) {
+    throw djError(400, 'dj_track_too_long', `"${tooLong.title}" is longer than this server's ${Math.round(settings.maxTrackSeconds / 60)} minute limit.`);
+  }
+  const insert = db.prepare(`
+    INSERT INTO dj_queue (position, track_json, queued_by_user_id, created_at) VALUES (?, ?, ?, ?)
+  `);
+  let position = nextPosition(db, 'dj_queue');
+  const createdAt = nowIso();
+  db.transaction(() => {
+    for (const track of tracks) insert.run(position++, JSON.stringify(sanitizeTrack(track)), user.id, createdAt);
+  })();
+}
+
+function moveQueueItem(db, id, toIndex) {
+  const rows = db.prepare('SELECT id FROM dj_queue ORDER BY position ASC, id ASC').all().map((r) => r.id);
+  const from = rows.indexOf(id);
+  if (from < 0) throw djError(404, 'dj_queue_item_not_found', 'That song is no longer in the queue.');
+  const target = Math.max(0, Math.min(rows.length - 1, Number(toIndex)));
+  if (!Number.isInteger(target)) throw djError(400, 'invalid_dj_position', 'That queue position is not valid.');
+  rows.splice(from, 1);
+  rows.splice(target, 0, id);
+  const update = db.prepare('UPDATE dj_queue SET position = ? WHERE id = ?');
+  db.transaction(() => rows.forEach((rowId, index) => update.run(index + 1, rowId)))();
+}
+
+function playlistRow(db, id) {
+  return db.prepare(`
+    SELECT p.*, u.username, u.display_name,
+      (SELECT COUNT(*) FROM dj_playlist_tracks t WHERE t.playlist_id = p.id) AS track_count
+    FROM dj_playlists p LEFT JOIN users u ON u.id = p.created_by_user_id
+    WHERE p.id = ?
+  `).get(id);
+}
+
+function serializePlaylist(row, user) {
+  const mine = row.created_by_user_id != null && Number(row.created_by_user_id) === Number(user.id);
+  return {
+    id: String(row.id),
+    name: row.name,
+    trackCount: Number(row.track_count) || 0,
+    createdBy: person(row.created_by_user_id, row.username, row.display_name),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    canChange: user.role === 'owner' || mine,
+  };
+}
+
+function cleanPlaylistName(value) {
+  const name = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (!name || name.length > MAX_PLAYLIST_NAME) {
+    throw djError(400, 'invalid_dj_playlist_name', `Playlist names need 1 to ${MAX_PLAYLIST_NAME} characters.`);
+  }
+  return name;
+}
+
+function requirePlaylist(db, rawId, user, { change = false } = {}) {
+  const id = parseId(rawId);
+  const row = id == null ? null : playlistRow(db, id);
+  if (!row) throw djError(404, 'dj_playlist_not_found', 'That playlist could not be found.');
+  if (change && user.role !== 'owner' && Number(row.created_by_user_id) !== Number(user.id)) {
+    throw djError(403, 'dj_playlist_forbidden', 'Only the owner or the playlist creator can change it.');
+  }
+  return row;
+}
+
+function playlistTracks(db, playlistId) {
+  return db.prepare(`
+    SELECT t.*, u.username, u.display_name
+    FROM dj_playlist_tracks t LEFT JOIN users u ON u.id = t.added_by_user_id
+    WHERE t.playlist_id = ? ORDER BY t.position ASC, t.id ASC
+  `).all(playlistId).map((row) => {
+    const track = parseTrackJson(row.track_json);
+    return track ? {
+      id: String(row.id),
+      ...publicTrack(track),
+      addedBy: person(row.added_by_user_id, row.username, row.display_name),
+      _track: track,
+    } : null;
+  }).filter(Boolean);
+}
+
+function addToPlaylist(db, playlistId, tracks, user) {
+  const count = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_playlist_tracks WHERE playlist_id = ?').get(playlistId).value);
+  if (count + tracks.length > MAX_PLAYLIST_TRACKS) {
+    throw djError(409, 'dj_playlist_full', `A playlist holds at most ${MAX_PLAYLIST_TRACKS} songs.`);
+  }
+  const insert = db.prepare(`
+    INSERT INTO dj_playlist_tracks (playlist_id, position, track_json, added_by_user_id, created_at)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  let position = nextPosition(db, 'dj_playlist_tracks', 'WHERE playlist_id = ?', [playlistId]);
+  const at = nowIso();
+  db.transaction(() => {
+    for (const track of tracks) insert.run(playlistId, position++, JSON.stringify(sanitizeTrack(track)), user.id, at);
+    db.prepare('UPDATE dj_playlists SET updated_at = ? WHERE id = ?').run(at, playlistId);
+  })();
+}
+
+// ---- Routes ----
+
+function registerDjRoutes({
+  app,
+  db,
+  io,
+  dataRoot,
+  authRequired,
+  ownerOnly,
+  settingsRateLimit,
+  contentRateLimit,
+  lookupRateLimit,
+  downloadRateLimit,
+  apiError,
+  providers,
+  log,
+}) {
+  const runtime = new DjRuntime({
+    db,
+    io,
+    cacheRoot: path.join(dataRoot, 'dj', 'cache'),
+    workRoot: path.join(dataRoot, 'dj', 'work'),
+    providers,
+    log,
+  });
+  runtime.checkTools().then(() => runtime.broadcast());
+
+  function fail(res, error) {
+    const info = error?.dj || error?.djMatch;
+    if (info) return apiError(res, info.status, info.code, info.message);
+    throw error;
+  }
+
+  function describe(user) {
+    const settings = readSettings(db);
+    return describeFor(user, settings, {
+      toolsReady: runtime.toolsReady !== false,
+      autoplayPlaylist: runtime.playlistName(settings.autoplayPlaylistId),
+    });
+  }
+
+  function requireAccess(kind) {
+    return (req, res, next) => {
+      const settings = readSettings(db);
+      const access = accessFor(req.auth.user, settings);
+      if (!access.canView) {
+        return apiError(res, 403, 'dj_unavailable', 'The DJ is not available to you on this server.');
+      }
+      if (kind === 'queue' && !access.canQueue) {
+        return apiError(res, 403, 'dj_queue_forbidden', 'You can listen here but not add songs.');
+      }
+      req.djSettings = settings;
+      next();
+    };
+  }
+
+  const handle = (fn) => async (req, res) => {
+    try {
+      const result = await fn(req, res);
+      if (!res.headersSent) res.json({ ok: true, ...(result || {}) });
+    } catch (error) {
+      if (res.headersSent) return;
+      try {
+        fail(res, error);
+      } catch (unexpected) {
+        log('dj route failed', unexpected?.message);
+        apiError(res, 500, 'dj_failed', 'The DJ could not do that.');
+      }
+    }
+  };
+
+  app.get('/api/dj', authRequired, (req, res) => {
+    res.json({ ok: true, dj: describe(req.auth.user) });
+  });
+
+  app.patch('/api/dj/settings', authRequired, ownerOnly, settingsRateLimit, handle(async (req) => {
+    const before = readSettings(db);
+    const settings = applySettingsPatch(db, req.body);
+    io?.emit('dj:changed', {});
+    if (!settings.enabled && before.enabled) await runtime.stop();
+    else runtime.kick();
+    runtime.broadcast();
+    return { dj: describe(req.auth.user) };
+  }));
+
+  app.get('/api/dj/state', authRequired, requireAccess('view'), (req, res) => {
+    res.json({ ok: true, state: runtime.snapshot() });
+  });
+
+  app.get('/api/dj/search', authRequired, requireAccess('queue'), lookupRateLimit, handle(async (req) => {
+    const results = await match.searchCatalog(String(req.query.q || ''), providers);
+    return { results: results.map((t) => ({ ...publicTrack(t), explicit: t.explicit === true })) };
+  }));
+
+  app.post('/api/dj/queue', authRequired, requireAccess('queue'), lookupRateLimit, handle(async (req) => {
+    const { tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers);
+    addToQueue(db, { tracks, user: req.auth.user, settings: req.djSettings });
+    runtime.prefetch();
+    runtime.kick();
+    runtime.broadcast();
+    return { added: tracks.length, note };
+  }));
+
+  app.patch('/api/dj/queue/:itemId', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
+    const id = parseId(req.params.itemId);
+    if (id == null) throw djError(404, 'dj_queue_item_not_found', 'That song is no longer in the queue.');
+    moveQueueItem(db, id, req.body?.index);
+    runtime.prefetch();
+    runtime.broadcast();
+  }));
+
+  app.delete('/api/dj/queue/:itemId', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
+    const id = parseId(req.params.itemId);
+    const row = id == null ? null : db.prepare('SELECT * FROM dj_queue WHERE id = ?').get(id);
+    if (!row) throw djError(404, 'dj_queue_item_not_found', 'That song is no longer in the queue.');
+    if (req.auth.user.role !== 'owner' && Number(row.queued_by_user_id) !== Number(req.auth.user.id)) {
+      throw djError(403, 'dj_queue_forbidden', 'You can only remove songs you queued.');
+    }
+    db.prepare('DELETE FROM dj_queue WHERE id = ?').run(id);
+    runtime.prefetch();
+    runtime.broadcast();
+  }));
+
+  app.post('/api/dj/queue/clear', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
+    db.prepare('DELETE FROM dj_queue').run();
+    runtime.broadcast();
+  }));
+
+  app.post('/api/dj/vote', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
+    const vote = String(req.body?.vote || 'none');
+    if (!['like', 'dislike', 'none'].includes(vote)) throw djError(400, 'invalid_dj_vote', 'Vote like, dislike or none.');
+    runtime.vote(req.auth.user.id, vote);
+  }));
+
+  app.post('/api/dj/skip-vote', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
+    runtime.skipVote(req.auth.user.id, req.body?.skip !== false);
+  }));
+
+  app.post('/api/dj/skip', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
+    await runtime.skip(req.auth.user);
+  }));
+
+  app.post('/api/dj/stop', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
+    await runtime.stop();
+  }));
+
+  app.get('/api/dj/audio/:audioKey', downloadRateLimit, authRequired, requireAccess('view'), (req, res) => {
+    const file = runtime.servableKey(req.params.audioKey);
+    if (!file || !fs.existsSync(file)) {
+      return apiError(res, 404, 'dj_audio_not_found', 'That song is not playing any more.');
+    }
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    return res.sendFile(file, { dotfiles: 'deny' });
+  });
+
+  // Cover art goes through the backend, so clients never contact YouTube,
+  // Spotify or SoundCloud themselves. Only the image hosts the matcher
+  // accepts are fetched, redirects are refused, and results are cached.
+  const artworkCache = new Map();
+  app.get('/api/dj/artwork', downloadRateLimit, authRequired, requireAccess('view'), async (req, res) => {
+    const url = match.safeArtwork(String(req.query.u || ''));
+    if (!url) return apiError(res, 404, 'dj_artwork_not_found', 'That cover art is not available.');
+    let entry = artworkCache.get(url);
+    if (!entry) {
+      try {
+        const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+        const type = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!response.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('bad');
+        const length = Number(response.headers.get('content-length') || 0);
+        if (length > 2 * 1024 * 1024) throw new Error('large');
+        const body = Buffer.from(await response.arrayBuffer());
+        if (body.length > 2 * 1024 * 1024) throw new Error('large');
+        entry = { type, body };
+        if (artworkCache.size >= 200) artworkCache.delete(artworkCache.keys().next().value);
+        artworkCache.set(url, entry);
+      } catch {
+        return apiError(res, 404, 'dj_artwork_not_found', 'That cover art is not available.');
+      }
+    }
+    res.setHeader('Content-Type', entry.type);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.end(entry.body);
+  });
+
+  app.get('/api/dj/history', authRequired, requireAccess('view'), (req, res) => {
+    const rows = db.prepare(`
+      SELECT h.*, u.username, u.display_name
+      FROM dj_history h LEFT JOIN users u ON u.id = h.queued_by_user_id
+      ORDER BY h.id DESC LIMIT 50
+    `).all();
+    res.json({
+      ok: true,
+      history: rows.map((row) => {
+        const track = parseTrackJson(row.track_json);
+        return track ? {
+          id: String(row.id),
+          ...publicTrack(track),
+          queuedBy: person(row.queued_by_user_id, row.username, row.display_name),
+          startedAt: row.started_at,
+          likes: Number(row.likes),
+          dislikes: Number(row.dislikes),
+          endReason: row.end_reason,
+        } : null;
+      }).filter(Boolean),
+    });
+  });
+
+  // -- playlists
+
+  app.get('/api/dj/playlists', authRequired, requireAccess('view'), (req, res) => {
+    const rows = db.prepare(`
+      SELECT p.*, u.username, u.display_name,
+        (SELECT COUNT(*) FROM dj_playlist_tracks t WHERE t.playlist_id = p.id) AS track_count
+      FROM dj_playlists p LEFT JOIN users u ON u.id = p.created_by_user_id
+      ORDER BY p.name COLLATE NOCASE ASC, p.id ASC
+    `).all();
+    res.json({ ok: true, playlists: rows.map((row) => serializePlaylist(row, req.auth.user)) });
+  });
+
+  app.post('/api/dj/playlists', authRequired, requireAccess('queue'), contentRateLimit, handle(async (req, res) => {
+    const name = cleanPlaylistName(req.body?.name);
+    const count = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_playlists').get().value);
+    if (count >= MAX_PLAYLISTS) throw djError(409, 'dj_playlists_full', `A server can keep at most ${MAX_PLAYLISTS} playlists.`);
+    const at = nowIso();
+    const id = db.prepare(`
+      INSERT INTO dj_playlists (name, created_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?)
+    `).run(name, req.auth.user.id, at, at).lastInsertRowid;
+    io?.emit('dj:playlists', {});
+    res.status(201);
+    return { playlist: serializePlaylist(playlistRow(db, id), req.auth.user) };
+  }));
+
+  app.get('/api/dj/playlists/:playlistId', authRequired, requireAccess('view'), handle(async (req) => {
+    const row = requirePlaylist(db, req.params.playlistId, req.auth.user);
+    return {
+      playlist: serializePlaylist(row, req.auth.user),
+      tracks: playlistTracks(db, row.id).map(({ _track, ...rest }) => rest),
+    };
+  }));
+
+  app.patch('/api/dj/playlists/:playlistId', authRequired, requireAccess('queue'), contentRateLimit, handle(async (req) => {
+    const row = requirePlaylist(db, req.params.playlistId, req.auth.user, { change: true });
+    db.prepare('UPDATE dj_playlists SET name = ?, updated_at = ? WHERE id = ?').run(cleanPlaylistName(req.body?.name), nowIso(), row.id);
+    io?.emit('dj:playlists', {});
+    runtime.broadcast();
+    return { playlist: serializePlaylist(playlistRow(db, row.id), req.auth.user) };
+  }));
+
+  app.delete('/api/dj/playlists/:playlistId', authRequired, requireAccess('queue'), contentRateLimit, handle(async (req) => {
+    const row = requirePlaylist(db, req.params.playlistId, req.auth.user, { change: true });
+    db.transaction(() => {
+      db.prepare('UPDATE dj_settings SET autoplay_playlist_id = NULL WHERE autoplay_playlist_id = ?').run(row.id);
+      db.prepare('DELETE FROM dj_playlists WHERE id = ?').run(row.id);
+    })();
+    io?.emit('dj:playlists', {});
+    runtime.broadcast();
+  }));
+
+  // Adds songs from a typed request, from what is playing now, or from one
+  // of the recently played songs.
+  app.post('/api/dj/playlists/:playlistId/tracks', authRequired, requireAccess('queue'), lookupRateLimit, handle(async (req) => {
+    const row = requirePlaylist(db, req.params.playlistId, req.auth.user);
+    let tracks;
+    let note = '';
+    if (req.body?.fromCurrent === true) {
+      if (!runtime.current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
+      const { duration, ...track } = runtime.current.track;
+      tracks = [{ ...track, duration }];
+    } else if (req.body?.fromHistoryId != null) {
+      const id = parseId(req.body.fromHistoryId);
+      const history = id == null ? null : db.prepare('SELECT track_json FROM dj_history WHERE id = ?').get(id);
+      const track = history && parseTrackJson(history.track_json);
+      if (!track) throw djError(404, 'dj_history_not_found', 'That song could not be found.');
+      tracks = [track];
+    } else {
+      ({ tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers));
+    }
+    addToPlaylist(db, row.id, tracks, req.auth.user);
+    io?.emit('dj:playlists', {});
+    return { added: tracks.length, note };
+  }));
+
+  app.delete('/api/dj/playlists/:playlistId/tracks/:trackId', authRequired, requireAccess('queue'), contentRateLimit, handle(async (req) => {
+    const row = requirePlaylist(db, req.params.playlistId, req.auth.user);
+    const id = parseId(req.params.trackId);
+    const track = id == null ? null : db.prepare('SELECT * FROM dj_playlist_tracks WHERE id = ? AND playlist_id = ?').get(id, row.id);
+    if (!track) throw djError(404, 'dj_playlist_track_not_found', 'That song is not in this playlist.');
+    const mineList = Number(row.created_by_user_id) === Number(req.auth.user.id);
+    const mineTrack = Number(track.added_by_user_id) === Number(req.auth.user.id);
+    if (req.auth.user.role !== 'owner' && !mineList && !mineTrack) {
+      throw djError(403, 'dj_playlist_forbidden', 'You can only remove songs you added, unless the playlist is yours.');
+    }
+    db.prepare('DELETE FROM dj_playlist_tracks WHERE id = ?').run(id);
+    db.prepare('UPDATE dj_playlists SET updated_at = ? WHERE id = ?').run(nowIso(), row.id);
+    io?.emit('dj:playlists', {});
+  }));
+
+  // Queues a whole playlist, optionally shuffled.
+  app.post('/api/dj/playlists/:playlistId/queue', authRequired, requireAccess('queue'), contentRateLimit, handle(async (req) => {
+    const row = requirePlaylist(db, req.params.playlistId, req.auth.user);
+    let tracks = playlistTracks(db, row.id).map((t) => t._track);
+    if (!tracks.length) throw djError(409, 'dj_playlist_empty', 'This playlist has no songs yet.');
+    if (req.body?.shuffle === true) {
+      for (let i = tracks.length - 1; i > 0; i -= 1) {
+        const j = crypto.randomInt(i + 1);
+        [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
+      }
+    }
+    const settings = req.djSettings;
+    if (req.auth.user.role !== 'owner') {
+      const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(req.auth.user.id).value);
+      tracks = tracks.slice(0, Math.max(0, settings.maxQueuePerUser - mine));
+    }
+    const room = MAX_QUEUE - Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue').get().value);
+    tracks = tracks.filter((t) => !(t.duration > settings.maxTrackSeconds)).slice(0, Math.max(0, room));
+    if (!tracks.length) throw djError(409, 'dj_queue_limit', 'The queue has no room for more of your songs right now.');
+    addToQueue(db, { tracks, user: req.auth.user, settings });
+    runtime.prefetch();
+    runtime.kick();
+    runtime.broadcast();
+    return { added: tracks.length };
+  }));
+
+  return runtime;
+}
+
+// Called from the Socket.IO connection handler.
+function registerDjSocket(socket, runtime, db) {
+  socket.on('dj:listen', (payload = {}) => {
+    const account = db.prepare('SELECT role FROM users WHERE id = ?').get(socket.user.id);
+    const listening = payload?.listening === true &&
+      !!account && accessFor(account, readSettings(db)).canView;
+    runtime.setListening(socket.id, socket.user.id, listening);
+  });
+  socket.on('disconnect', () => runtime.dropSocket(socket.id));
+}
+
+module.exports = {
+  DJ_ROLES,
+  DjRuntime,
+  accessFor,
+  createDjTables,
+  readSettings,
+  registerDjRoutes,
+  registerDjSocket,
+  sanitizeTrack,
+};

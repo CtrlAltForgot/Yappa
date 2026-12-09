@@ -41,6 +41,7 @@
 ## Internal development agents
 
 - [Project plan](internal/PROJECT_PLAN.md)
+- [DJ app](internal/DJ.md)
 - [Screen sharing](platform/SCREEN_SHARING.md)
 - [Persistent chat](architecture/PERSISTENT_CHAT.md)
 - [Server portability](architecture/SERVER_PORTABILITY.md)

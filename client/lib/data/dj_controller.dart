@@ -1,0 +1,669 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:crypto/crypto.dart' as hashes;
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
+
+import '../models/dj_model.dart';
+import 'api_client.dart';
+
+/// The DJ app on the client: what the selected server's DJ room is doing,
+/// and the local player that keeps this device in sync with it.
+///
+/// The backend prepares each song as an MP3 and announces when it starts on
+/// the server clock. This controller downloads the file over the same
+/// authenticated connection as everything else (so a server's pinned
+/// certificate and LAN route apply), plays it from `serverNow - startedAt`,
+/// and nudges the player back whenever it drifts. The next songs are
+/// downloaded while the current one plays.
+///
+/// Listening is on whenever the server is open and the DJ is enabled, unless
+/// the person turns it off. Volume and that choice are local to this device.
+class DjController extends ChangeNotifier {
+  static const _volumeKey = 'yappa_dj_volume';
+  static const _listeningKey = 'yappa_dj_listening';
+  static const _driftToleranceMs = 600;
+
+  final ApiClient _api;
+
+  DjController({required ApiClient api}) : _api = api;
+
+  ServerDj _info = ServerDj.unavailable;
+  DjRoomState _room = DjRoomState.empty;
+  String? _serverId;
+  String? _baseUrl;
+  String? _token;
+  void Function(bool listening)? _emitListen;
+  bool? _lastSentListen;
+
+  int _clockOffsetMs = 0;
+  int _bestRttMs = 1 << 30;
+  double _volume = 0.6;
+  bool _listeningEnabled = true;
+  bool _prefsLoaded = false;
+
+  String? _notice;
+  int _noticeSerial = 0;
+  String? _playbackProblem;
+  int _playlistsRevision = 0;
+
+  AudioPlayer? _player;
+  String? _loadedPlayId;
+  bool _playing = false;
+  int _lastSeekAt = 0;
+  bool _syncing = false;
+  bool _syncAgain = false;
+  Timer? _syncTimer;
+  Timer? _startTimer;
+  Timer? _calibrateTimer;
+  final Map<String, Future<File?>> _downloads = {};
+  final Map<String, Future<Uint8List?>> _artwork = {};
+  final Map<String, int> _downloadFailedAt = {};
+  Directory? _cacheDir;
+
+  ServerDj get info => _info;
+  DjRoomState get room => _room;
+  double get volume => _volume;
+  bool get listeningEnabled => _listeningEnabled;
+  String? get notice => _notice;
+  int get noticeSerial => _noticeSerial;
+  String? get playbackProblem => _playbackProblem;
+  int get playlistsRevision => _playlistsRevision;
+  bool get attached => _serverId != null;
+
+  /// True while this device should be playing the room.
+  bool get shouldListen =>
+      _serverId != null && _info.canView && _listeningEnabled;
+
+  /// True when sound is coming out right now.
+  bool get audible => shouldListen && _playing;
+
+  /// Milliseconds since the epoch on the server's clock.
+  int get serverNow => DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+
+  /// How far into the current song the room is.
+  Duration get position {
+    final current = _room.current;
+    if (current == null) return Duration.zero;
+    final ms = (serverNow - current.startedAt).clamp(0, current.durationMs);
+    return Duration(milliseconds: ms);
+  }
+
+  @visibleForTesting
+  void debugSetInfo(ServerDj info, {DjRoomState? room}) {
+    _info = info;
+    if (room != null) _room = room;
+    notifyListeners();
+  }
+
+  Future<void> loadPreferences() async {
+    if (_prefsLoaded) return;
+    final prefs = await SharedPreferences.getInstance();
+    _volume = (prefs.getDouble(_volumeKey) ?? 0.6).clamp(0.0, 1.0);
+    _listeningEnabled = prefs.getBool(_listeningKey) ?? true;
+    _prefsLoaded = true;
+  }
+
+  // ---- Server binding ----
+
+  /// Binds to the server whose realtime connection was just opened.
+  void attach({
+    required String serverId,
+    required String baseUrl,
+    required String token,
+    required void Function(bool listening) emitListen,
+  }) {
+    if (_serverId != serverId) {
+      _info = ServerDj.unavailable;
+      _room = DjRoomState.empty;
+      _clockOffsetMs = 0;
+      _bestRttMs = 1 << 30;
+      _downloads.clear();
+      _downloadFailedAt.clear();
+      _cacheDir = null;
+    }
+    _serverId = serverId;
+    _baseUrl = baseUrl;
+    _token = token;
+    _emitListen = emitListen;
+    _lastSentListen = null;
+    _syncTimer ??= Timer.periodic(const Duration(seconds: 1), (_) => _sync());
+    _calibrateTimer ??= Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => unawaited(refreshState()),
+    );
+    unawaited(loadPreferences().then((_) => notifyListeners()));
+  }
+
+  /// Leaves the server: stops the music and forgets the room.
+  void detach() {
+    _serverId = null;
+    _baseUrl = null;
+    _token = null;
+    _emitListen = null;
+    _lastSentListen = null;
+    _info = ServerDj.unavailable;
+    _room = DjRoomState.empty;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _calibrateTimer?.cancel();
+    _calibrateTimer = null;
+    _startTimer?.cancel();
+    _startTimer = null;
+    unawaited(_stopPlayer());
+    notifyListeners();
+  }
+
+  /// The realtime connection (re)connected. The server forgets listeners
+  /// with their sockets, so say again whether this device is listening.
+  void handleConnected() {
+    _lastSentListen = null;
+    unawaited(refreshInfo());
+  }
+
+  void _sendListen() {
+    final emit = _emitListen;
+    if (emit == null) return;
+    final value = shouldListen;
+    if (_lastSentListen == value) return;
+    _lastSentListen = value;
+    emit(value);
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final baseUrl = _baseUrl;
+    final token = _token;
+    if (baseUrl == null || token == null) {
+      throw Exception('Open a server to use its DJ.');
+    }
+    try {
+      return await _api.djRequest(
+        baseUrl: baseUrl,
+        token: token,
+        method: method,
+        path: path,
+        body: body,
+        timeout: timeout,
+      );
+    } on ApiException catch (error) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'This server needs a Yappa backend update before it can use the DJ.',
+        );
+      }
+      throw Exception(error.message);
+    }
+  }
+
+  Future<void> refreshInfo() async {
+    final serverId = _serverId;
+    if (serverId == null) return;
+    ServerDj next;
+    try {
+      final json = await _request('GET', '/api/dj');
+      next = ServerDj.fromJson(Map<String, dynamic>.from(json['dj'] as Map));
+    } catch (_) {
+      next = ServerDj.unavailable;
+    }
+    if (_serverId != serverId) return;
+    _info = next;
+    _sendListen();
+    if (next.canView) {
+      await refreshState();
+    } else {
+      _room = DjRoomState.empty;
+      unawaited(_stopPlayer());
+    }
+    notifyListeners();
+  }
+
+  /// Fetches the room over HTTP, which also measures the server clock.
+  Future<void> refreshState() async {
+    final serverId = _serverId;
+    if (serverId == null || !_info.canView) return;
+    final sentAt = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final json = await _request('GET', '/api/dj/state');
+      final receivedAt = DateTime.now().millisecondsSinceEpoch;
+      if (_serverId != serverId) return;
+      final state = DjRoomState.fromJson(
+        Map<String, dynamic>.from(json['state'] as Map),
+      );
+      final rtt = receivedAt - sentAt;
+      // The fastest round trip gives the best clock estimate.
+      if (rtt <= _bestRttMs + 50) {
+        _bestRttMs = rtt < _bestRttMs ? rtt : _bestRttMs;
+        _clockOffsetMs = state.serverTime + rtt ~/ 2 - receivedAt;
+      }
+      _applyRoom(state);
+    } catch (_) {}
+  }
+
+  /// A `dj:state` push from the server.
+  void handleRealtimeState(Map<String, dynamic> json) {
+    if (_serverId == null) return;
+    final state = DjRoomState.fromJson(json);
+    if (_bestRttMs == 1 << 30 && state.serverTime > 0) {
+      _clockOffsetMs = state.serverTime - DateTime.now().millisecondsSinceEpoch;
+    }
+    _applyRoom(state);
+  }
+
+  void handleNotice(String message) {
+    _notice = message;
+    _noticeSerial += 1;
+    notifyListeners();
+  }
+
+  void handlePlaylistsChanged() {
+    _playlistsRevision += 1;
+    notifyListeners();
+  }
+
+  void handleSettingsChanged() {
+    unawaited(refreshInfo());
+  }
+
+  void _applyRoom(DjRoomState state) {
+    final previous = _room.current?.playId;
+    _room = state;
+    if (state.current?.playId != previous) _playbackProblem = null;
+    notifyListeners();
+    _sync();
+  }
+
+  // ---- Local listening ----
+
+  Future<void> setListeningEnabled(bool value) async {
+    _listeningEnabled = value;
+    notifyListeners();
+    _sendListen();
+    _sync();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_listeningKey, value);
+  }
+
+  Future<void> setVolume(double value) async {
+    _volume = value.clamp(0.0, 1.0);
+    notifyListeners();
+    await _player?.setVolume(_playerVolume);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_volumeKey, _volume);
+  }
+
+  // A squared curve feels more even than a linear one.
+  double get _playerVolume => _volume * _volume;
+
+  Future<Directory> _cacheDirectory() async {
+    final existing = _cacheDir;
+    if (existing != null) return existing;
+    final base = await getTemporaryDirectory();
+    final serverTag = hashes.sha256
+        .convert(utf8.encode(_baseUrl ?? 'none'))
+        .toString()
+        .substring(0, 16);
+    final dir = Directory('${base.path}/yappa-dj/$serverTag');
+    await dir.create(recursive: true);
+    _cacheDir = dir;
+    return dir;
+  }
+
+  Future<File?> _ensureDownloaded(String audioKey) {
+    final pending = _downloads[audioKey];
+    if (pending != null) return pending;
+    final failedAt = _downloadFailedAt[audioKey];
+    if (failedAt != null &&
+        DateTime.now().millisecondsSinceEpoch - failedAt < 3000) {
+      return Future.value(null);
+    }
+    final baseUrl = _baseUrl;
+    final token = _token;
+    if (baseUrl == null || token == null) return Future.value(null);
+    final future = () async {
+      final dir = await _cacheDirectory();
+      final file = File('${dir.path}/$audioKey.mp3');
+      if (await file.exists() && await file.length() > 0) return file;
+      await _api.downloadDjAudio(
+        baseUrl: baseUrl,
+        token: token,
+        audioKey: audioKey,
+        destination: file,
+      );
+      return file;
+    }();
+    final guarded = future.then<File?>((file) => file).catchError((Object _) {
+      _downloads.remove(audioKey);
+      _downloadFailedAt[audioKey] = DateTime.now().millisecondsSinceEpoch;
+      return null;
+    });
+    _downloads[audioKey] = guarded;
+    return guarded;
+  }
+
+  Future<void> _pruneCache(Set<String> keep) async {
+    final dir = _cacheDir;
+    if (dir == null) return;
+    try {
+      final files = await dir
+          .list()
+          .where((entry) => entry is File && entry.path.endsWith('.mp3'))
+          .cast<File>()
+          .toList();
+      files.sort(
+        (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
+      );
+      var kept = 0;
+      for (final file in files) {
+        final key = file.uri.pathSegments.last.replaceAll('.mp3', '');
+        if (keep.contains(key)) continue;
+        kept += 1;
+        if (kept > 4) {
+          _downloads.remove(key);
+          await file.delete();
+        }
+      }
+    } catch (_) {}
+  }
+
+  AudioPlayer _createPlayer() {
+    final player = AudioPlayer(playerId: 'yappa-dj');
+    unawaited(player.setReleaseMode(ReleaseMode.stop));
+    return player;
+  }
+
+  Future<void> _stopPlayer() async {
+    _startTimer?.cancel();
+    _startTimer = null;
+    final player = _player;
+    _loadedPlayId = null;
+    if (_playing) {
+      _playing = false;
+      notifyListeners();
+    }
+    if (player == null) return;
+    try {
+      await player.stop();
+    } catch (_) {}
+  }
+
+  void _sync() {
+    if (_syncing) {
+      _syncAgain = true;
+      return;
+    }
+    _syncing = true;
+    _syncOnce().whenComplete(() {
+      _syncing = false;
+      if (_syncAgain) {
+        _syncAgain = false;
+        _sync();
+      }
+    });
+  }
+
+  Future<void> _syncOnce() async {
+    final current = _room.current;
+    if (!shouldListen || current == null) {
+      await _stopPlayer();
+      return;
+    }
+    final file = await _ensureDownloaded(current.audioKey);
+    for (final key in _room.upNext) {
+      unawaited(_ensureDownloaded(key));
+    }
+    if (_room.current?.playId != current.playId || !shouldListen) return;
+    if (file == null) {
+      _playbackProblem = 'Downloading the song from the server…';
+      notifyListeners();
+      return;
+    }
+    var expected = serverNow - current.startedAt;
+    if (expected >= current.durationMs - 250) {
+      await _stopPlayer();
+      return;
+    }
+    final player = _player ??= _createPlayer();
+    try {
+      if (_loadedPlayId != current.playId) {
+        _playing = false;
+        await player.stop();
+        await player.setVolume(_playerVolume);
+        await player.setSource(
+          DeviceFileSource(file.path, mimeType: 'audio/mpeg'),
+        );
+        _loadedPlayId = current.playId;
+        unawaited(_pruneCache({current.audioKey, ..._room.upNext}));
+      }
+      expected = serverNow - current.startedAt;
+      if (expected < 0) {
+        if (_playing) {
+          await player.pause();
+          _playing = false;
+        }
+        _startTimer?.cancel();
+        _startTimer = Timer(Duration(milliseconds: -expected), _sync);
+        return;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (!_playing) {
+        await player.seek(Duration(milliseconds: expected));
+        await player.resume();
+        _playing = true;
+        _lastSeekAt = now;
+        _playbackProblem = null;
+        notifyListeners();
+        return;
+      }
+      final actual = await player.getCurrentPosition();
+      if (actual == null || now - _lastSeekAt < 3000) return;
+      expected = serverNow - current.startedAt;
+      if ((actual.inMilliseconds - expected).abs() > _driftToleranceMs) {
+        await player.seek(Duration(milliseconds: expected));
+        _lastSeekAt = now;
+      }
+    } catch (error) {
+      _playing = false;
+      _loadedPlayId = null;
+      _playbackProblem = 'This device could not play the song.';
+      notifyListeners();
+    }
+  }
+
+  /// Cover art bytes, fetched once per address through the server.
+  Future<Uint8List?> artwork(String url) {
+    final cached = _artwork[url];
+    if (cached != null) return cached;
+    final baseUrl = _baseUrl;
+    final token = _token;
+    if (baseUrl == null || token == null) return Future.value(null);
+    final future = _api
+        .downloadDjArtwork(baseUrl: baseUrl, token: token, artworkUrl: url)
+        .then<Uint8List?>((bytes) => bytes)
+        .catchError((Object _) => null);
+    if (_artwork.length > 150) _artwork.remove(_artwork.keys.first);
+    _artwork[url] = future;
+    return future;
+  }
+
+  // ---- Room actions ----
+
+  Future<String?> queue(String input) async {
+    final json = await _request(
+      'POST',
+      '/api/dj/queue',
+      body: {'input': input},
+      timeout: const Duration(seconds: 90),
+    );
+    final note = json['note']?.toString();
+    return note == null || note.isEmpty ? null : note;
+  }
+
+  Future<List<DjTrack>> search(String query) async {
+    final json = await _request(
+      'GET',
+      '/api/dj/search?q=${Uri.encodeQueryComponent(query)}',
+      timeout: const Duration(seconds: 45),
+    );
+    final results = json['results'];
+    if (results is! List) return const <DjTrack>[];
+    return [
+      for (final (index, item) in results.indexed)
+        if (item is Map)
+          DjTrack.fromJson({
+            ...Map<String, dynamic>.from(item),
+            'id': '$index',
+          }),
+    ];
+  }
+
+  Future<void> vote(String vote) =>
+      _request('POST', '/api/dj/vote', body: {'vote': vote});
+
+  Future<void> skipVote(bool skip) =>
+      _request('POST', '/api/dj/skip-vote', body: {'skip': skip});
+
+  Future<void> skip() => _request('POST', '/api/dj/skip');
+
+  Future<void> stopRoom() => _request('POST', '/api/dj/stop');
+
+  Future<void> removeQueueItem(String id) =>
+      _request('DELETE', '/api/dj/queue/${Uri.encodeComponent(id)}');
+
+  Future<void> moveQueueItem(String id, int index) => _request(
+    'PATCH',
+    '/api/dj/queue/${Uri.encodeComponent(id)}',
+    body: {'index': index},
+  );
+
+  Future<void> clearQueue() => _request('POST', '/api/dj/queue/clear');
+
+  Future<List<DjTrack>> history() async {
+    final json = await _request('GET', '/api/dj/history');
+    final rows = json['history'];
+    if (rows is! List) return const <DjTrack>[];
+    return [
+      for (final row in rows)
+        if (row is Map) DjTrack.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  Future<ServerDj> updateSettings(Map<String, dynamic> patch) async {
+    final json = await _request('PATCH', '/api/dj/settings', body: patch);
+    _info = ServerDj.fromJson(Map<String, dynamic>.from(json['dj'] as Map));
+    _sendListen();
+    notifyListeners();
+    unawaited(refreshState());
+    return _info;
+  }
+
+  Future<List<DjPlaylist>> playlists() async {
+    final json = await _request('GET', '/api/dj/playlists');
+    final rows = json['playlists'];
+    if (rows is! List) return const <DjPlaylist>[];
+    return [
+      for (final row in rows)
+        if (row is Map) DjPlaylist.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  Future<({DjPlaylist playlist, List<DjTrack> tracks})> playlist(
+    String id,
+  ) async {
+    final json = await _request(
+      'GET',
+      '/api/dj/playlists/${Uri.encodeComponent(id)}',
+    );
+    final tracks = json['tracks'];
+    return (
+      playlist: DjPlaylist.fromJson(
+        Map<String, dynamic>.from(json['playlist'] as Map),
+      ),
+      tracks: tracks is List
+          ? [
+              for (final row in tracks)
+                if (row is Map)
+                  DjTrack.fromJson(Map<String, dynamic>.from(row)),
+            ]
+          : const <DjTrack>[],
+    );
+  }
+
+  Future<DjPlaylist> createPlaylist(String name) async {
+    final json = await _request(
+      'POST',
+      '/api/dj/playlists',
+      body: {'name': name},
+    );
+    return DjPlaylist.fromJson(
+      Map<String, dynamic>.from(json['playlist'] as Map),
+    );
+  }
+
+  Future<void> renamePlaylist(String id, String name) => _request(
+    'PATCH',
+    '/api/dj/playlists/${Uri.encodeComponent(id)}',
+    body: {'name': name},
+  );
+
+  Future<void> deletePlaylist(String id) =>
+      _request('DELETE', '/api/dj/playlists/${Uri.encodeComponent(id)}');
+
+  /// Adds a typed request, the playing song (`fromCurrent`), or a song from
+  /// history to a playlist.
+  Future<String?> addToPlaylist(
+    String id, {
+    String? input,
+    bool fromCurrent = false,
+    String? fromHistoryId,
+  }) async {
+    final json = await _request(
+      'POST',
+      '/api/dj/playlists/${Uri.encodeComponent(id)}/tracks',
+      body: {
+        'input': ?input,
+        if (fromCurrent) 'fromCurrent': true,
+        'fromHistoryId': ?fromHistoryId,
+      },
+      timeout: const Duration(seconds: 90),
+    );
+    final note = json['note']?.toString();
+    return note == null || note.isEmpty ? null : note;
+  }
+
+  Future<void> removeFromPlaylist(
+    String playlistId,
+    String trackId,
+  ) => _request(
+    'DELETE',
+    '/api/dj/playlists/${Uri.encodeComponent(playlistId)}/tracks/${Uri.encodeComponent(trackId)}',
+  );
+
+  Future<int> queuePlaylist(String id, {bool shuffle = false}) async {
+    final json = await _request(
+      'POST',
+      '/api/dj/playlists/${Uri.encodeComponent(id)}/queue',
+      body: {'shuffle': shuffle},
+    );
+    return json['added'] is num ? (json['added'] as num).toInt() : 0;
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    _calibrateTimer?.cancel();
+    _startTimer?.cancel();
+    final player = _player;
+    _player = null;
+    if (player != null) unawaited(player.dispose());
+    super.dispose();
+  }
+}

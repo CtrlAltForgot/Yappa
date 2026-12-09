@@ -9,6 +9,7 @@ import '../../data/api_client.dart';
 import '../../shared/pick_and_adjust_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../calendar/calendar_admin_section.dart';
+import '../dj/dj_admin_section.dart';
 import '../files/file_library_admin_card.dart';
 import 'backend_update_admin_section.dart';
 import 'bans_admin_section.dart';
@@ -29,6 +30,7 @@ enum _AdminSection {
   branding,
   storage,
   calendar,
+  dj,
   updates,
   emojis,
   stickers,
@@ -285,6 +287,8 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
         return _buildStorageSection();
       case _AdminSection.calendar:
         return CalendarAdminSection(appState: widget.appState);
+      case _AdminSection.dj:
+        return DjAdminSection(appState: widget.appState);
       case _AdminSection.updates:
         return BackendUpdateAdminSection(appState: widget.appState);
       case _AdminSection.emojis:
@@ -1487,6 +1491,7 @@ class _AdminSidebar extends StatelessWidget {
                     _AdminSection.branding,
                     _AdminSection.storage,
                     _AdminSection.calendar,
+                    _AdminSection.dj,
                     _AdminSection.updates,
                   ],
                   selectedSection: selectedSection,
@@ -1653,6 +1658,13 @@ _AdminSectionMeta _sectionMeta(_AdminSection section) {
         label: 'Calendar',
         description: 'Turn on the server calendar and choose who can use it.',
         icon: Icons.calendar_month_rounded,
+      );
+    case _AdminSection.dj:
+      return const _AdminSectionMeta(
+        label: 'DJ',
+        description:
+            'Turn on the shared listening room and choose who can queue songs.',
+        icon: Icons.album_rounded,
       );
     case _AdminSection.updates:
       return const _AdminSectionMeta(

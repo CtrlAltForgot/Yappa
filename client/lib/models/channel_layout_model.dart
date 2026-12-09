@@ -5,12 +5,14 @@ import 'channel_model.dart';
 class ServerAppIds {
   static const calendar = 'calendar';
   static const files = 'files';
+  static const dj = 'dj';
 
-  static const all = <String>[calendar, files];
+  static const all = <String>[calendar, files, dj];
 
   static String title(String appId) => switch (appId) {
     calendar => 'Calendar',
     files => 'Files',
+    dj => 'DJ',
     _ => appId,
   };
 }

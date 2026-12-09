@@ -4,13 +4,14 @@ const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
 const { createFileLibraryTables } = require('./file-library');
+const { createDjTables } = require('./dj');
 const {
   createChannelLayoutTables,
   ensureAppPlacements,
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 14;
+const CURRENT_SCHEMA_VERSION = 15;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -390,6 +391,8 @@ function createBaseTables(db) {
 
   // Schema 12: shared server files (the file area switched on in Storage).
   createFileLibraryTables(db);
+  // Schema 15: the DJ app (dj.js).
+  createDjTables(db);
 }
 
 function runMigrations(db) {

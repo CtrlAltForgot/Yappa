@@ -2625,6 +2625,61 @@ TeamSpeak-style file area per server, separate from chat attachments.
 - Not done yet: client-side encryption, malware-scanning hooks, file type
   policy, per-role quotas, expiry, resumable uploads, and previews.
 
+## DJ App
+
+Added 2026-12-09 (backend schema 15, `server/src/dj.js`, `dj-match.js`,
+`dj-sources.js`, `dj-ytmusic-search.py`; client `client/lib/data/dj_controller.dart`
+and `client/lib/features/dj/`). Details and operating notes:
+[DJ.md](DJ.md).
+
+- A plug.dj-style shared listening room. Off by default; the owner turns it
+  on in Server Admin > DJ and picks who can listen (`viewRoles`) and who can
+  queue and make playlists (`queueRoles`), the longest song (default 15 min),
+  songs per person in the queue (default 10) and the voteskip share (default
+  50% of listeners). It appears in the channel list as the "DJ" server app
+  (`KNOWN_APPS`/`ServerAppIds.dj`).
+- Everyone with the server open hears the same song at the same moment,
+  without joining voice, at their own volume (local only, with a "stop
+  listening on this device" toggle). A mini player sits above the voice
+  controls in the channel sidebar while another channel is open.
+- Song matching is a port of the Synopti Discord bot's
+  (`~/Projects/DiscordVoiceBot/src/music.js` on Tristan's PC): YouTube and
+  SoundCloud links play that upload; Spotify track/album/playlist links use
+  Spotify's public embed metadata and are matched to YouTube when about to
+  play, scoring YouTube Music catalog and YouTube search candidates on title,
+  primary artist, duration and version labels, with explicit cuts enforced; a
+  plain text search queues YouTube's top result, and the Search button lists
+  YouTube Music songs then YouTube videos to pick from. Synopti's Spotify
+  OAuth import (playlists over 100 tracks), saved `/music-fix` overrides and
+  local MP3s were not ported.
+- Playback: the backend fetches each song once with yt-dlp, converts it to a
+  320 kbps MP3 in `<DATA_ROOT>/<serverId>/dj/cache` (about 3 GiB kept,
+  oldest evicted) and prepares the next two queued songs early. A song starts
+  two seconds after it is chosen; `dj:state` carries the audio id, `startedAt`
+  and `serverTime`. Clients download the file over their normal
+  authenticated connection and play it with `audioplayers` from
+  `serverNow - startedAt`, re-seeking when drift exceeds 600 ms. The room only
+  advances while at least one device is listening (`dj:listen`), so an empty
+  server does not burn through its queue.
+- Queue, playlists (100 per server, 500 songs each), settings and history are
+  in the database (`dj_settings`, `dj_queue`, `dj_playlists`,
+  `dj_playlist_tracks`, `dj_history`). The playing song, votes and listeners
+  are in memory; after a backend restart the queue continues from its next
+  song. Likes and dislikes are recorded in history; voteskip ends a song when
+  enough listeners vote; the owner or the person who queued a song can skip
+  it outright. An optional autoplay playlist keeps music going when the queue
+  is empty.
+- Backend image: the Dockerfile now installs FFmpeg, Python and a pinned
+  yt-dlp (`yt-dlp[default]`) and ytmusicapi in `/opt/dj-tools`; yt-dlp uses the
+  image's Node as its YouTube JavaScript runtime. The one-click Server Updates
+  path rebuilds the image, so no host setup is needed. `GET /api/dj` reports
+  `toolsReady: false` when the tools are missing.
+- Verified by `server/test/dj_integration.js` (schema 14 to 15 migration,
+  input parsing, Synopti scoring cases, and the full HTTP/realtime flow with
+  fake providers) and `client/test/dj_test.dart`. Real YouTube fetching and
+  two-client sync have not been tried yet (the build sandbox cannot reach
+  YouTube); not deployed to Unraid as of 2026-12-09.
+
 ## Release Principle
 
 Repository code, deployed backend behavior, database schema, and client
