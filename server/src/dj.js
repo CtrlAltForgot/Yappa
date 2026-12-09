@@ -42,6 +42,8 @@ const MAX_CLIENT_TRACKS_PER_REQUEST = 250;
 const POPULAR_HISTORY_WINDOW = 2000;
 const POPULAR_LIMIT = 12;
 const MAX_FAILURES_IN_A_ROW = 10;
+const RESUME_LEAD_MS = 600;
+const RESTART_THRESHOLD_MS = 5000;
 const FAILURE_RETRY_MS = 15 * 1000;
 const MAX_PLAYLISTS = 100;
 const MAX_PLAYLIST_TRACKS = 5000;
@@ -455,6 +457,7 @@ class DjRuntime {
     return {
       status: this.status,
       serverTime: Date.now(),
+      paused: current?.pausedAt != null,
       listeners,
       skipNeeded: this.skipNeeded(settings),
       autoplayPlaylist: this.playlistName(settings.autoplayPlaylistId),
@@ -465,6 +468,7 @@ class DjRuntime {
         matchedTitle: current.matchedTitle || null,
         durationMs: current.durationMs,
         startedAt: current.startedAt,
+        pausedAt: current.pausedAt ?? null,
         queuedBy: current.queuedBy,
         autoplay: current.autoplay,
         likes: [...current.likes],
@@ -674,11 +678,7 @@ class DjRuntime {
       };
       this.recentKeys = [trackKey(next.track), ...this.recentKeys].slice(0, 20);
       this.status = 'playing';
-      const playId = this.current.playId;
-      this.timer = setTimeout(() => {
-        this.enqueueWork(() => (this.current?.playId === playId ? this.advance('finished') : undefined));
-      }, START_LEAD_MS + ready.durationMs + 500);
-      this.timer.unref?.();
+      this.armTimer();
       this.prefetch();
       this.evictCache();
       this.broadcast();
@@ -686,6 +686,93 @@ class DjRuntime {
     }
     this.status = 'idle';
     this.broadcast();
+  }
+
+  // Ends the current song when it runs out, from its (possibly moved) start.
+  armTimer() {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const current = this.current;
+    if (!current || current.pausedAt != null) return;
+    const playId = current.playId;
+    const wait = Math.max(0, current.startedAt + current.durationMs + 500 - Date.now());
+    this.timer = setTimeout(() => {
+      this.enqueueWork(() => (this.current?.playId === playId ? this.advance('finished') : undefined));
+    }, wait);
+    this.timer.unref?.();
+  }
+
+  positionMs(current = this.current) {
+    if (!current) return 0;
+    if (current.pausedAt != null) return current.pausedAt;
+    return Math.max(0, Math.min(current.durationMs, Date.now() - current.startedAt));
+  }
+
+  // Owner controls. Pausing keeps the position; resuming moves the start so
+  // every client picks up from the same spot.
+  setPaused(paused) {
+    return this.enqueueWork(() => {
+      const current = this.current;
+      if (!current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
+      if (paused && current.pausedAt == null) {
+        current.pausedAt = this.positionMs(current);
+        this.status = 'paused';
+      } else if (!paused && current.pausedAt != null) {
+        current.startedAt = Date.now() + RESUME_LEAD_MS - current.pausedAt;
+        current.pausedAt = null;
+        this.status = 'playing';
+      }
+      this.armTimer();
+      this.broadcast();
+    });
+  }
+
+  seek(positionMs) {
+    return this.enqueueWork(() => {
+      const current = this.current;
+      if (!current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
+      const target = Math.round(Number(positionMs));
+      if (!Number.isFinite(target)) throw djError(400, 'invalid_dj_position', 'That position is not valid.');
+      const clamped = Math.max(0, Math.min(current.durationMs - 1000, target));
+      if (current.pausedAt != null) current.pausedAt = clamped;
+      else current.startedAt = Date.now() + RESUME_LEAD_MS - clamped;
+      this.armTimer();
+      this.broadcast();
+    });
+  }
+
+  // Back: restarts the song when it is more than a few seconds in, otherwise
+  // plays the song before it again (the current one goes back to the front
+  // of the queue).
+  previous() {
+    return this.enqueueWork(async () => {
+      const current = this.current;
+      if (current && this.positionMs(current) > RESTART_THRESHOLD_MS) {
+        if (current.pausedAt != null) current.pausedAt = 0;
+        else current.startedAt = Date.now() + RESUME_LEAD_MS;
+        this.armTimer();
+        this.broadcast();
+        return;
+      }
+      const row = this.db.prepare(`
+        SELECT track_json, queued_by_user_id FROM dj_history
+        WHERE ended_at IS NOT NULL ${current ? 'AND id < ?' : ''}
+        ORDER BY id DESC LIMIT 1
+      `).get(...(current ? [current.historyId] : []));
+      const earlier = row && parseTrackJson(row.track_json);
+      if (!earlier) throw djError(409, 'dj_no_previous', 'There is no earlier song to go back to.');
+      const first = Number(this.db.prepare('SELECT COALESCE(MIN(position), 1) AS value FROM dj_queue').get().value);
+      const insert = this.db.prepare('INSERT INTO dj_queue (position, track_json, queued_by_user_id, created_at) VALUES (?, ?, ?, ?)');
+      const at = nowIso();
+      this.db.transaction(() => {
+        if (current) {
+          const { duration, artwork, ...rest } = current.track;
+          insert.run(first - 1, JSON.stringify(sanitizeTrack({ ...rest, duration, artwork })), current.queuedById, at);
+        }
+        insert.run(first - 2, JSON.stringify(earlier), row.queued_by_user_id, at);
+      })();
+      await this.advance(current ? 'previous' : null);
+    });
   }
 
   stop() {
@@ -950,11 +1037,14 @@ function registerDjRoutes({
   providers,
   log,
 }) {
+  providers.setLogger?.(log);
   const runtime = new DjRuntime({
     db,
     io,
-    cacheRoot: path.join(dataRoot, 'dj', 'cache'),
-    workRoot: path.join(dataRoot, 'dj', 'work'),
+    // Absolute, because res.sendFile refuses relative paths and the default
+    // install uses DB_PATH=./data/newchat.db (so dataRoot is relative).
+    cacheRoot: path.resolve(dataRoot, 'dj', 'cache'),
+    workRoot: path.resolve(dataRoot, 'dj', 'work'),
     providers,
     log,
   });
@@ -1101,11 +1191,24 @@ function registerDjRoutes({
     await runtime.skip(req.auth.user);
   }));
 
+  app.post('/api/dj/pause', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
+    await runtime.setPaused(req.body?.paused !== false);
+  }));
+
+  app.post('/api/dj/seek', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
+    await runtime.seek(req.body?.positionMs);
+  }));
+
+  app.post('/api/dj/previous', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
+    await runtime.previous();
+    runtime.prefetch();
+  }));
+
   app.post('/api/dj/stop', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
     await runtime.stop();
   }));
 
-  app.get('/api/dj/audio/:audioKey', downloadRateLimit, authRequired, requireAccess('view'), (req, res) => {
+  app.get('/api/dj/audio/:audioKey', authRequired, downloadRateLimit, requireAccess('view'), (req, res) => {
     const file = runtime.servableKey(req.params.audioKey);
     if (!file || !fs.existsSync(file)) {
       return apiError(res, 404, 'dj_audio_not_found', 'That song is not playing any more.');
@@ -1113,14 +1216,16 @@ function registerDjRoutes({
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=3600');
-    return res.sendFile(file, { dotfiles: 'deny' });
+    return res.sendFile(path.resolve(file), { dotfiles: 'deny' }, (error) => {
+      if (error && !res.headersSent) apiError(res, 500, 'dj_audio_failed', 'The song file could not be sent.');
+    });
   });
 
   // Cover art goes through the backend, so clients never contact YouTube,
   // Spotify or SoundCloud themselves. Only the image hosts the matcher
   // accepts are fetched, redirects are refused, and results are cached.
   const artworkCache = new Map();
-  app.get('/api/dj/artwork', downloadRateLimit, authRequired, requireAccess('view'), async (req, res) => {
+  app.get('/api/dj/artwork', authRequired, downloadRateLimit, requireAccess('view'), async (req, res) => {
     const url = match.safeArtwork(String(req.query.u || ''));
     if (!url) return apiError(res, 404, 'dj_artwork_not_found', 'That cover art is not available.');
     let entry = artworkCache.get(url);

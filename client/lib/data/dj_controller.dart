@@ -54,6 +54,7 @@ class DjController extends ChangeNotifier {
 
   AudioPlayer? _player;
   String? _loadedPlayId;
+  int? _loadedStartedAt;
   bool _playing = false;
   int _lastSeekAt = 0;
   bool _syncing = false;
@@ -64,6 +65,7 @@ class DjController extends ChangeNotifier {
   final Map<String, Future<File?>> _downloads = {};
   final Map<String, Future<Uint8List?>> _artwork = {};
   final Map<String, int> _downloadFailedAt = {};
+  final Map<String, String> _downloadErrors = {};
   Directory? _cacheDir;
 
   ServerDj get info => _info;
@@ -90,7 +92,11 @@ class DjController extends ChangeNotifier {
   Duration get position {
     final current = _room.current;
     if (current == null) return Duration.zero;
-    final ms = (serverNow - current.startedAt).clamp(0, current.durationMs);
+    final paused = current.pausedAt;
+    final ms = (paused ?? serverNow - current.startedAt).clamp(
+      0,
+      current.durationMs,
+    );
     return Duration(milliseconds: ms);
   }
 
@@ -341,13 +347,28 @@ class DjController extends ChangeNotifier {
       );
       return file;
     }();
-    final guarded = future.then<File?>((file) => file).catchError((Object _) {
-      _downloads.remove(audioKey);
-      _downloadFailedAt[audioKey] = DateTime.now().millisecondsSinceEpoch;
-      return null;
-    });
+    final guarded = future
+        .then<File?>((file) {
+          _downloadErrors.remove(audioKey);
+          return file;
+        })
+        .catchError((Object error) {
+          _downloads.remove(audioKey);
+          _downloadFailedAt[audioKey] = DateTime.now().millisecondsSinceEpoch;
+          _downloadErrors[audioKey] = _describe(error);
+          debugPrint('DJ download failed: ${_downloadErrors[audioKey]}');
+          return null;
+        });
     _downloads[audioKey] = guarded;
     return guarded;
+  }
+
+  static String _describe(Object error) {
+    if (error is ApiException) {
+      final code = error.statusCode;
+      return code == null ? error.message : '${error.message} (HTTP $code)';
+    }
+    return error.toString().replaceFirst(RegExp(r'^Exception: '), '');
   }
 
   Future<void> _pruneCache(Set<String> keep) async {
@@ -386,6 +407,7 @@ class DjController extends ChangeNotifier {
     _startTimer = null;
     final player = _player;
     _loadedPlayId = null;
+    _loadedStartedAt = null;
     if (_playing) {
       _playing = false;
       notifyListeners();
@@ -423,60 +445,96 @@ class DjController extends ChangeNotifier {
     }
     if (_room.current?.playId != current.playId || !shouldListen) return;
     if (file == null) {
-      _playbackProblem = 'Downloading the song from the server…';
-      notifyListeners();
+      final why = _downloadErrors[current.audioKey];
+      _setProblem(
+        why == null
+            ? 'Downloading the song from the server…'
+            : 'Could not download the song: $why. Retrying…',
+      );
       return;
     }
-    var expected = serverNow - current.startedAt;
-    if (expected >= current.durationMs - 250) {
-      await _stopPlayer();
-      return;
-    }
+    const step = Duration(seconds: 15);
     final player = _player ??= _createPlayer();
     try {
       if (_loadedPlayId != current.playId) {
         _playing = false;
-        await player.stop();
-        await player.setVolume(_playerVolume);
-        await player.setSource(
-          DeviceFileSource(file.path, mimeType: 'audio/mpeg'),
-        );
+        await player.stop().timeout(step);
+        await player.setVolume(_playerVolume).timeout(step);
+        await player
+            .setSource(DeviceFileSource(file.path, mimeType: 'audio/mpeg'))
+            .timeout(step);
         _loadedPlayId = current.playId;
+        _loadedStartedAt = current.startedAt;
         unawaited(_pruneCache({current.audioKey, ..._room.upNext}));
       }
-      expected = serverNow - current.startedAt;
+      // Paused by the owner: hold still at the shared position.
+      if (current.pausedAt != null) {
+        if (_playing) {
+          await player.pause().timeout(step);
+          _playing = false;
+          notifyListeners();
+        }
+        _setProblem(null);
+        return;
+      }
+      var expected = serverNow - current.startedAt;
+      if (expected >= current.durationMs - 250) {
+        await _stopPlayer();
+        return;
+      }
       if (expected < 0) {
         if (_playing) {
-          await player.pause();
+          await player.pause().timeout(step);
           _playing = false;
         }
         _startTimer?.cancel();
         _startTimer = Timer(Duration(milliseconds: -expected), _sync);
+        _loadedStartedAt = current.startedAt;
         return;
       }
       final now = DateTime.now().millisecondsSinceEpoch;
-      if (!_playing) {
-        await player.seek(Duration(milliseconds: expected));
-        await player.resume();
+      // The owner moved the song (seek, restart or resume): jump right away.
+      final moved = _loadedStartedAt != current.startedAt;
+      if (!_playing || moved) {
+        await player.seek(Duration(milliseconds: expected)).timeout(step);
+        if (!_playing) await player.resume().timeout(step);
         _playing = true;
+        _loadedStartedAt = current.startedAt;
         _lastSeekAt = now;
-        _playbackProblem = null;
+        _setProblem(null);
         notifyListeners();
         return;
       }
-      final actual = await player.getCurrentPosition();
+      final actual = await player.getCurrentPosition().timeout(step);
       if (actual == null || now - _lastSeekAt < 3000) return;
       expected = serverNow - current.startedAt;
       if ((actual.inMilliseconds - expected).abs() > _driftToleranceMs) {
-        await player.seek(Duration(milliseconds: expected));
+        await player.seek(Duration(milliseconds: expected)).timeout(step);
         _lastSeekAt = now;
       }
     } catch (error) {
       _playing = false;
       _loadedPlayId = null;
-      _playbackProblem = 'This device could not play the song.';
-      notifyListeners();
+      _loadedStartedAt = null;
+      debugPrint('DJ playback failed: $error');
+      _setProblem(
+        error is TimeoutException
+            ? 'This device\'s audio player did not respond. On Linux, check '
+                  'that GStreamer and its MP3 plugin (gst-plugins-good) are '
+                  'installed.'
+            : 'This device could not play the song: ${_describe(error)}',
+      );
+      // A stuck player is replaced on the next try.
+      final stuck = _player;
+      _player = null;
+      if (stuck != null) unawaited(stuck.dispose().catchError((_) {}));
     }
+  }
+
+  void _setProblem(String? problem) {
+    if (_playbackProblem == problem) return;
+    _playbackProblem = problem;
+    notifyListeners();
   }
 
   /// Cover art bytes, fetched once per address through the server.
@@ -587,6 +645,18 @@ class DjController extends ChangeNotifier {
       _request('POST', '/api/dj/skip-vote', body: {'skip': skip});
 
   Future<void> skip() => _request('POST', '/api/dj/skip');
+
+  /// Owner controls.
+  Future<void> setPaused(bool paused) =>
+      _request('POST', '/api/dj/pause', body: {'paused': paused});
+
+  Future<void> seekTo(Duration position) => _request(
+    'POST',
+    '/api/dj/seek',
+    body: {'positionMs': position.inMilliseconds},
+  );
+
+  Future<void> previous() => _request('POST', '/api/dj/previous');
 
   Future<void> stopRoom() => _request('POST', '/api/dj/stop');
 

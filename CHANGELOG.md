@@ -6,6 +6,22 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ: fixed songs never playing ("Downloading the song from the server…"
+  forever). On the default install the server's data path is relative, and
+  the song file endpoint refused relative paths, so every download failed.
+  The app now also shows the real reason when a download or the audio player
+  fails, and a stuck player no longer freezes playback.
+- DJ: owners get play/pause, next and back (restarts the song, or goes to the
+  one before) and can click or drag the progress bar to seek.
+- DJ: Spotify songs that the strict Synopti rules can't confirm now fall back
+  to the closest same-version upload (most of the title, a close length, and
+  the artist unless the length is within 8 seconds), so far fewer songs are
+  skipped. Remixes, live and sped-up versions and labelled clean edits of
+  explicit songs are still refused.
+- DJ: song files and cover art have their own per-account download limit, and
+  helper failures (YouTube lookups, downloads) are written to the server log
+  without links.
+
 - Release builds are faster: the Linux and Windows build workflows now run
   client validation and packaging as parallel jobs, cache the Flutter SDK and
   the native MLS Cargo build, and no longer queue behind a build of a

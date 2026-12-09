@@ -51,6 +51,20 @@ class Limiter {
   }
 }
 
+// Failures are logged without arguments or URLs (they can carry signed
+// media credentials): only yt-dlp's error line, with links removed.
+let logger = () => {};
+function setLogger(fn) {
+  logger = typeof fn === 'function' ? fn : () => {};
+}
+
+function helperProblem(error) {
+  const line = String(error?.stderr || error?.message || '')
+    .split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    .find((l) => /error/i.test(l)) || String(error?.message || 'failed');
+  return line.replace(/https?:\/\/\S+/g, '<link>').slice(0, 300);
+}
+
 const lookupLimiter = new Limiter(3);
 const downloadLimiter = new Limiter(2);
 
@@ -100,7 +114,8 @@ async function metadata(target, playlist = false) {
       '--playlist-end', '1001', ...(playlist ? [] : ['--no-playlist']), '--', target,
     ], { timeout: 120000, maxBuffer: 64 * 1024 * 1024 }));
     return JSON.parse(stdout);
-  } catch {
+  } catch (error) {
+    logger('lookup failed', helperProblem(error));
     throw providerError('The music provider could not load this request. It may be unavailable or blocking this server; try another link.');
   }
 }
@@ -120,7 +135,10 @@ async function searchMusic(query) {
         ? rows.filter((row) => row && /^[\w-]{11}$/.test(row.id) && row.available !== false)
         : [];
     })
-    .catch(() => []);
+    .catch((error) => {
+      logger('YouTube Music search failed', helperProblem(error));
+      return [];
+    });
   if (musicCache.size >= 200) musicCache.delete(musicCache.keys().next().value);
   musicCache.set(key, { expires: Date.now() + MUSIC_CACHE_MS, promise });
   return promise;
@@ -213,6 +231,7 @@ async function prepareAudio(url, { cacheRoot, workRoot, key, maxSeconds }) {
       fs.renameSync(temp, output);
       return { file: output, durationMs };
     } catch (error) {
+      logger('song download failed', helperProblem(error));
       removeQuietly(temp);
       for (const name of fs.readdirSync(workRoot)) {
         if (name.startsWith(stem)) removeQuietly(path.join(workRoot, name));
@@ -228,6 +247,7 @@ module.exports = {
   metadata,
   prepareAudio,
   searchMusic,
+  setLogger,
   spotifyData,
   toolsAvailable,
 };

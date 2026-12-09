@@ -69,7 +69,15 @@ class DjProgress extends StatefulWidget {
   final DjController controller;
   final bool compact;
 
-  const DjProgress({super.key, required this.controller, this.compact = false});
+  /// When set (owner only), clicking or dragging on the bar seeks there.
+  final void Function(Duration position)? onSeek;
+
+  const DjProgress({
+    super.key,
+    required this.controller,
+    this.compact = false,
+    this.onSeek,
+  });
 
   @override
   State<DjProgress> createState() => _DjProgressState();
@@ -77,6 +85,7 @@ class DjProgress extends StatefulWidget {
 
 class _DjProgressState extends State<DjProgress> {
   Timer? _timer;
+  double? _dragFraction;
 
   @override
   void initState() {
@@ -97,10 +106,12 @@ class _DjProgressState extends State<DjProgress> {
     final current = widget.controller.room.current;
     if (current == null) return const SizedBox.shrink();
     final position = widget.controller.position;
-    final fraction = current.durationMs <= 0
-        ? 0.0
-        : (position.inMilliseconds / current.durationMs).clamp(0.0, 1.0);
-    final bar = ClipRRect(
+    final fraction =
+        _dragFraction ??
+        (current.durationMs <= 0
+            ? 0.0
+            : (position.inMilliseconds / current.durationMs).clamp(0.0, 1.0));
+    Widget bar = ClipRRect(
       borderRadius: BorderRadius.circular(4),
       child: LinearProgressIndicator(
         value: fraction,
@@ -109,6 +120,39 @@ class _DjProgressState extends State<DjProgress> {
         valueColor: AlwaysStoppedAnimation(NewChatColors.accentGlow),
       ),
     );
+    final onSeek = widget.onSeek;
+    if (onSeek != null && !widget.compact && current.durationMs > 0) {
+      double at(Offset local, double width) =>
+          width <= 0 ? 0 : (local.dx / width).clamp(0.0, 1.0);
+      Duration toPosition(double value) =>
+          Duration(milliseconds: (value * current.durationMs).round());
+      bar = LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          return MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: const ValueKey('dj-seek-bar'),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) =>
+                  onSeek(toPosition(at(details.localPosition, width))),
+              onHorizontalDragUpdate: (details) => setState(
+                () => _dragFraction = at(details.localPosition, width),
+              ),
+              onHorizontalDragEnd: (_) {
+                final value = _dragFraction;
+                setState(() => _dragFraction = null);
+                if (value != null) onSeek(toPosition(value));
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: bar,
+              ),
+            ),
+          );
+        },
+      );
+    }
     if (widget.compact) return bar;
     final style = TextStyle(
       color: NewChatColors.textMuted,

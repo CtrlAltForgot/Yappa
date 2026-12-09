@@ -79,10 +79,30 @@ async function checkSpotifyMatching() {
     searchMusic: async () => [{ id: 'aaaaaaaaaa2', title: 'Super Soakers', artists: ['Sauce Twinz'], duration: 225, explicit: true }],
   });
   assert.deepEqual(explicit.map((c) => c.url), ['https://www.youtube.com/watch?v=aaaaaaaaaa2']);
-  const none = await match.matchCandidates({ ...track, spotifyExplicit: true }, {
+  // Nothing passes the strict rules: the lenient pass still finds the same
+  // version, never the labelled clean edit, a remix or a far-off length.
+  const loose = await match.matchCandidates({ ...track, spotifyExplicit: true }, {
     metadata: async () => ({ entries }), searchMusic: async () => [],
   });
-  assert.equal(none.length, 0);
+  assert.equal(loose[0].url, 'https://www.youtube.com/watch?v=aaaaaaaaaa2');
+  assert.equal(loose[0].match.fallback, true);
+  assert.ok(!loose.some((c) => /aaaaaaaaaa[135]/.test(c.url)));
+  const unattributed = await match.matchCandidates(
+    { title: 'Xtal', spotifyTitle: 'Xtal', spotifyArtists: ['Aphex Twin'], spotifyExplicit: false, duration: 294 },
+    {
+      metadata: async () => ({ entries: [
+        { id: 'bbbbbbbbbb1', title: 'Xtal', channel: 'ambient archive', duration: 291 },
+        { id: 'bbbbbbbbbb2', title: 'Xtal (Remix)', channel: 'Aphex Twin', duration: 294 },
+        { id: 'bbbbbbbbbb3', title: 'Xtal', channel: 'someone', duration: 200 },
+      ] }),
+      searchMusic: async () => [],
+    },
+  );
+  assert.deepEqual(unattributed.map((c) => c.url), ['https://www.youtube.com/watch?v=bbbbbbbbbb1']);
+  const nothing = await match.matchCandidates({ ...track, spotifyTitle: 'Entirely Other', title: 'Entirely Other' }, {
+    metadata: async () => ({ entries }), searchMusic: async () => [],
+  });
+  assert.equal(nothing.length, 0);
 
   assert.equal(match.isCleanMatch('Song (Live at Wembley)', 'Song'), false);
   assert.equal(match.isCleanMatch('Song (Live at Wembley)', 'Song - Live'), true);
@@ -188,10 +208,13 @@ async function checkHttpFlow() {
   const pass = (req, res, next) => next();
   const apiError = (res, status, code, message) => res.status(status).json({ ok: false, error: { code, message } });
   const runtime = dj.registerDjRoutes({
-    app, db, io, dataRoot: path.join(testDir, 'data'), authRequired, ownerOnly,
+    // Relative on purpose: the default install's DB_PATH is ./data/newchat.db,
+    // and res.sendFile rejects relative paths (songs never downloaded).
+    app, db, io, dataRoot: path.relative(process.cwd(), path.join(testDir, 'data')), authRequired, ownerOnly,
     settingsRateLimit: pass, contentRateLimit: pass, lookupRateLimit: pass, downloadRateLimit: pass,
     apiError, providers, log: () => {},
   });
+  assert.ok(path.isAbsolute(runtime.cacheRoot));
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -336,6 +359,36 @@ async function checkHttpFlow() {
     assert.equal(state.current.title, 'Video ddddddddddd');
     assert.ok(memberSocket.received.some((m) => m.event === 'dj:notice' && /Broken/.test(m.payload.message)));
 
+    // Owner controls: pause keeps the spot, seek moves it, back restarts the
+    // song or returns to the one before.
+    assert.equal((await call('member', 'POST', '/api/dj/pause', { paused: true })).status, 403);
+    assert.equal((await call('owner', 'POST', '/api/dj/pause', { paused: true })).status, 200);
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.status, 'paused');
+    assert.equal(state.paused, true);
+    assert.equal(typeof state.current.pausedAt, 'number');
+    assert.equal((await call('owner', 'POST', '/api/dj/seek', { positionMs: 30_000 })).status, 200);
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.current.pausedAt, 30_000);
+    assert.equal((await call('owner', 'POST', '/api/dj/seek', { positionMs: 'x' })).status, 400);
+    assert.equal((await call('owner', 'POST', '/api/dj/pause', { paused: false })).status, 200);
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.status, 'playing');
+    assert.equal(state.current.pausedAt, null);
+    assert.ok(Math.abs((state.serverTime - state.current.startedAt) - 30_000) < 1500);
+    const beforeBack = state.current.playId;
+    assert.equal((await call('owner', 'POST', '/api/dj/previous')).status, 200);
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.current.playId, beforeBack, 'back past 5 s restarts the song');
+    assert.ok(state.current.startedAt >= state.serverTime);
+    assert.equal((await call('owner', 'POST', '/api/dj/previous')).status, 200);
+    await runtime.chain;
+    await settle();
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.notEqual(state.current.title, 'Video ddddddddddd');
+    assert.equal(state.queue[0].title, 'Video ddddddddddd');
+    await call('owner', 'POST', '/api/dj/queue/clear');
+
     // Queue editing.
     await call('owner', 'POST', `/api/dj/playlists/${playlistId}/queue`, { shuffle: true });
     state = (await call('member', 'GET', '/api/dj/state')).body.state;
@@ -351,7 +404,7 @@ async function checkHttpFlow() {
     r = await call('member', 'GET', '/api/dj/popular');
     assert.equal(r.status, 200);
     assert.ok(r.body.popular.length >= 1);
-    assert.equal(r.body.popular[0].title, 'Video aaaaaaaaaaa');
+    assert.ok(r.body.popular.some((p) => p.title === 'Video aaaaaaaaaaa' && p.likes === 1));
     assert.ok(r.body.popular[0].plays >= 1);
     const popularHistoryId = r.body.popular[0].historyId;
     r = await call('member', 'POST', '/api/dj/queue', { fromHistoryId: popularHistoryId });

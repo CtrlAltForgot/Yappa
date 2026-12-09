@@ -1060,7 +1060,10 @@ Current shared-music state (DJ app, schema 15, 2026-12-09; design in
   logged because media URLs carry signed credentials. Cover art is fetched by
   the backend only from the matcher's image-host allowlist, with redirects
   refused, `image/jpeg|png|webp` only and a 2 MB cap, so clients never contact
-  providers directly. Search and queue requests share the expensive-operation
+  providers directly. Song and cover-art downloads have their own per-account
+  limit (checked after authentication). Owner-only playback controls (pause,
+  seek, back) sit beside the existing owner-only stop and reorder routes.
+  Search and queue requests share the expensive-operation
   rate limit.
 - Visibility: members on the server see the queue, who queued each song, votes,
   listeners and history. Search queries and requested links are sent from the

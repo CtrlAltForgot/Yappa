@@ -344,7 +344,11 @@ class _ServerDjViewState extends State<ServerDjView> {
                       ),
                     const SizedBox(height: 8),
                     Text(
-                      [?byLine, listenerText].join(' · '),
+                      [
+                        if (room.paused) 'Paused',
+                        ?byLine,
+                        listenerText,
+                      ].join(' · '),
                       style: TextStyle(
                         color: NewChatColors.textMuted,
                         fontSize: 12,
@@ -379,7 +383,47 @@ class _ServerDjViewState extends State<ServerDjView> {
             ],
           ),
           const SizedBox(height: 16),
-          DjProgress(controller: _dj),
+          DjProgress(
+            controller: _dj,
+            onSeek: info.canManage
+                ? (position) => _run(() => _dj.seekTo(position))
+                : null,
+          ),
+          if (info.canManage) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  key: const ValueKey('dj-previous'),
+                  tooltip: 'Back (restart, or the song before)',
+                  iconSize: 30,
+                  onPressed: () => _run(_dj.previous),
+                  icon: const Icon(Icons.skip_previous_rounded),
+                ),
+                const SizedBox(width: 10),
+                IconButton.filled(
+                  key: const ValueKey('dj-play-pause'),
+                  tooltip: room.paused ? 'Play' : 'Pause',
+                  iconSize: 34,
+                  onPressed: () => _run(() => _dj.setPaused(!room.paused)),
+                  icon: Icon(
+                    room.paused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                IconButton(
+                  key: const ValueKey('dj-next'),
+                  tooltip: 'Next song',
+                  iconSize: 30,
+                  onPressed: () => _run(_dj.skip),
+                  icon: const Icon(Icons.skip_next_rounded),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -415,7 +459,7 @@ class _ServerDjViewState extends State<ServerDjView> {
                 tooltip: 'Vote to skip this song',
                 onPressed: () => _run(() => _dj.skipVote(!skipped)),
               ),
-              if (canSkip)
+              if (canSkip && !info.canManage)
                 TextButton.icon(
                   key: const ValueKey('dj-skip'),
                   onPressed: () => _run(_dj.skip),
