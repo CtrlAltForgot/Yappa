@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
 import '../features/connect/connect_screen.dart';
 import '../features/shell/shell_screen.dart';
+import '../features/updates/app_update_banner.dart';
+import '../features/updates/app_update_controller.dart';
 import '../shared/network_asset_scope.dart';
 import 'app_state.dart';
 import 'theme.dart';
@@ -17,6 +20,7 @@ class YappaApp extends StatefulWidget {
 
 class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   late final Future<AppState> _appStateFuture;
+  late final AppUpdateController _updates;
   AppState? _appState;
 
   @override
@@ -24,6 +28,12 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _appStateFuture = _bootstrap();
+    _updates = AppUpdateController(
+      beforeRestart: () async {
+        await _appState?.prepareForAppExit();
+      },
+    );
+    unawaited(_updates.start().catchError((_) {}));
   }
 
   @override
@@ -40,6 +50,7 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _updates.dispose();
     _appState?.dispose();
     super.dispose();
   }
@@ -77,7 +88,12 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
               theme: buildYappaTheme(),
               builder: (context, child) => NetworkAssetScope(
                 loader: appState.downloadNetworkAsset,
-                child: child ?? const SizedBox.shrink(),
+                child: Column(
+                  children: [
+                    AppUpdateBanner(controller: _updates),
+                    Expanded(child: child ?? const SizedBox.shrink()),
+                  ],
+                ),
               ),
               home: appState.hasActiveSession
                   ? ShellScreen(appState: appState)

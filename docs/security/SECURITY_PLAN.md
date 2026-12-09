@@ -1474,6 +1474,27 @@ Before public DMs, Yappa must additionally define and verify:
 
 ## Priority 5: At-Rest, Supply-Chain, and Operational Security
 
+In-app client updates were added on 2026-12-08. A packaged client reads its
+own build commit from `yappa-build.json`, asks
+`api.github.com/repos/CtrlAltForgot/Yappa/releases` for published releases at
+startup and every six hours, and offers the newest one whose commit differs
+and whose publication is later than the running build. It accepts only assets
+served from this repository's release-download URL, requires a SHA-256 from
+GitHub's asset digest or the release's `.sha256` asset, enforces the declared
+size, verifies the hash while streaming to disk, and confirms the unpacked
+package's own build commit matches the release before anything is replaced.
+The swap runs after the client exits and restores the previous folder if the
+move fails. The trust anchor is GitHub over TLS plus control of the repository
+and its release workflow: packages are unsigned, the checksum comes from the
+same release as the package, and a compromised release or maintainer account
+would be installed by clients whose owners press Update. Signed update
+metadata with a key kept off GitHub is required before this is described as a
+secure update channel. The request reveals the client's IP address and
+update-check timing to GitHub and carries no Yappa identifiers. Unit tests
+cover release selection, checksum and commit rejection, and the folder swap on
+the platform running the tests; a real update between two published releases
+has not been performed yet.
+
 - Define encrypted backup and filesystem guidance for self-hosters.
 - The server bundle now includes an `age`-based encrypted backup command. It
   pauses the backend for SQLite consistency, streams `.env` and `data/`

@@ -97,6 +97,30 @@ Copy-Item `
   (Join-Path $repositoryRoot ".github/templates/README-Windows.txt") `
   (Join-Path $bundle "README-Windows.txt")
 
+# The in-app updater compares this identity with published releases.
+$buildCommit = if ($env:GITHUB_SHA) {
+  $env:GITHUB_SHA
+}
+else {
+  (git -C $repositoryRoot rev-parse HEAD).Trim()
+}
+if ($buildCommit -notmatch '^[a-f0-9]{40}$') {
+  throw "Build commit is not one full SHA"
+}
+$buildCommittedAt = [DateTimeOffset]::FromUnixTimeSeconds(
+  [long](git -C $repositoryRoot show -s --format=%ct $buildCommit).Trim()
+).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ")
+$buildInfo = [ordered]@{
+  version = $SafeVersion
+  commit = $buildCommit
+  committedAt = $buildCommittedAt
+} | ConvertTo-Json -Compress
+[IO.File]::WriteAllText(
+  (Join-Path $bundle "yappa-build.json"),
+  $buildInfo + "`n",
+  [Text.UTF8Encoding]::new($false)
+)
+
 $executable = Resolve-Path (Join-Path $bundle "yappa.exe")
 $process = Start-Process `
   -FilePath $executable `
