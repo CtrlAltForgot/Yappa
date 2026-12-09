@@ -89,6 +89,7 @@ RUNTIME_FILES=(
   "src/dj.js"
   "src/dj-match.js"
   "src/dj-sources.js"
+  "src/dj-artwork.js"
   "src/dj-ytmusic-search.py"
   "src/lan-discovery-relay.js"
   "src/moderation.js"
