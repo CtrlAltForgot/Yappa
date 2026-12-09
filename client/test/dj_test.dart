@@ -440,11 +440,85 @@ void main() {
             find.text('Super Soakers'),
             playing ? findsOneWidget : findsNothing,
           );
+          if (owner && playing && size.width > 1000) {
+            // Back, play/pause and next share the line with the votes.
+            expect(
+              tester.getCenter(find.byKey(const ValueKey('dj-play-pause'))).dy,
+              closeTo(
+                tester.getCenter(find.byKey(const ValueKey('dj-like'))).dy,
+                1,
+              ),
+            );
+          }
           await tester.pumpWidget(const SizedBox.shrink());
           controller.dispose();
         }
       }
     }
+  });
+
+  testWidgets('an idle room lists only five favourite songs', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = ApiClient(
+      clientFactory: (_) => MockClient((request) async {
+        if (request.url.path == '/api/dj/popular') {
+          return _json({
+            'ok': true,
+            'popular': [
+              for (var i = 0; i < 8; i++)
+                {
+                  'historyId': '$i',
+                  'title': 'Favourite $i',
+                  'artist': 'Band',
+                  'duration': 180,
+                  'plays': 9 - i,
+                  'likes': 1,
+                },
+            ],
+          });
+        }
+        return _json({'ok': false}, 404);
+      }),
+    );
+    tester.view.physicalSize = const Size(1400, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = DjController(api: api);
+    controller.attach(
+      serverId: 's',
+      baseUrl: _base,
+      token: 't',
+      emitListen: (_) {},
+    );
+    final state = _state()..remove('current');
+    controller.debugSetInfo(
+      const ServerDj(
+        enabled: true,
+        canManage: true,
+        canView: true,
+        canQueue: true,
+      ),
+      room: DjRoomState.fromJson(state),
+    );
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ServerDjView.forController(
+              controller: controller,
+              currentUserId: '1',
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(find.text('Favourite 0'), findsOneWidget);
+    expect(find.text('Favourite 4'), findsOneWidget);
+    expect(find.text('Favourite 5'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
   });
 
   test('room state counts the whole queue and settings carry Spotify', () {

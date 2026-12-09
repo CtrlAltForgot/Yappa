@@ -21,7 +21,7 @@ independent review justify that claim.
   them. Server owners also get back, play/pause, next and a draggable
   timeline on that small player. Server owners can pause, skip, go back and jump to any point in the
   song by clicking the progress bar. When nothing is playing, the
-  DJ tab shows the songs your server likes most so you can queue them in one
+  DJ tab shows the five songs your server likes most so you can queue them in one
   click. Paste a Spotify playlist link to import the whole thing, even
   thousands of songs, once your server owner has connected Spotify with the
   "Set up Spotify" guide in Server Admin > DJ. Your server needs the latest Yappa backend for this.
