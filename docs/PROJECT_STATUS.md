@@ -1,6 +1,6 @@
 # Project Status
 
-_Snapshot: 2026-08-04_
+_Snapshot: 2026-12-08_
 
 Yappa is in pre-alpha stabilization and limited friend testing. It is intended
 for contributors and informed testers who accept data loss, compatibility
@@ -29,15 +29,19 @@ breakage, unsigned binaries, and incomplete security/platform validation.
 
 - Extensive local backend/security, migration, deployment, backup, and client
   test results are recorded in the internal project and security plans.
-- Hosted Linux and Windows development artifacts were published as August 2026
-  prereleases with checksums/evidence at recorded commits.
+- Hosted Linux and Windows development artifacts are published as
+  prereleases with checksums/evidence at recorded commits; the current one is
+  the December 2026 pretest.
 - Hosted macOS packaging gates passed at a recorded candidate revision.
 - The production-like Unraid deployment has received targeted operator checks.
 
 ## Validation still missing
 
 - Independent security and cryptographic review.
-- Complete native two-client media, wrong/no-key, and traffic-inspection gates.
+- A confirmed two-person Windows/Linux call on current builds, then the
+  complete native two-client media, wrong/no-key, and traffic-inspection gates.
+- The native MLS dependency audit currently reports unresolved RustSec
+  advisories (crypto-bigint, curve25519-dalek, serde_json).
 - Broad off-LAN, restrictive-network, TURN, NAT, and recovery testing.
 - Real Windows/macOS secure-storage and complete client behavior validation.
 - Code signing/notarization and supported upgrade/rollback releases.

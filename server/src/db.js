@@ -1145,7 +1145,7 @@ function linkAttachmentsToMessage(db, { attachmentIds, messageId, channelId, use
   return getAttachmentsForMessageIds(db, [messageId]).get(Number(messageId)) || [];
 }
 
-function getAttachmentsForMessageIds(db, messageIds) {
+function getAttachmentsForMessageIds(db, messageIds, { includeDeleted = false } = {}) {
   const map = new Map();
   if (!Array.isArray(messageIds) || messageIds.length === 0) {
     return map;
@@ -1156,7 +1156,7 @@ function getAttachmentsForMessageIds(db, messageIds) {
   SELECT *
   FROM attachments
   WHERE message_id IN (${placeholders})
-  AND deleted_at IS NULL
+  ${includeDeleted ? '' : 'AND deleted_at IS NULL'}
   ORDER BY id ASC
   `).all(...messageIds);
 

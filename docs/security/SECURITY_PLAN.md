@@ -306,8 +306,13 @@ Before public internet exposure:
     listener; invalid/non-HTTPS advertised routes fail closed. Focused
     normalization, signature, and route tests pass. The real release client
     removed the saved plaintext `:4100` route and persisted the secure public
-    origin after production discovery. Realtime and media fallback validation
-    remain pending.
+    origin after production discovery. A 2026-09-29 Nobara pretest found the
+    LiveKit HTTP override recursively created its own clients. The client now
+    creates a fresh direct HTTP client per request through the base override,
+    retaining SNI and normal certificate validation while dialing the LAN IP.
+    A real single-client voice join connected and reached LiveKit's local frame
+    encryption ready event; the local screen chooser and preview also worked.
+    Reconnection, remote media, and off-LAN fallback validation remain pending.
 
 Acceptance requires automated negative tests proving unrelated, logged-out,
 banned, and insufficiently privileged users cannot retrieve or mutate scoped
@@ -315,6 +320,16 @@ resources. The current suite covers the implemented single-community role
 model; future private-channel roles must extend the matrix before release.
 
 ## Priority 2: Session and Account Hardening
+
+Account creation is open by default: any client that reaches the server and
+presents a valid YUID proof can create a member account, and a public server's
+address appears in certificate-transparency records. As of 2026-12-08 the
+backend accepts `ACCOUNT_REGISTRATION=closed`, which refuses new accounts with
+HTTP 403 `registration_closed` once the owner account exists while leaving
+existing sign-ins unchanged. A disposable-server integration test covers
+closed bootstrap, the open default, and closing again with existing accounts.
+There is no in-app toggle or invitation flow yet, and the setting has not been
+deployed to Unraid.
 
 1. Store server-side session-token hashes rather than reusable raw tokens.
    Implemented on 2026-07-23 with transparent migration of active legacy
@@ -332,7 +347,12 @@ model; future private-channel roles must extend the matrix before release.
    keyring-only restart were verified without reading secret values: the
    plaintext token/private-key preferences and legacy YUID identity file were
    absent afterward. Linux analysis and debug build passed. Windows build and
-   runtime migration remain pending on Windows hardware.
+   runtime migration remain pending on Windows hardware. A 2026-09-29 Nobara
+   restart encountered a temporary Secret Service read error, then opened
+   signed in on retry without changing stored credentials. Client secret
+   operations now retry that specific transient Linux error briefly and show
+   a clear wallet-unavailable message if it persists. The keyring remains the
+   only bearer-token and private-key store; no plaintext fallback is added.
 3. Add expiry, idle timeout, rotation, per-device session listing, and remote
    revocation.
    Implemented on 2026-07-24. New and migrated sessions have a configurable
@@ -449,7 +469,9 @@ secure-storage, and WebKit plugins with all linked dependencies resolving on
 the validation host. The client gates a
 successful join on LiveKit's
 local `kOk`/`kKeyRatcheted` frame-cryptor event and stops every local media
-type on a cryptor error, but this has not been exercised on native hardware.
+type on a cryptor error. The 2026-09-29 local Nobara join exercised the positive frame-cryptor-ready
+gate on native hardware. Wrong-key and cryptor-failure behavior remains
+untested with real native clients.
 The backend coordination is deployed. On 2026-07-24 the active Unraid
 LiveKit configuration reported TURN enabled on UDP `443`, the host listener
 was present, and Caddy remained off that UDP socket. An off-LAN relay-only
@@ -931,10 +953,13 @@ channels. Before release:
 
 ### Durable-Chat Security Gate
 
-The public product contract is indefinite message and attachment retention
-until explicit authorized deletion. Efficiency work may compact derived caches
-and indexes, but must not silently remove the sole durable ciphertext,
-attachment, authenticated mutation, or cryptographic recovery material.
+The default product contract is indefinite message and attachment retention
+until explicit authorized deletion. An owner may choose a visible, prospective
+time limit for new chat attachments; existing active files keep their previous
+expiry, and returning to forever clears pending expiry on active files.
+Efficiency work may compact derived caches and indexes, but must not silently
+remove the sole durable ciphertext, attachment, authenticated mutation, or
+cryptographic recovery material.
 
 `../architecture/PERSISTENT_CHAT.md` defines the storage and verification contract. Security
 completion additionally requires:
@@ -983,17 +1008,39 @@ Verified attachment-retention increment, 2026-07-28:
   policy. Fresh settings use `0`; migration resets existing settings and
   removes `expires_at` from every active ordinary and encrypted attachment.
   Explicit deletion markers are not changed or resurrected.
-- The owner settings API rejects any nonzero timed-retention value. This avoids
-  presenting a hidden API-only deletion policy as an informed server choice;
-  a future retention feature must be prospective, visible, authorized, and
-  independently tested before this restriction changes.
+- At this increment, the owner settings API rejected nonzero timed-retention
+  values to avoid a hidden API-only deletion policy. The 2026-09-29 Storage
+  control below supersedes that temporary restriction.
 - A version-3 migration fixture proves an active attachment row survives with
   expiry removed. Authorization coverage proves the default and rejection
   boundary, and encrypted-upload coverage proves new ciphertext has no expiry.
 
-Schema version 4 is not deployed to Unraid because approved SSH access remains
-unavailable. A verified encrypted pre-upgrade backup and post-migration
-attachment/file/integrity checks are mandatory before production activation.
+The 2026-07-28 restriction on timed retention was superseded in source on
+2026-09-29. The owner Storage tab now defaults to Keep forever and requires an
+explicit confirmation before setting 1-3650 days for future ordinary or
+encrypted uploads. The server rejects out-of-range and non-owner requests.
+Returning to forever clears expiry only for still-active attachments; deleted
+files are never restored. Expired ordinary attachments remain visible in
+authorized message history as unavailable metadata without a signed download
+URL. A synthetic integration test covers a timed image upload, policy reversal,
+and deletion of active and previously expired image records with SQLite
+foreign keys enforced. The message delete transaction now tombstones and
+detaches every linked attachment before deleting its parent message.
+
+Owner storage reports disk headroom, database bytes, ordinary attachment bytes
+with an image subset, and opaque encrypted attachment bytes. An
+unreadable backup directory produces an unknown backup size while verified
+capacity remains available; incomplete core metrics make the response fail
+closed rather than showing zero. On 2026-09-29 the existing SSH key enabled a
+live upgrade after an encrypted, independently restore-tested backup. An
+isolated copy and then the live database migrated from schema 3 to 6 with two
+users, 18 messages, four attachment records, no foreign-key violations, and
+SQLite integrity `ok`. The installed backend passed HTTPS, realtime, and
+guarded LiveKit route verification. The Storage route now requires owner
+authentication rather than returning HTTP 404. The owner confirmed Storage
+figures load and ordinary-chat scrolling is steady in the rebuilt Linux
+client. An owner-chosen old-image deletion still needs live acceptance; no
+production message was deleted during this pass.
 
 Verified durable-storage headroom increment, 2026-07-28:
 
@@ -1203,7 +1250,8 @@ Verified plaintext bounded-window increment, 2026-07-28:
   channel, direction, message, viewer, and protocol version. The client
   validates the echoed direction and message boundary and never derives cursor
   contents from a numeric message identifier.
-- The client can evict the opposite edge of its 1,000-message working window
+- The client can evict the opposite edge of its working window (1,000 rows in
+  this 2026-07-28 increment, reduced to 200 on 2026-09-29 for exact scrolling)
   and persist the exact authenticated return boundary. New realtime rows do
   not silently alter an older visible window; reconnect catch-up advances its
   durable resume checkpoint until the user returns toward current history.
@@ -1703,6 +1751,16 @@ published on 2026-08-02 as non-draft GitHub prerelease
 `v0.1.0-dev.20260802`, targeting exact build commit `2078d02`. This is a
 limited pretest distribution, not a supported secure release; the
 reporting and release-claim restrictions in this document remain in force.
+
+The 2026-09-30 Linux high-refresh engine experiment is local to the Nobara
+test build. The normal hosted Linux artifact still uses Flutter 3.44.7's stock
+engine. `build-linux.sh` can accept an explicitly supplied patched engine
+library through `YAPPA_FLUTTER_ENGINE_LIBRARY`; that file is copied before the
+existing dependency, build-path, and secret-marker scans, and its SHA-256 is
+recorded with build diagnostics. This optional route has not passed a hosted
+artifact/provenance run, so it is not yet a claim about downloadable builds.
+The patch and pinned source revision are documented in
+`client/packaging/linux/README-high-refresh.md`.
 
 That inspection initially exposed absolute build-home paths in generated
 plugin runtime metadata and Rust dependency panic-location strings. Linux

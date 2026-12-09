@@ -4,8 +4,9 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 APP_DIR="$SCRIPT_DIR"
 DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-APP_ID="chat.yappa.client"
+APP_ID="com.example.Yappa"
 DESKTOP_FILE="$DESKTOP_DIR/${APP_ID}.desktop"
+LEGACY_DESKTOP_FILE="$DESKTOP_DIR/chat.yappa.client.desktop"
 ICON_FILE="$APP_DIR/assets/yappa_logo.png"
 EXEC_FILE="$APP_DIR/Yappa"
 LAUNCHER_FILE="$APP_DIR/run-yappa.sh"
@@ -27,10 +28,24 @@ Icon=$ICON_FILE
 Terminal=false
 Categories=Network;Chat;
 StartupNotify=true
-StartupWMClass=Yappa
+StartupWMClass=$APP_ID
 X-GNOME-UsesNotifications=true
 DBusActivatable=false
 EOF
+
+# Keep older pinned launchers functional without showing a duplicate menu entry.
+if [[ -f "$LEGACY_DESKTOP_FILE" ]] && grep -qx 'Name=Yappa' "$LEGACY_DESKTOP_FILE"; then
+  cat > "$LEGACY_DESKTOP_FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Yappa
+Exec=$LAUNCHER_FILE --direct-exec %U
+Icon=$ICON_FILE
+Terminal=false
+NoDisplay=true
+StartupWMClass=$APP_ID
+EOF
+fi
 
 chmod 644 "$DESKTOP_FILE"
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -45,11 +60,18 @@ if [[ -z "${XDG_CURRENT_DESKTOP:-}" ]]; then
   fi
 fi
 
+# GTK defaults to X11 on some Wayland sessions. That path is limited to 60 Hz
+# on KDE/Xwayland even when the window is on a faster display.
+if [[ -n "${WAYLAND_DISPLAY:-}" && -z "${GDK_BACKEND:-}" ]]; then
+  export GDK_BACKEND=wayland
+fi
+
 IMPORT_VARS=(
   DISPLAY
   WAYLAND_DISPLAY
   XDG_CURRENT_DESKTOP
   XDG_SESSION_TYPE
+  GDK_BACKEND
   XAUTHORITY
   DBUS_SESSION_BUS_ADDRESS
   PATH

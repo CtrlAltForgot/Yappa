@@ -718,15 +718,80 @@ async function run() {
     (await settingsResponse.json()).settings.attachmentRetentionDays,
     0,
   );
-  const expiringRetentionResponse = await request('/api/server/settings', {
+  const invalidRetentionResponse = await request('/api/server/settings', {
+    method: 'PATCH',
+    token: owner.token,
+    body: { attachmentRetentionDays: -1 },
+  });
+  assert.equal(invalidRetentionResponse.status, 400);
+  assert.equal(
+    (await invalidRetentionResponse.json()).error?.code,
+    'invalid_attachment_retention_days',
+  );
+  const timedRetentionResponse = await request('/api/server/settings', {
     method: 'PATCH',
     token: owner.token,
     body: { attachmentRetentionDays: 30 },
   });
-  assert.equal(expiringRetentionResponse.status, 400);
+  assert.equal(timedRetentionResponse.status, 200);
   assert.equal(
-    (await expiringRetentionResponse.json()).error?.code,
-    'invalid_attachment_retention_days',
+    (await timedRetentionResponse.json()).settings.attachmentRetentionDays,
+    30,
+  );
+  await expectStatus('/api/server/settings', 403, {
+    method: 'PATCH',
+    token: member.token,
+    body: { attachmentRetentionDays: 1 },
+  });
+  const timedImageForm = new FormData();
+  timedImageForm.append('channelId', textChannel.id);
+  timedImageForm.append(
+    'file',
+    new Blob([Buffer.from([0x89, 0x50, 0x4e, 0x47])], {
+      type: 'image/png',
+    }),
+    'future-image.png',
+  );
+  const timedImageResponse = await fetch(
+    `${baseUrl}/api/uploads/attachments`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}` },
+      body: timedImageForm,
+    },
+  );
+  assert.equal(timedImageResponse.status, 201);
+  const timedImage = (await timedImageResponse.json()).attachment;
+  const timedImageDb = new Database(dbPath);
+  assert.ok(timedImageDb.prepare(
+    'SELECT expires_at FROM attachments WHERE id = ?',
+  ).get(timedImage.id).expires_at);
+  timedImageDb.close();
+  const timedImageMessageResponse = await request(
+    `/api/channels/${textChannel.id}/messages`,
+    {
+      method: 'POST',
+      token: owner.token,
+      body: { content: 'retention check', attachmentIds: [timedImage.id] },
+    },
+  );
+  assert.equal(timedImageMessageResponse.status, 201);
+  const timedImageMessage = (await timedImageMessageResponse.json()).message;
+  const foreverRetentionResponse = await request('/api/server/settings', {
+    method: 'PATCH',
+    token: owner.token,
+    body: { attachmentRetentionDays: 0 },
+  });
+  assert.equal(foreverRetentionResponse.status, 200);
+  const foreverDb = new Database(dbPath);
+  assert.equal(foreverDb.prepare(
+    'SELECT expires_at FROM attachments WHERE id = ?',
+  ).get(timedImage.id).expires_at, null);
+  foreverDb.close();
+  await expectStatus(
+    `/api/channels/${textChannel.id}/messages/${timedImageMessage.id}`,
+    200,
+    { method: 'DELETE', token: owner.token },
   );
   const storageResponse = await request('/api/server/storage', {
     token: owner.token,
@@ -1704,6 +1769,81 @@ async function run() {
     secondCatchUp.page.forwardCursor,
   );
 
+  const attachedMessageResponse = await request(
+    `/api/channels/${textChannel.id}/messages`,
+    {
+      method: 'POST',
+      token: owner.token,
+      body: { content: 'message with an old image' },
+    },
+  );
+  assert.equal(attachedMessageResponse.status, 201);
+  const attachedMessage = (await attachedMessageResponse.json()).message;
+  const attachmentDb = new Database(dbPath);
+  attachmentDb.pragma('foreign_keys = ON');
+  const insertAttachment = attachmentDb.prepare(`
+    INSERT INTO attachments (
+      server_id, channel_id, message_id, uploader_user_id, kind,
+      original_name, stored_name, relative_path, mime_type, size_bytes,
+      created_at, expires_at, deleted_at
+    ) VALUES (?, ?, ?, ?, 'image', 'old.png', 'old.png', ?,
+      'image/png', 4, ?, ?, ?)
+  `);
+  const attachmentCreatedAt = new Date().toISOString();
+  const activeAttachmentId = insertAttachment.run(
+    'synthetic-server', textChannel.id, attachedMessage.id, owner.user.id,
+    'synthetic/active.png', attachmentCreatedAt, null, null,
+  ).lastInsertRowid;
+  const expiredAttachmentId = insertAttachment.run(
+    'synthetic-server', textChannel.id, attachedMessage.id, owner.user.id,
+    'synthetic/expired.png', attachmentCreatedAt, attachmentCreatedAt,
+    attachmentCreatedAt,
+  ).lastInsertRowid;
+  attachmentDb.close();
+
+  const historyWithExpiredImage = await request(
+    `/api/channels/${textChannel.id}/messages?limit=100`,
+    { token: owner.token },
+  );
+  assert.equal(historyWithExpiredImage.status, 200);
+  const imageMessage = (await historyWithExpiredImage.json()).messages.find(
+    (item) => item.id === attachedMessage.id,
+  );
+  assert.ok(imageMessage);
+  assert.equal(imageMessage.attachments.length, 2);
+  const expiredImage = imageMessage.attachments.find(
+    (item) => item.id === String(expiredAttachmentId),
+  );
+  assert.ok(expiredImage?.deletedAt);
+  assert.equal(expiredImage.url, null);
+
+  await expectStatus(
+    `/api/channels/${textChannel.id}/messages/${attachedMessage.id}`,
+    403,
+    { method: 'DELETE', token: member.token },
+  );
+  const attachedDeleteResponse = await request(
+    `/api/channels/${textChannel.id}/messages/${attachedMessage.id}`,
+    { method: 'DELETE', token: owner.token },
+  );
+  assert.equal(attachedDeleteResponse.status, 200);
+  const afterAttachmentDelete = new Database(dbPath);
+  afterAttachmentDelete.pragma('foreign_keys = ON');
+  assert.equal(
+    afterAttachmentDelete.prepare('SELECT id FROM messages WHERE id = ?')
+      .get(attachedMessage.id),
+    undefined,
+  );
+  const detachedAttachments = afterAttachmentDelete.prepare(`
+    SELECT id, message_id, deleted_at FROM attachments WHERE id IN (?, ?)
+    ORDER BY id
+  `).all(activeAttachmentId, expiredAttachmentId);
+  assert.equal(detachedAttachments.length, 2);
+  assert.ok(detachedAttachments.every((item) =>
+    item.message_id === null && item.deleted_at !== null));
+  assert.deepEqual(afterAttachmentDelete.pragma('foreign_key_check'), []);
+  afterAttachmentDelete.close();
+
   const encryptionDb = new Database(dbPath);
   encryptionDb
     .prepare(`
@@ -2023,7 +2163,7 @@ async function run() {
   const postLimitDb = new Database(dbPath);
   assert.equal(
     postLimitDb
-      .prepare('SELECT COUNT(*) AS count FROM attachments')
+      .prepare('SELECT COUNT(*) AS count FROM attachments WHERE deleted_at IS NULL')
       .get().count,
     0,
   );

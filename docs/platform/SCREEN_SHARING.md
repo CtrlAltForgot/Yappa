@@ -6,7 +6,7 @@ This is the architecture, status, and handoff document for desktop capture,
 desktop audio, LiveKit publication, and screen-sharing UI state. Read it before
 changing any of those areas and update it whenever behavior or plans change.
 
-Last updated: 2026-08-02.
+Last updated: 2026-09-29.
 
 Realtime media E2EE is specified in `../security/MEDIA_E2EE.md` and its device registry,
 room-key coordination, signed envelope relay, epoch rotation, and LiveKit GCM
@@ -74,6 +74,33 @@ Flutter tests and analysis pass. Exact-commit `58955c9` hosted Linux run
 startup-smoke gates, and the independently verified artifacts are published in
 prerelease `v0.1.0-dev.20260802.3`. A packaged Nobara/Windows retest is still
 required before call or screen-sharing behavior is considered fixed.
+
+On 2026-09-29, the installed prerelease still overflowed during a real Nobara
+voice join. A diagnostic local build located the failure in LiveKit signaling,
+after room-key coordination had completed. The certificate-preserving LAN
+override constructed `HttpClient` inside its own `createHttpClient` callback,
+recursing until stack overflow. A temporary single-client workaround reached
+signaling but failed after LiveKit's preparation request closed that reused
+client. The client now subclasses `HttpOverrides` and calls the base
+`createHttpClient` implementation, providing a fresh certificate-validating
+client for each preparation and WebSocket request. A regression test covers
+the prepare-close-connect sequence. A subsequent real Nobara join stayed
+connected; logs confirmed signaling, microphone enablement, and the local
+LiveKit frame-encryption-ready event. In the same session the KDE screen-share
+chooser opened and Yappa displayed a local preview. This verifies one local
+Linux join and local capture preview only. Remote screen reception, a second
+client, reconnection, long-running media, and off-LAN routing still need real
+tests.
+
+Closing the first test window during an active share produced a native Linux
+segmentation fault in the NVIDIA EGL / Flutter raster path. Yappa now handles
+the Linux app-exit request by awaiting local LiveKit and portal-capture
+teardown before Flutter destroys its GL view. A repeat Nobara share ran for
+several minutes and closed normally with exit code 0. One successful shutdown
+does not cover repeated start/stop or long-duration capture. While sharing at
+the default 1080p/60 tier, the test process group used roughly 470 MiB and
+several CPU cores; the busiest threads were GStreamer capture/conversion and
+WebRTC software encoders. NVIDIA reported no Yappa hardware video-encoder use.
 
 ## Product Requirements
 

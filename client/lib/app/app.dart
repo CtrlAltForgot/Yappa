@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/material.dart';
 
 import '../features/connect/connect_screen.dart';
@@ -13,14 +15,21 @@ class YappaApp extends StatefulWidget {
   State<YappaApp> createState() => _YappaAppState();
 }
 
-class _YappaAppState extends State<YappaApp> {
+class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   late final Future<AppState> _appStateFuture;
   AppState? _appState;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _appStateFuture = _bootstrap();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    await _appState?.prepareForAppExit();
+    return AppExitResponse.exit;
   }
 
   Future<AppState> _bootstrap() async {
@@ -30,6 +39,7 @@ class _YappaAppState extends State<YappaApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _appState?.dispose();
     super.dispose();
   }

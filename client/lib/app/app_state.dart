@@ -54,7 +54,9 @@ class AppState extends ChangeNotifier {
   static const _globalYuidKey = 'yappa_global_yuid';
   static const _voiceMemberVolumesKey = 'yappa_voice_member_volumes';
   static const int _persistedMessagesPerChannel = 200;
-  static const int _activeMessagesPerChannel = 1000;
+  // The message viewport measures this bounded page exactly so mixed-height
+  // previews do not make the scrollbar resize while it is being used.
+  static const int _activeMessagesPerChannel = 200;
 
   final ApiClient _api = ApiClient();
   final SecretStorage _secretStorage;
@@ -112,6 +114,8 @@ class AppState extends ChangeNotifier {
   bool _voiceTransportMuteSyncQueued = false;
   int _voiceJoinGeneration = 0;
   Future<void> _voiceAbortFuture = Future<void>.value();
+  _VoiceRejoinIntent? _voiceRejoinIntent;
+  bool _voiceRejoinRunning = false;
   final Set<String> _voiceOfferInFlightPeerIds = {};
 
   static const double _defaultVoiceActivityStartThreshold = 0.12;
@@ -843,7 +847,14 @@ class AppState extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> joinVoiceDeck(String channelId) async {
+  Future<void> joinVoiceDeck(
+    String channelId, {
+    bool resumingAfterReconnect = false,
+  }) async {
+    if (!resumingAfterReconnect) {
+      // A deliberate join replaces any pending automatic rejoin.
+      _voiceRejoinIntent = null;
+    }
     if (!hasActiveSession) {
       throw Exception('No active session.');
     }
@@ -942,6 +953,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> leaveVoiceDeck() async {
+    _voiceRejoinIntent = null;
     _voiceJoinGeneration += 1;
     if (!hasActiveSession) {
       throw Exception('No active session.');
@@ -981,6 +993,25 @@ class AppState extends ChangeNotifier {
       rethrow;
     } finally {
       _setBusy(false);
+    }
+  }
+
+  /// Finish native media capture before Flutter destroys its Linux GL view.
+  Future<void> prepareForAppExit() async {
+    _voiceRejoinIntent = null;
+    _voiceJoinGeneration += 1;
+    _mediaE2ee.end();
+    try {
+      await _voiceTransport.leaveVoiceChannel();
+    } catch (_) {}
+    try {
+      await stopMicInputCapture();
+    } catch (_) {}
+    final realtime = _realtime;
+    if (realtime != null && isInVoiceDeckOnSelectedServer) {
+      try {
+        await realtime.leaveVoiceDeck().timeout(const Duration(seconds: 2));
+      } catch (_) {}
     }
   }
 
@@ -1609,7 +1640,16 @@ class AppState extends ChangeNotifier {
         token: token,
       );
     } on ApiException catch (error) {
+      if (error.statusCode == 404) {
+        throw ApiException(
+          'This server needs the current Yappa backend before storage usage can be shown.',
+          statusCode: 404,
+          code: 'server_update_required',
+        );
+      }
       throw Exception(error.message);
+    } catch (_) {
+      throw Exception('Could not reach this server to check storage usage.');
     }
   }
 
@@ -3100,7 +3140,13 @@ class AppState extends ChangeNotifier {
       return;
     }
 
+    // A manual "Retry connection" rebuilds the client for the same server and
+    // must not forget the voice deck the outage interrupted.
+    final pendingVoiceRejoin = _voiceRejoinIntent;
     _disconnectRealtime();
+    if (pendingVoiceRejoin != null && pendingVoiceRejoin.serverId == serverId) {
+      _voiceRejoinIntent = pendingVoiceRejoin;
+    }
 
     _realtime = RealtimeClient(
       onHello: (server, channels, members, voice, meVoiceState) {
@@ -3198,6 +3244,7 @@ class AppState extends ChangeNotifier {
         _unreachableServerId = null;
         _lastError = null;
         notifyListeners();
+        _resumeVoiceDeckAfterReconnect(serverId);
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
       onError: (_) {
@@ -3216,6 +3263,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _disconnectRealtime() {
+    _voiceRejoinIntent = null;
     _voiceJoinGeneration += 1;
     _mediaE2ee.end();
     _voiceAbortFuture = _voiceAbortFuture.catchError((_) {}).then((_) async {
@@ -3238,8 +3286,10 @@ class AppState extends ChangeNotifier {
   void _handleRealtimeUnavailable(String serverId) {
     if (_activeServerId != serverId) return;
     _unreachableServerId = serverId;
-    _lastError =
-        'This server is unreachable right now. Yappa will keep trying, or you can retry now.';
+    _rememberVoiceDeckForRejoin(serverId);
+    _lastError = _voiceRejoinIntent != null
+        ? 'Connection lost. Yappa will rejoin your voice deck when it reconnects, or you can retry now.'
+        : 'This server is unreachable right now. Yappa will keep trying, or you can retry now.';
     _voiceJoinGeneration += 1;
     _mediaE2ee.end();
     _voiceAbortFuture = _voiceAbortFuture.catchError((_) {}).then((_) async {
@@ -3256,6 +3306,115 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     });
     notifyListeners();
+  }
+
+  /// Remembers the voice deck (and mute choices) an outage is about to end,
+  /// so the same deck can be rejoined once realtime coordination returns.
+  void _rememberVoiceDeckForRejoin(String serverId) {
+    if (_voiceRejoinIntent != null) return;
+    if (selectedServerId != serverId) return;
+    final channelId = currentVoiceChannelIdForSelectedServer;
+    if (channelId == null || channelId.isEmpty) return;
+    final state =
+        _localVoiceStateByServerId[serverId] ??
+        const VoicePresenceState.defaults();
+    _voiceRejoinIntent = _VoiceRejoinIntent(
+      serverId: serverId,
+      channelId: channelId,
+      micMuted: state.micMuted,
+      audioMuted: state.audioMuted,
+    );
+  }
+
+  void _resumeVoiceDeckAfterReconnect(String serverId) {
+    final intent = _voiceRejoinIntent;
+    if (intent == null || _voiceRejoinRunning) return;
+    if (intent.serverId != serverId) {
+      _voiceRejoinIntent = null;
+      return;
+    }
+    _voiceRejoinRunning = true;
+    unawaited(
+      _runVoiceRejoin(intent).catchError((_) {}).whenComplete(() {
+        _voiceRejoinRunning = false;
+      }),
+    );
+  }
+
+  bool _voiceRejoinStillWanted(_VoiceRejoinIntent intent) =>
+      identical(_voiceRejoinIntent, intent) &&
+      _activeServerId == intent.serverId &&
+      selectedServerId == intent.serverId;
+
+  Future<void> _runVoiceRejoin(_VoiceRejoinIntent intent) async {
+    const maxAttempts = 3;
+    for (var attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      // Let the reconnect's server snapshot land before joining, and back off
+      // between attempts.
+      await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+      if (!_voiceRejoinStillWanted(intent)) return;
+      if (_realtime?.isConnected != true) {
+        // Dropped again: keep the intent for the next reconnect.
+        return;
+      }
+      final channel = _channelById(intent.channelId);
+      if (channel == null || channel.type != ChannelType.voice) {
+        _voiceRejoinIntent = null;
+        return;
+      }
+
+      try {
+        await joinVoiceDeck(intent.channelId, resumingAfterReconnect: true);
+      } catch (_) {
+        // joinVoiceDeck already cleaned up and recorded the error.
+      }
+
+      if (!_voiceRejoinStillWanted(intent)) return;
+      if (_realtime?.isConnected != true) return;
+      if (_voiceTransport.joined &&
+          isCurrentUserInVoiceDeck(intent.channelId)) {
+        await _restoreVoiceStateAfterRejoin(intent);
+        return;
+      }
+    }
+
+    if (identical(_voiceRejoinIntent, intent)) {
+      _voiceRejoinIntent = null;
+      _lastError =
+          'Yappa reconnected but could not rejoin your voice deck. Join it again to continue.';
+      _scheduleTransportMuteSync(force: true);
+      notifyListeners();
+    }
+  }
+
+  Future<void> _restoreVoiceStateAfterRejoin(_VoiceRejoinIntent intent) async {
+    try {
+      if (intent.audioMuted) {
+        await updateSelectedVoiceState(audioMuted: true);
+      } else if (intent.micMuted) {
+        await updateSelectedVoiceState(micMuted: true);
+      }
+    } catch (_) {
+      // Never reopen a microphone the user had muted just because the server
+      // could not be told: keep the local state muted regardless.
+      final current =
+          _localVoiceStateByServerId[intent.serverId] ??
+          const VoicePresenceState.defaults();
+      _localVoiceStateByServerId[intent.serverId] = current.copyWith(
+        micMuted: intent.micMuted || intent.audioMuted,
+        audioMuted: intent.audioMuted,
+      );
+      try {
+        await _voiceTransport.setOutputMuted(intent.audioMuted);
+      } catch (_) {}
+    } finally {
+      if (identical(_voiceRejoinIntent, intent)) {
+        _voiceRejoinIntent = null;
+      }
+      _lastError = null;
+      _scheduleTransportMuteSync(force: true);
+      notifyListeners();
+    }
   }
 
   void _activateSession({
@@ -3624,6 +3783,13 @@ class AppState extends ChangeNotifier {
 
   bool _desiredTransportMuted() {
     if (!_voiceTransport.joined) {
+      return true;
+    }
+
+    // While an automatic rejoin is restoring a muted call, keep the microphone
+    // closed until the remembered mute state has been reapplied.
+    final rejoin = _voiceRejoinIntent;
+    if (rejoin != null && (rejoin.micMuted || rejoin.audioMuted)) {
       return true;
     }
 
@@ -4149,6 +4315,20 @@ class AppState extends ChangeNotifier {
         decoded.map((key, value) => MapEntry(key.toString(), value.toString())),
       );
   }
+}
+
+class _VoiceRejoinIntent {
+  final String serverId;
+  final String channelId;
+  final bool micMuted;
+  final bool audioMuted;
+
+  const _VoiceRejoinIntent({
+    required this.serverId,
+    required this.channelId,
+    required this.micMuted,
+    required this.audioMuted,
+  });
 }
 
 String _attachmentMimeType(String name) {

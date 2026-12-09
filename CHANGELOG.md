@@ -6,21 +6,33 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
-- Repository presentation, public documentation, contributor guidance, and
-  source-control hygiene overhaul with no application behavior change.
+- Nothing yet.
 
 ## Current pre-alpha prerelease
 
-### v0.1.0-dev.20260802.3 — 2026-08-02
+### v0.1.0-dev.20261208 — 2026-12-08
 
-- Linux and Windows development artifacts after native media cryptography and
-  Linux voice-setup stabilization.
-- Automated package inspection, startup smoke tests, checksums, SPDX evidence,
-  and provenance evidence passed for the recorded exact commits.
-- Builds remain unsigned, unsupported, and not independently security reviewed.
+- Linux and Windows development artifacts built from `main` after the
+  September fixes were merged: the Linux call-join stack overflow in the
+  secure LAN route, clean shutdown during a screen share, steady chat
+  scrolling, deleted and expired attachment handling, and the Server Admin
+  storage page.
+- Yappa now rejoins a voice deck automatically after the connection to the
+  server drops and returns, keeping mute and deafen choices.
+- Server dependency advisories resolved, and an optional
+  `ACCOUNT_REGISTRATION=closed` setting that stops new sign-ups.
+- Builds remain unsigned, unsupported, and not independently security
+  reviewed. A two-person Windows/Linux call has not yet been confirmed on
+  these builds.
 
 See [GitHub Releases](https://github.com/CtrlAltForgot/Yappa/releases) for
 assets, checksums, and exact revision notes.
+
+## Superseded pretests
+
+- `v0.1.0-dev.20260802.3`: August Linux/Windows pretest after native media
+  cryptography and Linux voice-setup stabilization; its Linux build could
+  still overflow when joining voice over the LAN route. Superseded.
 
 ## Superseded August 2026 pretests
 

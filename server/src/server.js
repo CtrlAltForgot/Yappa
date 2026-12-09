@@ -109,6 +109,11 @@ const NEW_ACCOUNT_PASSWORD_MIN_LENGTH = integerEnvironmentValue(
   10,
   { min: 10, max: 64 },
 );
+// "closed" stops new accounts from being created once the owner account
+// exists. Existing accounts keep signing in normally. Anything else is "open".
+const ACCOUNT_REGISTRATION_CLOSED =
+  String(process.env.ACCOUNT_REGISTRATION || 'open').trim().toLowerCase() ===
+  'closed';
 const CHALLENGE_RATE_LIMIT_WINDOW_MS = integerEnvironmentValue(
   'CHALLENGE_RATE_LIMIT_WINDOW_MS',
   60 * 1000,
@@ -2412,7 +2417,7 @@ function serializeAttachment(row, viewerUserId) {
     storedName: row.stored_name,
     mimeType: row.mime_type,
     sizeBytes: Number(row.size_bytes),
-    url: signedAttachmentUrl(row, viewerUserId),
+    url: row.deleted_at ? null : signedAttachmentUrl(row, viewerUserId),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     deletedAt: row.deleted_at,
@@ -2465,7 +2470,11 @@ function buildSerializedMessage(messageId, viewerUserId) {
     return null;
   }
 
-  const attachmentsMap = getAttachmentsForMessageIds(db, [messageId]);
+  const attachmentsMap = getAttachmentsForMessageIds(
+    db,
+    [messageId],
+    { includeDeleted: true },
+  );
   return serializeMessage(
     row,
     attachmentsMap.get(Number(messageId)) || [],
@@ -3267,12 +3276,12 @@ app.patch(
 
   if (attachmentRetentionDays !== undefined) {
     const value = Number(attachmentRetentionDays);
-    if (!Number.isInteger(value) || value !== 0) {
+    if (!Number.isInteger(value) || value < 0 || value > 3650) {
       return apiError(
         res,
         400,
         'invalid_attachment_retention_days',
-        'Public-release chat attachments must use indefinite retention (0).',
+        'Attachment retention must be 0 (forever) or 1-3650 days.',
       );
     }
     patch.attachment_retention_days = value;
@@ -3355,7 +3364,22 @@ app.patch(
     );
   }
 
-  const updated = updateServerSettings(db, patch);
+  const updated = db.transaction(() => {
+    const next = updateServerSettings(db, patch);
+    if (current.attachment_retention_days !== 0 &&
+        next.attachment_retention_days === 0) {
+      // A return to forever preserves every attachment that is still present.
+      // Deleted rows stay deleted; timed policies never rewrite older files.
+      db.prepare(`
+        UPDATE attachments SET expires_at = NULL WHERE deleted_at IS NULL
+      `).run();
+      db.prepare(`
+        UPDATE encrypted_attachments SET expires_at = NULL
+        WHERE deleted_at IS NULL
+      `).run();
+    }
+    return next;
+  })();
   emitServerUpdated();
   res.json({ ok: true, settings: serializeServerSettings(updated) });
   },
@@ -3514,6 +3538,16 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
   }
 
   if (!user) {
+    const existingCount = db.prepare('SELECT COUNT(*) AS value FROM users').get().value;
+    if (ACCOUNT_REGISTRATION_CLOSED && Number(existingCount) > 0) {
+      return apiError(
+        res,
+        403,
+        'registration_closed',
+        'This server is not accepting new accounts.',
+      );
+    }
+
     if (password.length < NEW_ACCOUNT_PASSWORD_MIN_LENGTH) {
       return apiError(
         res,
@@ -3523,7 +3557,6 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
       );
     }
 
-    const existingCount = db.prepare('SELECT COUNT(*) AS value FROM users').get().value;
     const role = Number(existingCount) === 0 ? 'owner' : 'member';
     const existingYuidUser = getUserByYuid(db, yuidVerification.yuid);
     if (existingYuidUser) {
@@ -3584,7 +3617,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
     const presentedYuidPublicKey = yuidVerification.yuidPublicKey;
     const currentYuid = String(user.yuid || '').trim();
     const currentYuidPublicKey = String(user.yuid_public_key || '').trim();
-    const needsInitialBinding = currentYuid.isEmpty || currentYuidPublicKey.isEmpty;
+    const needsInitialBinding = !currentYuid || !currentYuidPublicKey;
     const needsRebind =
       (!needsInitialBinding && currentYuid !== presentedYuid) ||
       (!needsInitialBinding && currentYuidPublicKey !== presentedYuidPublicKey);
@@ -6491,6 +6524,7 @@ app.get('/api/channels/:channelId/messages', authRequired, (req, res) => {
   const attachmentsMap = getAttachmentsForMessageIds(
     db,
     rows.map((row) => row.id),
+    { includeDeleted: true },
   );
 
   res.json({
@@ -6933,13 +6967,18 @@ app.delete(
   }
 
   const deletedAt = nowIso();
-  const attachments = getAttachmentsForMessageIds(db, [messageId]).get(messageId) || [];
+  // Include already-expired attachments: their foreign keys still reference
+  // this message even though they are absent from normal message responses.
+  const attachments = db.prepare(`
+    SELECT relative_path FROM attachments WHERE message_id = ?
+  `).all(messageId);
 
   db.transaction(() => {
-    for (const attachment of attachments) {
-      markAttachmentDeleted(db, attachment.id, deletedAt);
-    }
-
+    db.prepare(`
+      UPDATE attachments
+      SET deleted_at = COALESCE(deleted_at, ?), message_id = NULL
+      WHERE message_id = ?
+    `).run(deletedAt, messageId);
     db.prepare('DELETE FROM messages WHERE id = ?').run(messageId);
   })();
 

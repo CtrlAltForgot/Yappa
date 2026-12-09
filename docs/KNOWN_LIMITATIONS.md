@@ -10,6 +10,9 @@
   inspection, forced relay, and broader network tests remain incomplete.
 - **Mixed message modes:** legacy text feeds and attachments can remain
   plaintext on the server; encrypted-feed paths are experimental.
+- **Open sign-up by default:** anyone who can reach a server can create an
+  account unless the operator sets `ACCOUNT_REGISTRATION=closed`; there are no
+  invitations or in-app access controls yet.
 - **At-rest exposure:** Yappa does not encrypt its server database/files at
   rest. Operators must protect disks, backups, credentials, and host access.
 - **Deployment complexity:** public hosting requires correct TLS, firewall,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
@@ -47,6 +48,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
   late final TextEditingController _accentController;
   late final TextEditingController _iconUrlController;
   late final TextEditingController _bannerUrlController;
+  late final TextEditingController _retentionDaysController;
 
   _AdminSection _selectedSection = _AdminSection.branding;
 
@@ -55,7 +57,12 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
   bool _uploadingBanner = false;
 
   String? _brandingMessage;
-  late Future<ServerStorageStatus> _storageFuture;
+  Future<ServerStorageStatus>? _storageFuture;
+  Future<ServerSettings?>? _storageSettingsFuture;
+  bool _retentionDraftLoaded = false;
+  bool _keepAttachmentsForever = true;
+  bool _savingRetention = false;
+  String? _retentionMessage;
 
   @override
   void initState() {
@@ -66,7 +73,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
     _accentController = TextEditingController(text: server.accentColor);
     _iconUrlController = TextEditingController(text: server.iconUrl ?? '');
     _bannerUrlController = TextEditingController(text: server.bannerUrl ?? '');
-    _storageFuture = widget.appState.fetchSelectedServerStorage();
+    _retentionDaysController = TextEditingController(text: '30');
   }
 
   @override
@@ -76,6 +83,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
     _accentController.dispose();
     _iconUrlController.dispose();
     _bannerUrlController.dispose();
+    _retentionDaysController.dispose();
     super.dispose();
   }
 
@@ -376,107 +384,339 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
   }
 
   Widget _buildStorageSection() {
+    _storageFuture ??= widget.appState.fetchSelectedServerStorage();
+    _storageSettingsFuture ??= widget.appState
+        .ensureSelectedServerSettingsLoaded();
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
-      child: FutureBuilder<ServerStorageStatus>(
-        future: _storageFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError || !snapshot.hasData) {
-            return _buildSectionCard(
-              title: 'Storage status unavailable',
-              subtitle: 'Yappa could not safely inspect this server’s storage.',
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: _refreshStorage,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('Try again'),
-                ),
-              ),
-            );
-          }
-          final storage = snapshot.data!;
-          final statusColor = switch (storage.status) {
-            'healthy' => const Color(0xFF78D7A5),
-            'warning' => const Color(0xFFFFC857),
-            _ => const Color(0xFFFF7A7A),
-          };
-          return Column(
-            children: [
-              _buildSectionCard(
-                title: 'Durable chat storage',
-                subtitle:
-                    'Yappa reserves emergency disk headroom so messages are '
-                    'never accepted and silently discarded later.',
-                child: Column(
-                  children: [
-                    Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildRetentionCard(),
+          const SizedBox(height: 16),
+          FutureBuilder<ServerStorageStatus>(
+            future: _storageFuture,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError || !snapshot.hasData) {
+                return _buildSectionCard(
+                  title: 'Storage status unavailable',
+                  subtitle:
+                      snapshot.error?.toString().replaceFirst(
+                        RegExp(r'^Exception: '),
+                        '',
+                      ) ??
+                      'Yappa could not safely inspect this server’s storage.',
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _refreshStorage,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Try again'),
+                    ),
+                  ),
+                );
+              }
+              final storage = snapshot.data!;
+              final statusColor = switch (storage.status) {
+                'healthy' => const Color(0xFF78D7A5),
+                'warning' => const Color(0xFFFFC857),
+                _ => const Color(0xFFFF7A7A),
+              };
+              return Column(
+                children: [
+                  _buildSectionCard(
+                    title: 'Durable chat storage',
+                    subtitle:
+                        'Yappa reserves emergency disk headroom so messages are '
+                        'never accepted and silently discarded later.',
+                    child: Column(
                       children: [
-                        Icon(
-                          storage.acceptsDurableWrites
-                              ? Icons.check_circle_rounded
-                              : Icons.error_rounded,
-                          color: statusColor,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            storage.status.toUpperCase(),
-                            style: TextStyle(
+                        Row(
+                          children: [
+                            Icon(
+                              storage.acceptsDurableWrites
+                                  ? Icons.check_circle_rounded
+                                  : Icons.error_rounded,
                               color: statusColor,
-                              fontWeight: FontWeight.w900,
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                storage.status.toUpperCase(),
+                                style: TextStyle(
+                                  color: statusColor,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _refreshStorage,
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: const Text('Refresh'),
+                            ),
+                          ],
                         ),
-                        OutlinedButton.icon(
-                          onPressed: _refreshStorage,
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          label: const Text('Refresh'),
+                        const SizedBox(height: 18),
+                        _storageMetric(
+                          'Free on storage volume',
+                          _formatBytes(storage.availableBytes),
+                        ),
+                        _storageMetric(
+                          'Critical reserve',
+                          _formatBytes(storage.criticalFreeBytes),
+                        ),
+                        _storageMetric(
+                          'Warning threshold',
+                          _formatBytes(storage.warningFreeBytes),
+                        ),
+                        _storageMetric(
+                          'Database, WAL, and SHM',
+                          _formatBytes(storage.databaseBytes),
+                        ),
+                        _storageMetric(
+                          'Ordinary attachments',
+                          _formatBytes(storage.ordinaryAttachmentBytes),
+                        ),
+                        _storageMetric(
+                          'Images within ordinary attachments',
+                          _formatBytes(storage.imageAttachmentBytes),
+                        ),
+                        _storageMetric(
+                          'Encrypted attachments',
+                          _formatBytes(storage.encryptedAttachmentBytes),
+                        ),
+                        _storageMetric(
+                          'Portable backups',
+                          storage.backupMonitoringEnabled
+                              ? storage.backupBytes == null
+                                    ? 'Backup folder unavailable'
+                                    : _formatBytes(storage.backupBytes!)
+                              : 'Not connected to backend monitoring',
                         ),
                       ],
                     ),
-                    const SizedBox(height: 18),
-                    _storageMetric(
-                      'Free on storage volume',
-                      _formatBytes(storage.availableBytes),
-                    ),
-                    _storageMetric(
-                      'Critical reserve',
-                      _formatBytes(storage.criticalFreeBytes),
-                    ),
-                    _storageMetric(
-                      'Warning threshold',
-                      _formatBytes(storage.warningFreeBytes),
-                    ),
-                    _storageMetric(
-                      'Database, WAL, and SHM',
-                      _formatBytes(storage.databaseBytes),
-                    ),
-                    _storageMetric(
-                      'Ordinary attachments',
-                      _formatBytes(storage.ordinaryAttachmentBytes),
-                    ),
-                    _storageMetric(
-                      'Encrypted attachments',
-                      _formatBytes(storage.encryptedAttachmentBytes),
-                    ),
-                    _storageMetric(
-                      'Portable backups',
-                      storage.backupMonitoringEnabled
-                          ? _formatBytes(storage.backupBytes ?? 0)
-                          : 'Not connected to backend monitoring',
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _buildRetentionCard() {
+    return FutureBuilder<ServerSettings?>(
+      future: _storageSettingsFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _buildSectionCard(
+            title: 'Chat file retention',
+            subtitle: 'Loading this server’s attachment policy.',
+            child: const LinearProgressIndicator(),
+          );
+        }
+        final settings = snapshot.data;
+        if (snapshot.hasError || settings == null) {
+          return _buildSectionCard(
+            title: 'Chat file retention unavailable',
+            subtitle: 'The server’s retention setting could not be loaded.',
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _refreshStorageSettings,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Try again'),
+              ),
+            ),
+          );
+        }
+        if (!_retentionDraftLoaded) {
+          _keepAttachmentsForever = settings.attachmentRetentionDays == 0;
+          _retentionDaysController.text = settings.attachmentRetentionDays == 0
+              ? '30'
+              : settings.attachmentRetentionDays.toString();
+          _retentionDraftLoaded = true;
+        }
+        return FutureBuilder<ServerStorageStatus>(
+          future: _storageFuture,
+          builder: (context, storageSnapshot) {
+            final backendReady =
+                storageSnapshot.connectionState == ConnectionState.done &&
+                !(storageSnapshot.error is ApiException &&
+                    (storageSnapshot.error as ApiException).code ==
+                        'server_update_required');
+            return _buildSectionCard(
+              title: 'Chat file retention',
+              subtitle:
+                  'Choose how long this server keeps images and other chat '
+                  'attachments. Message deletion still removes its files.',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Keep attachments forever'),
+                    subtitle: const Text('Recommended while storage has room.'),
+                    value: _keepAttachmentsForever,
+                    onChanged: _savingRetention || !backendReady
+                        ? null
+                        : (value) => setState(() {
+                            _keepAttachmentsForever = value;
+                            _retentionMessage = null;
+                          }),
+                  ),
+                  if (!_keepAttachmentsForever) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _retentionDaysController,
+                      enabled: !_savingRetention && backendReady,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: _decoration(
+                        'Days to keep future uploads',
+                        hint: '30',
+                        icon: Icons.calendar_today_rounded,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Text(
+                    'A time limit applies only to new uploads. Returning to '
+                    '“Keep forever” also preserves files that have not expired. '
+                    'Already deleted files cannot be restored here.',
+                    style: TextStyle(
+                      color: NewChatColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                  if (!backendReady) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Update the server before changing this setting.',
+                      style: TextStyle(color: NewChatColors.warning),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _savingRetention || !backendReady
+                            ? null
+                            : () => _saveRetentionSetting(settings),
+                        icon: _savingRetention
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.save_rounded),
+                        label: const Text('Save retention'),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        settings.attachmentRetentionDays == 0
+                            ? 'Current: forever'
+                            : 'Current: ${settings.attachmentRetentionDays} days',
+                        style: TextStyle(color: NewChatColors.textMuted),
+                      ),
+                    ],
+                  ),
+                  if (_retentionMessage != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_retentionMessage!),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _refreshStorageSettings() {
+    setState(() {
+      _retentionDraftLoaded = false;
+      _storageSettingsFuture = widget.appState.refreshSelectedServerSettings();
+    });
+  }
+
+  Future<void> _saveRetentionSetting(ServerSettings settings) async {
+    final days = _keepAttachmentsForever
+        ? 0
+        : int.tryParse(_retentionDaysController.text.trim());
+    if (days == null ||
+        days < 0 ||
+        days > 3650 ||
+        (!_keepAttachmentsForever && days == 0)) {
+      setState(() {
+        _retentionMessage = 'Enter a period from 1 to 3650 days.';
+      });
+      return;
+    }
+    if (days == settings.attachmentRetentionDays) {
+      setState(() {
+        _retentionMessage = 'This retention setting is already saved.';
+      });
+      return;
+    }
+    if (days > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Set an attachment time limit?'),
+          content: Text(
+            'New images and other chat files will be removed $days days '
+            'after upload. Existing files keep their current expiry.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Set time limit'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    setState(() {
+      _savingRetention = true;
+      _retentionMessage = null;
+    });
+    try {
+      final updated = await widget.appState.updateSelectedServerSettings(
+        patch: {'attachmentRetentionDays': days},
+      );
+      if (!mounted) return;
+      setState(() {
+        _storageSettingsFuture = Future.value(updated);
+        _retentionMessage = days == 0
+            ? 'Attachments are set to stay until explicitly deleted.'
+            : 'Future uploads will expire after $days days.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _retentionMessage = error.toString().replaceFirst(
+          RegExp(r'^Exception: '),
+          '',
+        );
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _savingRetention = false);
+      }
+    }
   }
 
   void _refreshStorage() {
