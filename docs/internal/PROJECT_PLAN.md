@@ -2379,6 +2379,11 @@ Second slice, 2026-12-09 (backend schema 11, client UI):
   has Bold, Italic and Add link buttons and a live preview. Parsing and
   rendering live in `client/lib/features/calendar/calendar_rich_text.dart`;
   only http, https and mailto links open.
+- A custom colour button opens the shared `YappaColorWheel` (from App
+  Settings) with brightness and hex entry (`calendar_color_picker.dart`); the
+  backend already accepts any `#rrggbb`. Double-clicking a day (two clicks
+  within 400 ms, without delaying single clicks) opens New event on it for
+  accounts with edit access.
 - Events carry up to 10 files or pictures. `POST /api/calendar/attachments`
   (edit access) stores a pending upload in `calendar_attachments`; saving an
   event with `attachmentIds` links them in order and deletes ones taken off.

@@ -214,6 +214,12 @@ class _ServerCalendarViewState extends State<ServerCalendarView> {
       onSelectDay: _selectDay,
       onNewEvent: () => _edit(null),
       onOpenEvent: _edit,
+      onDoubleTapDay: calendar.canEdit
+          ? (day) {
+              setState(() => _selectedDay = day);
+              _edit(null);
+            }
+          : null,
       onRetry: () => unawaited(_load()),
     );
   }

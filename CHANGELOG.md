@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Calendar events can use any colour from a colour wheel, and double-clicking
+  a day starts a new event on it.
+- The Server Admin heading divider now lines up with the page heading's.
+
 - Calendar events can be colour coded, carry up to ten pictures or files, and
   have formatted details with bold, italics and links. Requires backend
   schema 11.
