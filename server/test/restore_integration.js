@@ -6,6 +6,7 @@ const path = require('path');
 const {spawn, spawnSync} = require('child_process');
 const Database = require('better-sqlite3');
 const {
+  CURRENT_SCHEMA_VERSION,
   createDb,
   createUserWithRole,
   nowIso,
@@ -240,7 +241,7 @@ function makeScaleBackup() {
       .prepare('SELECT COALESCE(MAX(version), 0) FROM schema_migrations')
       .pluck()
       .get(),
-    8,
+    CURRENT_SCHEMA_VERSION,
   );
   database.close();
 
@@ -536,7 +537,7 @@ cat > "$output"
   );
 
   for (const [name, invalidBackup, expectedError] of [
-    ['future-schema', makeBackup('future-schema', 9), /schema is not supported/],
+    ['future-schema', makeBackup('future-schema', CURRENT_SCHEMA_VERSION + 1), /schema is not supported/],
     [
       'escaped-database',
       makeBackup('escaped-database', 3, '../outside.db'),

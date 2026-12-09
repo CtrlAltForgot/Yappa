@@ -162,6 +162,17 @@ of the member list. No existing row changes. The moderation integration test
 rebuilds a schema-7 database, reopens it, and confirms schema 8 with accounts
 preserved and nobody marked as kicked.
 
+Schema 10 moves every voice channel that holds no legacy messages from
+`legacy`/`0` to `e2ee`/`1`, so each voice channel carries its own MLS side text
+feed. Voice channels never accepted messages, so no plaintext history is
+reclassified; the update trigger still forbids any later downgrade. Newly
+seeded and newly created voice channels start at `e2ee`/`1`. No table or
+column changes. The E2EE schema integration test migrates a legacy voice row
+and confirms it arrives at `e2ee`/`1` while the legacy text row and its
+message stay `legacy`/`0`. Schema 9 is reserved for the channel categories
+work developed in parallel; migrations are idempotent, so either may land
+first.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

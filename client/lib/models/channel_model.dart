@@ -25,6 +25,14 @@ class ChatChannel {
     this.encryptionVersion = 0,
   });
 
+  /// Text channels carry a feed. Voice channels carry an encrypted side chat
+  /// once their server has moved them into the encrypted boundary (backend
+  /// schema 10); a legacy voice channel on an older server has no chat.
+  bool get hasTextFeed =>
+      type == ChannelType.text ||
+      (type == ChannelType.voice &&
+          encryptionMode == ChannelEncryptionMode.e2ee);
+
   bool get allowsPlaintextMessaging =>
       encryptionMode == ChannelEncryptionMode.legacy && encryptionVersion == 0;
 

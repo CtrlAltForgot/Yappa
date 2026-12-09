@@ -39,7 +39,10 @@ assert.equal(
   'Client and server release metadata must use the same Yappa version.',
 );
 assert.equal(manifest.release.configurationSchemaVersion, 1);
-assert.equal(manifest.release.databaseSchemaVersion, 8);
+assert.equal(
+  manifest.release.databaseSchemaVersion,
+  require('../src/db').CURRENT_SCHEMA_VERSION,
+);
 assert.equal(manifest.artifacts.serverBundle.format, 'tar.gz');
 assert.equal(
   manifest.artifacts.serverBundle.rootPattern,
