@@ -15,6 +15,7 @@ import 'package:yappa/features/dj/dj_widgets.dart';
 import 'package:yappa/features/dj/server_dj_view.dart';
 import 'package:yappa/models/channel_layout_model.dart';
 import 'package:yappa/models/dj_model.dart';
+import 'package:yappa/shared/marquee_text.dart';
 
 const _base = 'http://127.0.0.1:4100';
 
@@ -185,6 +186,158 @@ void main() {
       ),
     );
     expect(find.text('Super Soakers'), findsNothing);
+  });
+
+  // The sidebar is narrow, and owners see more controls than members do, so
+  // render both at sidebar width and press everything.
+  testWidgets('the mini player has media controls for owners and members', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final seen = <String>[];
+    final api = ApiClient(
+      clientFactory: (_) => MockClient((request) async {
+        seen.add(
+          '${request.method} ${request.url.path} ${request.body}'.trim(),
+        );
+        return _json({'ok': true, 'state': _state()});
+      }),
+    );
+    for (final width in const [300.0, 200.0]) {
+      for (final owner in [true, false]) {
+        final controller = DjController(api: api);
+        controller.attach(
+          serverId: 's',
+          baseUrl: _base,
+          token: 't',
+          emitListen: (_) {},
+        );
+        final state = _state();
+        (state['current'] as Map<String, dynamic>)['title'] =
+            'A very long song title that cannot fit in the sidebar at all';
+        controller.debugSetInfo(
+          ServerDj(
+            enabled: true,
+            canManage: owner,
+            canView: true,
+            canQueue: true,
+          ),
+          room: DjRoomState.fromJson(state),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomLeft,
+                child: SizedBox(
+                  width: width,
+                  child: DjMiniPlayer(
+                    key: UniqueKey(),
+                    controller: controller,
+                    currentUserId: '2',
+                    onOpen: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        final reason = 'owner=$owner width=$width';
+        expect(tester.takeException(), isNull, reason: reason);
+        expect(find.byType(MarqueeText), findsOneWidget);
+        for (final key in ['dj-previous', 'dj-play-pause', 'dj-next']) {
+          expect(
+            find.byKey(ValueKey(key)),
+            owner ? findsOneWidget : findsNothing,
+            reason: '$key $reason',
+          );
+        }
+        expect(
+          find.byKey(const ValueKey('dj-mini-seek')),
+          owner ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('dj-mini-voteskip')),
+          owner ? findsNothing : findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('dj-mini-like')), findsOneWidget);
+        expect(find.byKey(const ValueKey('dj-mini-dislike')), findsOneWidget);
+        expect(find.byKey(const ValueKey('dj-volume')), findsOneWidget);
+
+        seen.clear();
+        await tester.tap(find.byKey(const ValueKey('dj-mini-like')));
+        await tester.pump();
+        expect(seen.single, contains('/api/dj/vote'), reason: reason);
+        seen.clear();
+        if (owner) {
+          await tester.tap(find.byKey(const ValueKey('dj-play-pause')));
+          await tester.tap(find.byKey(const ValueKey('dj-next')));
+          await tester.tap(find.byKey(const ValueKey('dj-previous')));
+          await tester.pump();
+          expect(seen.map((line) => line.split(' ')[1]), [
+            '/api/dj/pause',
+            '/api/dj/skip',
+            '/api/dj/previous',
+          ], reason: reason);
+          seen.clear();
+          final seek = find.byKey(const ValueKey('dj-mini-seek'));
+          await tester.tapAt(tester.getCenter(seek));
+          await tester.pump();
+          expect(seen.single, contains('/api/dj/seek'), reason: reason);
+          final sent =
+              (jsonDecode(seen.single.split(' ').last) as Map)['positionMs']
+                  as int;
+          expect(sent, closeTo(113000, 6000), reason: reason);
+        } else {
+          // User 2 already voted to skip, so pressing takes the vote back.
+          await tester.tap(find.byKey(const ValueKey('dj-mini-voteskip')));
+          await tester.pump();
+          expect(seen.single, contains('/api/dj/skip-vote'), reason: reason);
+        }
+        expect(tester.takeException(), isNull, reason: reason);
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+      }
+    }
+  });
+
+  testWidgets('a long title scrolls after a rest and a short one stays put', (
+    tester,
+  ) async {
+    Widget host(String title) => MaterialApp(
+      home: Scaffold(body: SizedBox(width: 120, child: MarqueeText(title))),
+    );
+    double offset() => tester
+        .widget<Transform>(
+          find.descendant(
+            of: find.byType(MarqueeText),
+            matching: find.byType(Transform),
+          ),
+        )
+        .transform
+        .storage[12];
+    await tester.pumpWidget(host('A long title that will not fit'));
+    await tester.pump();
+    expect(offset(), 0);
+    await tester.pump(const Duration(seconds: 4));
+    expect(offset(), 0);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(offset(), lessThan(0));
+    await tester.pump(const Duration(seconds: 30));
+    expect(offset(), 0);
+    await tester.pumpWidget(host('Short'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MarqueeText),
+        matching: find.byType(Transform),
+      ),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 
   // Release .18 froze and closed the app as soon as an owner opened the DJ

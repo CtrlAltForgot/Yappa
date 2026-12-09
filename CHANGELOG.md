@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ: the small player above the voice controls now has media controls.
+  Everyone gets like, dislike and voteskip plus their own volume; people who
+  run the room also get back, play/pause, next and a timeline they can drag
+  to seek. Long song titles scroll. The transport buttons, here and in the
+  DJ tab, follow the look of Gaze's player.
 - Everyday test releases are now Linux-only; Windows builds ship with
   milestone releases. Windows clients skip releases without a Windows package
   and keep offering the newest one that has it. Maintainer-facing change.

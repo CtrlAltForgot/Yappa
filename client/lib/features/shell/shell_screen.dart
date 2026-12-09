@@ -456,6 +456,9 @@ class _ShellScreenState extends State<ShellScreen> {
                                 children: [
                                   DjMiniPlayer(
                                     controller: widget.appState.dj,
+                                    currentUserId: widget
+                                        .appState
+                                        .currentUserIdForSelectedServer,
                                     onOpen: () => widget.appState.selectApp(
                                       ServerAppIds.dj,
                                     ),

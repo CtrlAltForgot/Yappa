@@ -189,10 +189,14 @@ class DjVolumeControl extends StatelessWidget {
   final DjController controller;
   final bool dense;
 
+  /// Stretch the slider across the space left over instead of a fixed width.
+  final bool fill;
+
   const DjVolumeControl({
     super.key,
     required this.controller,
     this.dense = false,
+    this.fill = false,
   });
 
   @override
@@ -206,8 +210,23 @@ class DjVolumeControl extends StatelessWidget {
         : volume < 0.5
         ? Icons.volume_down_rounded
         : Icons.volume_up_rounded;
+    final slider = SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        trackHeight: 3,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+      ),
+      child: Slider(
+        key: const ValueKey('dj-volume'),
+        value: volume,
+        padding: fill ? const EdgeInsets.only(left: 4, right: 8) : null,
+        onChanged: listening ? controller.setVolume : null,
+        activeColor: NewChatColors.accentGlow,
+        inactiveColor: NewChatColors.outline,
+      ),
+    );
     return Row(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
       children: [
         IconButton(
           key: const ValueKey('dj-listen-toggle'),
@@ -220,22 +239,96 @@ class DjVolumeControl extends StatelessWidget {
             color: listening ? Colors.white : NewChatColors.textMuted,
           ),
         ),
-        SizedBox(
-          width: dense ? 96 : 140,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+        if (fill)
+          Expanded(child: slider)
+        else
+          SizedBox(width: dense ? 96 : 140, child: slider),
+      ],
+    );
+  }
+}
+
+/// Back, play/pause and next for people who run the room, in the style of
+/// Gaze's transport: plain skip icons around a light round play button.
+class DjTransportControls extends StatelessWidget {
+  final bool paused;
+  final VoidCallback onPrevious;
+  final VoidCallback onPlayPause;
+  final VoidCallback onNext;
+
+  /// The sidebar size. The DJ tab uses the larger default.
+  final bool compact;
+
+  const DjTransportControls({
+    super.key,
+    required this.paused,
+    required this.onPrevious,
+    required this.onPlayPause,
+    required this.onNext,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final target = compact ? 34.0 : 48.0;
+    final disc = compact ? 28.0 : 40.0;
+    Widget button({
+      required String key,
+      required String tooltip,
+      required VoidCallback onPressed,
+      required Widget icon,
+    }) => IconButton(
+      key: ValueKey(key),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(width: target, height: target),
+      style: IconButton.styleFrom(
+        foregroundColor: const Color(0xFFF4F4F5),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: icon,
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button(
+          key: 'dj-previous',
+          tooltip: 'Back (restart, or the song before)',
+          onPressed: onPrevious,
+          icon: Icon(Icons.skip_previous_rounded, size: compact ? 22 : 30),
+        ),
+        SizedBox(width: compact ? 2 : 10),
+        button(
+          key: 'dj-play-pause',
+          tooltip: paused ? 'Play' : 'Pause',
+          onPressed: onPlayPause,
+          icon: Container(
+            width: disc,
+            height: disc,
+            decoration: const BoxDecoration(
+              color: Color(0xFFCCCFD4),
+              shape: BoxShape.circle,
             ),
-            child: Slider(
-              key: const ValueKey('dj-volume'),
-              value: volume,
-              onChanged: listening ? controller.setVolume : null,
-              activeColor: NewChatColors.accentGlow,
-              inactiveColor: NewChatColors.outline,
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              child: Icon(
+                paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                key: ValueKey(paused),
+                size: compact ? 20 : 28,
+                color: const Color(0xFF101217),
+              ),
             ),
           ),
+        ),
+        SizedBox(width: compact ? 2 : 10),
+        button(
+          key: 'dj-next',
+          tooltip: 'Next song',
+          onPressed: onNext,
+          icon: Icon(Icons.skip_next_rounded, size: compact ? 22 : 30),
         ),
       ],
     );
