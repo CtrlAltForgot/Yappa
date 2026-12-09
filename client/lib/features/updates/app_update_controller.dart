@@ -16,8 +16,14 @@ enum AppUpdateStage { hidden, available, downloading, installing, failed }
 class AppUpdateController extends ChangeNotifier {
   static const String autoInstallPreferenceKey = 'yappa_auto_update';
 
-  /// How often a running Yappa looks for a newer release on its own.
-  static const Duration checkInterval = Duration(minutes: 20);
+  /// How often a running Yappa looks for a newer release on its own, whether
+  /// or not its window is focused. GitHub allows 60 anonymous release-list
+  /// requests an hour per address, so this leaves plenty of room.
+  static const Duration checkInterval = Duration(minutes: 5);
+
+  /// How often a postponed automatic install looks again for a quiet moment,
+  /// for example the end of a voice call.
+  static const Duration busyRetryInterval = Duration(seconds: 30);
 
   /// The shortest wait between checks triggered by returning to the window.
   static const Duration minimumCheckGap = Duration(minutes: 2);
@@ -58,6 +64,7 @@ class AppUpdateController extends ChangeNotifier {
   String? _error;
   String? _dismissedTag;
   Timer? _timer;
+  Timer? _busyRetryTimer;
   DateTime? _lastCheckAt;
   bool _checking = false;
   bool _disposed = false;
@@ -161,9 +168,12 @@ class AppUpdateController extends ChangeNotifier {
   }
 
   /// Installs the offered release on its own when automatic updates are on
-  /// and nothing would be interrupted. Otherwise the banner stays up and the
-  /// next check tries again.
+  /// and nothing would be interrupted. Otherwise the banner stays up and it
+  /// looks again shortly, so the install follows soon after the person stops
+  /// being busy, without waiting for them to come back to the window.
   Future<void> _maybeAutoInstall() async {
+    _busyRetryTimer?.cancel();
+    _busyRetryTimer = null;
     if (!_autoInstall || _disposed) return;
     if (_stage != AppUpdateStage.available || _release == null) return;
     bool busy;
@@ -172,7 +182,13 @@ class AppUpdateController extends ChangeNotifier {
     } catch (_) {
       busy = true;
     }
-    if (busy) return;
+    if (busy) {
+      _busyRetryTimer = Timer(
+        busyRetryInterval,
+        () => unawaited(_maybeAutoInstall()),
+      );
+      return;
+    }
     await installNow();
   }
 
@@ -296,6 +312,7 @@ class AppUpdateController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _busyRetryTimer?.cancel();
     super.dispose();
   }
 }
