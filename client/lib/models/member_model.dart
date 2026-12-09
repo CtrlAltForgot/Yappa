@@ -39,6 +39,14 @@ class Member {
   });
 
   bool get isOwner => role == 'owner';
+  bool get isAdmin => role == 'admin';
+
+  /// Name of this member's role as shown in the app.
+  String get roleLabel => switch (role) {
+    'owner' => 'Owner',
+    'admin' => 'Admin',
+    _ => 'Member',
+  };
   bool get isInVoiceDeck =>
       voiceChannelId != null && voiceChannelId!.trim().isNotEmpty;
   bool get isSpeaking => voiceState.speaking;

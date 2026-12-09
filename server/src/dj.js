@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const match = require('./dj-match');
+const { accessRole, hasPermission } = require('./roles');
 
 const DJ_ROLES = Object.freeze(['owner', 'member']);
 const DEFAULT_VIEW_ROLES = Object.freeze(['owner', 'member']);
@@ -210,8 +211,9 @@ function readSettings(db) {
 }
 
 function accessFor(user, settings) {
-  const role = String(user?.role || '');
-  const owner = role === 'owner';
+  const role = accessRole(user);
+  // Managers of this area see and use all of it whatever the lists say.
+  const owner = hasPermission(user, 'manageDj');
   const canView = settings.enabled && (owner || settings.viewRoles.includes(role));
   const canQueue = canView && (owner || settings.queueRoles.includes(role));
   return { canManage: owner, canView, canQueue };
@@ -1053,7 +1055,7 @@ class DjRuntime {
   skip(user) {
     const current = this.current;
     if (!current) throw djError(409, 'dj_nothing_playing', 'Nothing is playing right now.');
-    if (user.role !== 'owner' && current.queuedById !== String(user.id)) {
+    if (!hasPermission(user, 'manageDj') && current.queuedById !== String(user.id)) {
       throw djError(403, 'dj_skip_forbidden', 'Only the owner or the person who queued this song can skip it outright. Vote to skip instead.');
     }
     const playId = current.playId;
@@ -1125,7 +1127,7 @@ function addToQueue(db, { tracks, user, settings }) {
   if (total + tracks.length > MAX_QUEUE) {
     throw djError(409, 'dj_queue_full', `The queue holds at most ${MAX_QUEUE} songs.`);
   }
-  if (user.role !== 'owner' && settings.maxQueuePerUser > 0) {
+  if (!hasPermission(user, 'manageDj') && settings.maxQueuePerUser > 0) {
     const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(user.id).value);
     if (mine + tracks.length > settings.maxQueuePerUser) {
       throw djError(409, 'dj_queue_limit', `You can have at most ${settings.maxQueuePerUser} songs waiting in the queue.`);
@@ -1174,7 +1176,7 @@ function clientTracks(raw) {
 // than refusing everything.
 function fitToQueue(db, tracks, user, settings) {
   let fitted = tracks.filter((t) => !(t.duration > settings.maxTrackSeconds));
-  if (user.role !== 'owner' && settings.maxQueuePerUser > 0) {
+  if (!hasPermission(user, 'manageDj') && settings.maxQueuePerUser > 0) {
     const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(user.id).value);
     fitted = fitted.slice(0, Math.max(0, settings.maxQueuePerUser - mine));
   }
@@ -1212,7 +1214,7 @@ function serializePlaylist(row, user) {
     createdBy: person(row.created_by_user_id, row.username, row.display_name),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    canChange: user.role === 'owner' || mine,
+    canChange: hasPermission(user, 'manageDj') || mine,
   };
 }
 
@@ -1228,7 +1230,7 @@ function requirePlaylist(db, rawId, user, { change = false } = {}) {
   const id = parseId(rawId);
   const row = id == null ? null : playlistRow(db, id);
   if (!row) throw djError(404, 'dj_playlist_not_found', 'That playlist could not be found.');
-  if (change && user.role !== 'owner' && Number(row.created_by_user_id) !== Number(user.id)) {
+  if (change && !hasPermission(user, 'manageDj') && Number(row.created_by_user_id) !== Number(user.id)) {
     throw djError(403, 'dj_playlist_forbidden', 'Only the owner or the playlist creator can change it.');
   }
   return row;
@@ -1275,7 +1277,7 @@ function registerDjRoutes({
   io,
   dataRoot,
   authRequired,
-  ownerOnly,
+  managerOnly,
   settingsRateLimit,
   contentRateLimit,
   lookupRateLimit,
@@ -1346,7 +1348,7 @@ function registerDjRoutes({
     res.json({ ok: true, dj: describe(req.auth.user) });
   });
 
-  app.patch('/api/dj/settings', authRequired, ownerOnly, settingsRateLimit, handle(async (req) => {
+  app.patch('/api/dj/settings', authRequired, managerOnly, settingsRateLimit, handle(async (req) => {
     const before = readSettings(db);
     const settings = applySettingsPatch(db, req.body);
     io?.emit('dj:changed', {});
@@ -1401,7 +1403,7 @@ function registerDjRoutes({
     return track;
   }
 
-  app.patch('/api/dj/queue/:itemId', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
+  app.patch('/api/dj/queue/:itemId', authRequired, requireAccess('view'), managerOnly, contentRateLimit, handle(async (req) => {
     const id = parseId(req.params.itemId);
     if (id == null) throw djError(404, 'dj_queue_item_not_found', 'That song is no longer in the queue.');
     moveQueueItem(db, id, req.body?.index);
@@ -1413,7 +1415,7 @@ function registerDjRoutes({
     const id = parseId(req.params.itemId);
     const row = id == null ? null : db.prepare('SELECT * FROM dj_queue WHERE id = ?').get(id);
     if (!row) throw djError(404, 'dj_queue_item_not_found', 'That song is no longer in the queue.');
-    if (req.auth.user.role !== 'owner' && Number(row.queued_by_user_id) !== Number(req.auth.user.id)) {
+    if (!hasPermission(req.auth.user, 'manageDj') && Number(row.queued_by_user_id) !== Number(req.auth.user.id)) {
       throw djError(403, 'dj_queue_forbidden', 'You can only remove songs you queued.');
     }
     db.prepare('DELETE FROM dj_queue WHERE id = ?').run(id);
@@ -1421,7 +1423,7 @@ function registerDjRoutes({
     runtime.broadcast();
   }));
 
-  app.post('/api/dj/queue/clear', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
+  app.post('/api/dj/queue/clear', authRequired, requireAccess('view'), managerOnly, contentRateLimit, handle(async () => {
     db.prepare('DELETE FROM dj_queue').run();
     runtime.broadcast();
   }));
@@ -1452,20 +1454,20 @@ function registerDjRoutes({
     await runtime.start();
   }));
 
-  app.post('/api/dj/pause', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
+  app.post('/api/dj/pause', authRequired, requireAccess('view'), managerOnly, contentRateLimit, handle(async (req) => {
     await runtime.setPaused(req.body?.paused !== false);
   }));
 
-  app.post('/api/dj/seek', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
+  app.post('/api/dj/seek', authRequired, requireAccess('view'), managerOnly, contentRateLimit, handle(async (req) => {
     await runtime.seek(req.body?.positionMs);
   }));
 
-  app.post('/api/dj/previous', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
+  app.post('/api/dj/previous', authRequired, requireAccess('view'), managerOnly, contentRateLimit, handle(async () => {
     await runtime.previous();
     runtime.prefetch();
   }));
 
-  app.post('/api/dj/stop', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async () => {
+  app.post('/api/dj/stop', authRequired, requireAccess('view'), managerOnly, contentRateLimit, handle(async () => {
     await runtime.stop();
   }));
 
@@ -1657,7 +1659,7 @@ function registerDjRoutes({
     if (!track) throw djError(404, 'dj_playlist_track_not_found', 'That song is not in this playlist.');
     const mineList = Number(row.created_by_user_id) === Number(req.auth.user.id);
     const mineTrack = Number(track.added_by_user_id) === Number(req.auth.user.id);
-    if (req.auth.user.role !== 'owner' && !mineList && !mineTrack) {
+    if (!hasPermission(req.auth.user, 'manageDj') && !mineList && !mineTrack) {
       throw djError(403, 'dj_playlist_forbidden', 'You can only remove songs you added, unless the playlist is yours.');
     }
     db.prepare('DELETE FROM dj_playlist_tracks WHERE id = ?').run(id);

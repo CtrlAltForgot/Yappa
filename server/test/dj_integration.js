@@ -430,7 +430,7 @@ async function checkHttpFlow() {
   const runtime = dj.registerDjRoutes({
     // Relative on purpose: the default install's DB_PATH is ./data/newchat.db,
     // and res.sendFile rejects relative paths (songs never downloaded).
-    app, db, io, dataRoot: path.relative(process.cwd(), path.join(testDir, 'data')), authRequired, ownerOnly,
+    app, db, io, dataRoot: path.relative(process.cwd(), path.join(testDir, 'data')), authRequired, managerOnly: ownerOnly,
     settingsRateLimit: pass, contentRateLimit: pass, lookupRateLimit: pass, downloadRateLimit: pass,
     apiError, providers, log: () => {},
   });

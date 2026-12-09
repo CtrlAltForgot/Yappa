@@ -93,6 +93,7 @@ RUNTIME_FILES=(
   "src/dj-ytmusic-search.py"
   "src/lan-discovery-relay.js"
   "src/moderation.js"
+  "src/roles.js"
   "src/profile-fonts.js"
   "src/safe-preview-lookup.js"
   "src/server.js"

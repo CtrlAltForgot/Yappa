@@ -324,7 +324,7 @@ async function run() {
     assert.equal((await call(null, method, route, {})).status, 401, route);
     const refused = await call(member, method, route, { name: 'x' });
     assert.equal(refused.status, 403, route);
-    assert.equal(refused.json.error.code, 'owner_required');
+    assert.equal(refused.json.error.code, 'permission_required');
   }
 
   const watcher = await listenForServerUpdates(member.token);

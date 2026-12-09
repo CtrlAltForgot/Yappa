@@ -433,6 +433,10 @@ class AppState extends ChangeNotifier {
   bool get isSelectedServerOwner =>
       permissionsForServer(selectedServerId).isOwner;
 
+  /// What this account may do on the selected server.
+  ServerPermissions get selectedServerPermissions =>
+      permissionsForServer(selectedServerId);
+
   /// The selected server's calendar as this account may see it.
   ServerCalendar get selectedServerCalendar =>
       _calendarServerId != null && _calendarServerId == selectedServerId
@@ -742,18 +746,52 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  ({ChatServer server, String token}) _ownerModerationContext() {
+  // The server makes the real decision; this only stops plain members early.
+  ({ChatServer server, String token}) _moderationContext() {
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
-    if (server == null || token == null || !isSelectedServerOwner) {
-      throw Exception('Only the server owner can do that.');
+    if (server == null || token == null || !canManageSelectedServer) {
+      throw Exception('Your role on this server does not allow that.');
     }
     return (server: server, token: token);
   }
 
+  /// Gives [member] the `admin` or `member` role on the selected server.
+  /// Only the owner may do this.
+  Future<void> setMemberRoleOnSelectedServer(Member member, String role) async {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null || !isSelectedServerOwner) {
+      throw Exception('Only the server owner can change roles.');
+    }
+    try {
+      await _api.setMemberRole(
+        baseUrl: server.address,
+        token: token,
+        userId: member.id,
+        role: role,
+      );
+    } on ApiException catch (error) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'Update the server from Server Updates before changing roles.',
+        );
+      }
+      throw Exception(error.message);
+    }
+    final members = _membersByServer[server.id];
+    if (members != null) {
+      _membersByServer[server.id] = [
+        for (final item in members)
+          item.id == member.id ? item.copyWith(role: role) : item,
+      ];
+      notifyListeners();
+    }
+  }
+
   /// Signs every device of [member] out of the selected server.
   Future<void> kickMemberOnSelectedServer(Member member) async {
-    final context = _ownerModerationContext();
+    final context = _moderationContext();
     try {
       await _api.kickMember(
         baseUrl: context.server.address,
@@ -775,7 +813,7 @@ class AppState extends ChangeNotifier {
     Member member, {
     String reason = '',
   }) async {
-    final context = _ownerModerationContext();
+    final context = _moderationContext();
     try {
       await _api.banMember(
         baseUrl: context.server.address,
@@ -789,7 +827,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<List<ServerBan>> fetchSelectedServerBans() async {
-    final context = _ownerModerationContext();
+    final context = _moderationContext();
     try {
       return await _api.fetchBans(
         baseUrl: context.server.address,
@@ -802,7 +840,7 @@ class AppState extends ChangeNotifier {
 
   /// Lifts a ban on the selected server and returns the bans that remain.
   Future<List<ServerBan>> unbanOnSelectedServer(String banId) async {
-    final context = _ownerModerationContext();
+    final context = _moderationContext();
     try {
       return await _api.revokeBan(
         baseUrl: context.server.address,
@@ -1399,7 +1437,7 @@ class AppState extends ChangeNotifier {
       _userIdByServerId[auth.server.id] = auth.user.id;
       _localVoiceStateByServerId[auth.server.id] = auth.user.voiceState;
 
-      if (auth.permissions.isOwner) {
+      if (auth.permissions.canManageServer) {
         try {
           _serverSettingsByServerId[auth.server.id] = await _api
               .fetchServerSettings(
@@ -2408,8 +2446,10 @@ class AppState extends ChangeNotifier {
   Future<ServerStorageStatus> fetchSelectedServerStorage() async {
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
-    if (server == null || token == null || !isSelectedServerOwner) {
-      throw Exception('Only the node owner can inspect server storage.');
+    if (server == null ||
+        token == null ||
+        !selectedServerPermissions.canManageServer) {
+      throw Exception('Your role on this server cannot inspect storage.');
     }
     try {
       return await _api.fetchServerStorage(
@@ -3073,7 +3113,7 @@ class AppState extends ChangeNotifier {
       token: token,
     );
 
-    if (me.permissions.isOwner) {
+    if (me.permissions.canManageServer) {
       try {
         _serverSettingsByServerId[me.server.id] = await _api
             .fetchServerSettings(baseUrl: me.server.address, token: token);
@@ -4236,6 +4276,20 @@ class AppState extends ChangeNotifier {
         _calendarRevision += 1;
         notifyListeners();
         unawaited(refreshSelectedServerCalendar());
+      },
+      onPermissionsChanged: (permissions) {
+        _permissionsByServerId[serverId] = ServerPermissions.fromJson(
+          permissions,
+        );
+        notifyListeners();
+        unawaited(_persist());
+        if (_activeServerId != serverId) return;
+        // What the calendar, files and DJ areas allow follows the role.
+        _calendarRevision += 1;
+        _filesRevision += 1;
+        unawaited(refreshSelectedServerCalendar());
+        unawaited(refreshSelectedServerFileLibrary());
+        dj.handleSettingsChanged();
       },
       onFilesChanged: () {
         if (_activeServerId != serverId) return;

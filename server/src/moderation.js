@@ -1,5 +1,7 @@
 'use strict';
 
+const { outranks } = require('./roles');
+
 // Owner moderation tools: bulk message clearing for the /clear command, and
 // kicking a member. A kick signs every one of their devices out and takes
 // them off the member list until they sign in again.
@@ -72,7 +74,7 @@ function registerModerationRoutes({
   db,
   io,
   authRequired,
-  ownerOnly,
+  requirePermission,
   contentRateLimit,
   accountRateLimit,
   apiError,
@@ -87,7 +89,7 @@ function registerModerationRoutes({
   app.post(
     '/api/channels/:channelId/messages/clear',
     authRequired,
-    ownerOnly,
+    requirePermission('manageMessages'),
     contentRateLimit,
     (req, res) => {
       const rawChannelId = String(req.params.channelId || '');
@@ -210,7 +212,7 @@ function registerModerationRoutes({
   app.post(
     '/api/admin/members/:userId/kick',
     authRequired,
-    ownerOnly,
+    requirePermission('manageMembers'),
     accountRateLimit,
     (req, res) => {
       const raw = String(req.params.userId || '');
@@ -243,12 +245,21 @@ function registerModerationRoutes({
           'The server owner cannot be kicked.',
         );
       }
+      if (!outranks(req.auth.user, target)) {
+        return apiError(
+          res,
+          403,
+          'cannot_kick_equal_role',
+          'Only the server owner can kick an admin.',
+        );
+      }
 
       const signedOutSessions = db
         .prepare('SELECT COUNT(*) FROM sessions WHERE user_id = ?')
         .pluck()
         .get(target.id);
-      db.prepare('UPDATE users SET kicked_at = ? WHERE id = ?').run(
+      // A kicked member comes back as a plain member if they return.
+      db.prepare("UPDATE users SET kicked_at = ?, role = 'member' WHERE id = ?").run(
         new Date().toISOString(),
         target.id,
       );

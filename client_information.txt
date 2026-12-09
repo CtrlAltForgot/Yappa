@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Admins: server owners can now make a friend an admin. Open Server Admin >
+  Roles and switch them from Member to Admin; it applies right away. Admins
+  can open Server Admin, add and arrange channels, kick and ban members, use
+  /clear, and run the calendar, files and DJ. Only the owner can change
+  roles, install server updates, or kick and ban admins. Admins get a shield
+  in the member list. Your server needs the latest Yappa backend for this.
 - Pictures come back by themselves after connection trouble. If your
   internet dropped or the server restarted for an update, the server icon,
   banner, avatars, chat pictures and DJ covers could stay blank until you

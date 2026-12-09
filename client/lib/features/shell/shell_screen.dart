@@ -273,7 +273,7 @@ class _ShellScreenState extends State<ShellScreen> {
             appState: widget.appState,
             onOpenUserSettings: () => _showUserSettingsDialog(context),
             onOpenSettings: () => _showSettingsDialog(context),
-            onOpenAdminPanel: widget.appState.isSelectedServerOwner
+            onOpenAdminPanel: widget.appState.canManageSelectedServer
                 ? () => _showOwnerPanel(context)
                 : null,
           ),
@@ -747,7 +747,10 @@ class _ShellScreenState extends State<ShellScreen> {
                               canDeleteAnyMessage:
                                   widget.appState.isSelectedServerOwner,
                               onClearMessages:
-                                  widget.appState.isSelectedServerOwner
+                                  widget
+                                      .appState
+                                      .selectedServerPermissions
+                                      .canManageMessages
                                   ? widget.appState.clearSelectedChannelMessages
                                   : null,
                               onLoadLinkPreview: widget
@@ -776,14 +779,22 @@ class _ShellScreenState extends State<ShellScreen> {
                                       currentUserId: widget
                                           .appState
                                           .currentUserIdForSelectedServer,
+                                      canModerateAdmins:
+                                          widget.appState.isSelectedServerOwner,
                                       onKickMember:
-                                          widget.appState.isSelectedServerOwner
+                                          widget
+                                              .appState
+                                              .selectedServerPermissions
+                                              .canManageMembers
                                           ? widget
                                                 .appState
                                                 .kickMemberOnSelectedServer
                                           : null,
                                       onBanMember:
-                                          widget.appState.isSelectedServerOwner
+                                          widget
+                                              .appState
+                                              .selectedServerPermissions
+                                              .canManageMembers
                                           ? (member, reason) => widget.appState
                                                 .banMemberOnSelectedServer(
                                                   member,
