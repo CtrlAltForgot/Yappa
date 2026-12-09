@@ -1163,9 +1163,18 @@ class ApiClient {
     required String token,
     String? displayName,
     Object? avatarUrl = _avatarUnspecified,
+    Object? nameFont = _avatarUnspecified,
+    Object? messageFont = _avatarUnspecified,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
     final body = <String, dynamic>{};
+
+    if (!identical(nameFont, _avatarUnspecified)) {
+      body['nameFont'] = nameFont;
+    }
+    if (!identical(messageFont, _avatarUnspecified)) {
+      body['messageFont'] = messageFont;
+    }
 
     if (displayName != null) {
       body['displayName'] = displayName;

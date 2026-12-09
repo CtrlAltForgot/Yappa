@@ -17,6 +17,7 @@ const { Server } = require('socket.io');
 const { createPinnedLookup } = require('./safe-preview-lookup');
 const { readStorageCapacity } = require('./storage-capacity');
 const { registerModerationRoutes } = require('./moderation');
+const { PROFILE_FONT_IDS, parseProfileFont, storedProfileFont } = require('./profile-fonts');
 const {
   createBackendUpdater,
   registerBackendUpdateRoutes,
@@ -2259,6 +2260,8 @@ function serializeUser(
     username: row.username,
     name: row.display_name || row.username,
     avatarUrl: row.avatar_url || null,
+    nameFont: storedProfileFont(row.name_font),
+    messageFont: storedProfileFont(row.message_font),
     role: row.role,
     yuid: row.yuid || null,
     yuidVerified: Boolean(row.yuidVerified || (row.yuid && row.yuid_public_key)),
@@ -2758,7 +2761,7 @@ function getMemberList() {
 
   const rows = db
   .prepare(`
-  SELECT id, username, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key
+  SELECT id, username, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key
   FROM users
   WHERE kicked_at IS NULL
   ORDER BY lower(COALESCE(display_name, username)) ASC, lower(username) ASC
@@ -3593,7 +3596,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
   }
 
   let user = db
-  .prepare('SELECT id, username, role, display_name, avatar_url, password_hash, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at FROM users WHERE lower(username) = ?')
+  .prepare('SELECT id, username, role, display_name, avatar_url, name_font, message_font, password_hash, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at FROM users WHERE lower(username) = ?')
   .get(usernameNormalized);
 
   if (user) {
@@ -3781,7 +3784,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
 
   touchUserLogin(db, user.id, createdAt);
   const refreshedUser = db
-  .prepare('SELECT id, username, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at FROM users WHERE id = ?')
+  .prepare('SELECT id, username, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at FROM users WHERE id = ?')
   .get(user.id);
 
   const voicePresence = getVoicePresenceForUser(refreshedUser.id);
@@ -6384,9 +6387,29 @@ app.patch(
     }
   }
 
+  for (const [field, code] of [
+    ['nameFont', 'invalid_name_font'],
+    ['messageFont', 'invalid_message_font'],
+  ]) {
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, field)) {
+      const parsed = parseProfileFont(req.body[field]);
+      if (!parsed.ok) {
+        return apiError(
+          res,
+          400,
+          code,
+          `${field} must be null or one of: ${PROFILE_FONT_IDS.join(', ')}.`,
+        );
+      }
+      patch[field] = parsed.value;
+    }
+  }
+
   if (
     !Object.prototype.hasOwnProperty.call(patch, 'displayName') &&
-    !Object.prototype.hasOwnProperty.call(patch, 'avatarUrl')
+    !Object.prototype.hasOwnProperty.call(patch, 'avatarUrl') &&
+    !Object.prototype.hasOwnProperty.call(patch, 'nameFont') &&
+    !Object.prototype.hasOwnProperty.call(patch, 'messageFont')
   ) {
     return apiError(
       res,

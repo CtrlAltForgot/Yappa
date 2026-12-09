@@ -203,6 +203,13 @@ random stored name, size, MIME type, SHA-256, uploader). All are created with
 number and applies cleanly whichever parallel schema lands first. No existing
 table or row changes. The Files app placement is added by
 `ensureAppPlacements`. Not deployed to Unraid as of 2026-12-09.
+Schema 13 adds `users.name_font` and `users.message_font` (nullable `TEXT`):
+the bundled client font a member chose for their name and their messages on
+this server. Values are limited to the ids in `server/src/profile-fonts.js`;
+an unknown stored id reads back as no choice. Both columns are added by a
+column check outside the version gate, so the step applies whichever parallel
+schema lands first. No existing row changes. Not deployed to Unraid as of
+2026-12-09.
 
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next

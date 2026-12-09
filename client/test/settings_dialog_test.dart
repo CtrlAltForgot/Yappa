@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yappa/app/theme.dart';
+import 'package:yappa/app/yappa_fonts.dart';
 import 'package:yappa/data/app_update_service.dart';
 import 'package:yappa/features/settings/yappa_settings_dialog.dart';
 import 'package:yappa/features/updates/app_update_controller.dart';
@@ -67,7 +68,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('accent-color-wheel')), findsOneWidget);
-    expect(find.byKey(const ValueKey('font-picker-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('interface-font-grid')), findsOneWidget);
     expect(
       find.descendant(
         of: find.byType(YappaAppearanceSettings),
@@ -81,7 +82,7 @@ void main() {
       'accent-color-wheel',
       'accent-hex',
       'accent-brightness',
-      'font-picker-button',
+      'interface-font-grid',
     ]) {
       final rect = tester.getRect(find.byKey(ValueKey(key)));
       expect(
@@ -149,37 +150,35 @@ void main() {
     expect(outside.hue, closeTo(270, 0.01));
   });
 
-  testWidgets('font picker searches and returns an installed font', (
+  testWidgets('interface font grid offers bundled fonts and applies one', (
     tester,
   ) async {
-    YappaFontChoice? picked;
+    await useDesktopWindow(tester);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: buildYappaTheme(),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async {
-              picked = await showYappaFontPicker(
-                context,
-                loadFamilies: () async => ['Alpha Sans', 'Beta Serif'],
-              );
-            },
-            child: const Text('open'),
-          ),
-        ),
+      _host(
+        page: YappaSettingsPage.appearance,
+        builder: (_) => YappaAppearanceSettings(onChanged: () {}),
       ),
     );
-    await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Alpha Sans'), findsOneWidget);
-    await tester.enterText(find.byKey(const ValueKey('font-search')), 'beta');
-    await tester.pumpAndSettle();
-    expect(find.text('Alpha Sans'), findsNothing);
+    for (final font in YappaFonts.forInterface) {
+      expect(find.byKey(ValueKey('interface-font-${font.id}')), findsOneWidget);
+    }
+    // Display fonts are for names and messages only.
+    expect(find.byKey(const ValueKey('interface-font-pacifico')), findsNothing);
 
-    await tester.tap(find.text('Beta Serif'));
+    await tester.tap(find.byKey(const ValueKey('interface-font-lora')));
     await tester.pumpAndSettle();
-    expect(picked?.family, 'Beta Serif');
+    expect(YappaAppearance.interfaceFontId, 'lora');
+    expect(YappaAppearance.currentFontFamily, 'YappaLora');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('yappa_interface_font'), 'lora');
+
+    await tester.tap(find.byKey(const ValueKey('interface-font-default')));
+    await tester.pumpAndSettle();
+    expect(YappaAppearance.interfaceFontId, isNull);
+    expect(YappaAppearance.currentFontFamily, isNull);
   });
 
   testWidgets('updates page turns on automatic updates', (tester) async {

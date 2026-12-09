@@ -36,8 +36,13 @@ independent review justify that claim.
   Updates page lets you turn on automatic updates: Yappa installs new
   versions by itself and restarts, but never in the middle of a voice call.
 - Picking your own accent color is now done on a color wheel (or by typing a
-  hex code), and you can use any font installed on your computer. The
-  Appearance page shows a live preview and fits on one screen.
+  hex code). The Appearance page shows a live preview and fits on one screen.
+- Yappa comes with a set of fonts. Choose one for the whole app in App
+  Settings, Appearance. In User Settings, Fonts, you can pick a font for your
+  name and one for your messages on each server, and everyone there sees
+  them. Your server needs the latest Yappa backend for this.
+- User Settings has been redesigned: Profile, Fonts, Identity and Devices
+  each have their own page, with a preview of how other people see you.
 - Every voice deck now has its own text chat for sharing links and notes
   during a call. Press Chat in the call view to open it beside the call; a
   number on the button shows messages you have not seen yet. Voice chat is

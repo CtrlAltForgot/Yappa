@@ -35,8 +35,13 @@ a complete semantic-versioning policy.
   you leave a voice call.
 - Custom accent colors use a color wheel, brightness slider and hex code
   instead of hue, saturation and lightness sliders, with a live preview.
-- Choose any installed font (Linux and Windows) from a searchable list that
-  previews each font.
+- Yappa now ships with eleven free fonts. Pick one for the interface in App
+  Settings, and a font for your own name and messages per server in User
+  Settings; everyone on that server sees your choice. Requires backend
+  schema 13. (Replaces the short-lived installed-font list.)
+- User Settings redesigned to match App Settings: Profile, Fonts, Identity
+  and Devices pages with a live preview of how others see you.
+- Message text now follows the chosen interface font.
 - Appearance fits on one screen without scrolling.
 - Voice & audio and Screen share settings use plainer wording; Linux capture
   options moved under "Advanced Linux options".
