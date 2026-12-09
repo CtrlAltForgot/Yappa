@@ -15,6 +15,12 @@ independent review justify that claim.
   /clear, and run the calendar, files and DJ. Only the owner can change
   roles, install server updates, or kick and ban admins. Admins get a shield
   in the member list. Your server needs the latest Yappa backend for this.
+- Pictures come back by themselves after connection trouble. If your
+  internet dropped or the server restarted for an update, the server icon,
+  banner, avatars, chat pictures and DJ covers could stay blank until you
+  went to Home and back. Yappa now loads them again as soon as it
+  reconnects.
+
 - Server Admin now looks and works like App Settings: the same sidebar with
   a short hint under each page, grouped into Server (Branding, Storage,
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).

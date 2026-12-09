@@ -11,6 +11,11 @@ a complete semantic-versioning policy.
   and ban members, use /clear, and run the calendar, files and DJ. Changing
   roles, server updates, and kicking or banning admins stay with the owner.
   The member list shows who is an admin. Needs the latest Yappa backend.
+- Pictures that failed to load while a server was unreachable (server icon,
+  banner, avatars, chat pictures, calendar pictures, DJ covers) are fetched
+  again when the realtime connection returns, and retry on their own a few
+  times with growing waits. Before, the failed load was kept until the
+  widget was rebuilt, for example by going to Home and back.
 - Right-clicking a picture or file in chat now offers Edit and Delete next to
   Download File, for your own messages and wherever your role allows it.
   Before, the picture's own menu only had Download.
