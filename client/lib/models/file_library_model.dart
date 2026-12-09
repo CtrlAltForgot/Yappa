@@ -196,3 +196,27 @@ String formatSharedFileBytes(int bytes) {
   if (unit == 0) return '$bytes B';
   return '${value.toStringAsFixed(value >= 100 ? 0 : 1)} ${units[unit]}';
 }
+
+/// The unit a storage limit is typed in.
+enum SizeUnit {
+  mb('MB', 1024 * 1024),
+  gb('GB', 1024 * 1024 * 1024);
+
+  final String label;
+  final int bytes;
+
+  const SizeUnit(this.label, this.bytes);
+
+  /// GB for a whole number of gigabytes (at least one), otherwise MB.
+  static SizeUnit forBytes(int bytes) =>
+      bytes >= gb.bytes && bytes % gb.bytes == 0 ? gb : mb;
+
+  /// [value] in this unit, with up to two decimals and no trailing zeros.
+  String format(int value) {
+    final text = (value / bytes).toStringAsFixed(2);
+    return text.contains('.') ? text.replaceFirst(RegExp(r'\.?0+$'), '') : text;
+  }
+
+  /// Bytes for [value] typed in this unit.
+  int toBytes(double value) => (value * bytes).round();
+}
