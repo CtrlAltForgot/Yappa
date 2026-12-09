@@ -9,12 +9,15 @@ permissions:
   attestations: write
 
 concurrency:
-  group: yappa-windows-${{ github.ref }}
+  # Keyed by commit so a release build never queues behind another commit's.
+  group: yappa-windows-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build Windows development artifact
+  # Validation and packaging run side by side; the run (and so a pretest
+  # release) only succeeds when both jobs pass.
+  validate:
+    name: Validate Windows client
     runs-on: windows-latest
     timeout-minutes: 45
 
@@ -29,17 +32,30 @@ jobs:
         shell: bash
         run: .github/scripts/export-release-versions.sh
 
+      # The current windows-latest image no longer ships unzip, which the
+      # Flutter setup action needs to unpack the SDK on a cache miss.
+      - name: Provide unzip for the Flutter SDK download
+        shell: bash
+        run: .github/scripts/provide-unzip-windows.sh
+
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
           flutter-version: ${{ steps.versions.outputs.flutter }}
+          cache: true
 
       - name: Show tool versions
         shell: pwsh
         run: |
           flutter --version
           cargo --version
+
+      - name: Cache native MLS Cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client/native/yappa_mls
+          shared-key: yappa-mls-validate
 
       - name: Run shared client validation
         shell: bash
@@ -62,6 +78,42 @@ jobs:
           }
           node server/test/install_manifest.js
           & ./server/Install-Yappa.ps1 help
+
+
+  build:
+    name: Build Windows development artifact
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Load pinned versions
+        id: versions
+        shell: bash
+        run: .github/scripts/export-release-versions.sh
+
+      # The current windows-latest image no longer ships unzip, which the
+      # Flutter setup action needs to unpack the SDK on a cache miss.
+      - name: Provide unzip for the Flutter SDK download
+        shell: bash
+        run: .github/scripts/provide-unzip-windows.sh
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.versions.outputs.flutter }}
+          cache: true
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          flutter --version
+          cargo --version
 
       - name: Build, inspect, smoke-test, and package Windows
         shell: pwsh

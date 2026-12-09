@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Release builds are faster: the Linux and Windows build workflows now run
+  client validation and packaging as parallel jobs, cache the Flutter SDK and
+  the native MLS Cargo build, and no longer queue behind a build of a
+  different commit. Windows builds work again after the runner image dropped
+  `unzip`. Maintainer-only change.
 - Encrypted chats no longer show the "End-to-end encrypted messaging is
   synchronized" and "History begins when this device joined" banners once
   they are ready. Notices still appear while setup is waiting or when history
