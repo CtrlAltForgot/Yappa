@@ -28,6 +28,16 @@ a complete semantic-versioning policy.
   optional autoplay playlist for when the queue is empty. Songs play as
   320 kbps MP3s. Requires backend schema 15; the backend image now includes
   FFmpeg, yt-dlp and ytmusicapi.
+- DJ: import a whole Spotify playlist (thousands of songs, not just the
+  first 100) into the queue or a new server playlist, with progress, after
+  the owner adds a Spotify Client ID in Server Admin > DJ. The songs per
+  person limit has an on/off checkbox (off means no limit), and the queue
+  holds up to 5,000 songs. When nothing
+  is playing, the DJ tab shows the server's most popular songs to queue, and
+  History has a "Queue again" button. A long run of songs with no match no
+  longer stops the queue.
+- Server Updates now also replace the backend Dockerfile, so the DJ's music
+  tools get installed by the in-app updater.
 - Reordering the channel list is less fiddly: drop anywhere on a channel or
   category, the top half places it above and the bottom half below, with the
   insertion line drawn on that edge.

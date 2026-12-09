@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yappa/data/api_client.dart';
 import 'package:yappa/data/dj_controller.dart';
+import 'package:yappa/data/spotify_import.dart';
 import 'package:yappa/features/dj/dj_mini_player.dart';
 import 'package:yappa/models/channel_layout_model.dart';
 import 'package:yappa/models/dj_model.dart';
@@ -181,5 +182,145 @@ void main() {
       ),
     );
     expect(find.text('Super Soakers'), findsNothing);
+  });
+
+  test('room state counts the whole queue and settings carry Spotify', () {
+    final room = DjRoomState.fromJson({
+      ..._state(),
+      'queue': [
+        {'id': '1', 'title': 'One'},
+      ],
+      'queueLength': 1400,
+    });
+    expect(room.queue.length, 1);
+    expect(room.queueLength, 1400);
+    final info = ServerDj.fromJson({
+      'enabled': true,
+      'canView': true,
+      'canQueue': true,
+      'maxQueuePerUser': 0,
+      'spotifyClientId': 'abcdef0123456789abcdef0123456789',
+    });
+    expect(info.maxQueuePerUser, 0);
+    expect(info.spotifyClientId, 'abcdef0123456789abcdef0123456789');
+    final popular = DjTrack.fromJson({
+      'id': '0',
+      'title': 'Hit',
+      'plays': 4,
+      'historyId': '12',
+    });
+    expect(popular.plays, 4);
+    expect(popular.historyId, '12');
+  });
+
+  test('Spotify playlist links and tracks are read safely', () {
+    expect(
+      SpotifyPlaylistImporter.playlistIdFrom(
+        'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc',
+      ),
+      '37i9dQZF1DXcBWIGoYBM5M',
+    );
+    expect(
+      SpotifyPlaylistImporter.playlistIdFrom(
+        'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M',
+      ),
+      '37i9dQZF1DXcBWIGoYBM5M',
+    );
+    expect(
+      SpotifyPlaylistImporter.playlistIdFrom(
+        'https://evil.example/playlist/37i9dQZF1DXcBWIGoYBM5M',
+      ),
+      isNull,
+    );
+    expect(
+      SpotifyPlaylistImporter.playlistIdFrom(
+        'https://open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5M',
+      ),
+      isNull,
+    );
+    final track = SpotifyPlaylistImporter.trackFromSpotify({
+      'type': 'track',
+      'name': 'Song',
+      'artists': [
+        {'name': 'A'},
+        {'name': 'B'},
+      ],
+      'explicit': true,
+      'duration_ms': 201000,
+      'external_ids': {'isrc': 'USRC17607839'},
+      'external_urls': {'spotify': 'https://open.spotify.com/track/x'},
+      'album': {
+        'images': [
+          {'url': 'https://i.scdn.co/image/abc'},
+        ],
+      },
+    })!;
+    expect(track['spotifyArtists'], ['A', 'B']);
+    expect(track['artist'], 'A, B');
+    expect(track['spotifyExplicit'], true);
+    expect(track['spotifyIsrc'], 'USRC17607839');
+    expect(track['duration'], 201.0);
+    expect(track.containsKey('url'), isFalse);
+    expect(
+      SpotifyPlaylistImporter.trackFromSpotify({'is_local': true, 'name': 'x'}),
+      isNull,
+    );
+    expect(
+      SpotifyPlaylistImporter.trackFromSpotify({
+        'type': 'episode',
+        'name': 'x',
+      }),
+      isNull,
+    );
+  });
+
+  test('a Spotify playlist is read page by page', () async {
+    final pages = <String>[];
+    final importer = SpotifyPlaylistImporter(
+      client: MockClient((request) async {
+        expect(request.headers['authorization'], 'Bearer tok');
+        if (request.url.path == '/v1/playlists/abcdefghij') {
+          return _json({'name': 'Big list'});
+        }
+        pages.add(request.url.query);
+        final offset = int.parse(request.url.queryParameters['offset'] ?? '0');
+        Map<String, dynamic> item(int i) => {
+          'item': {
+            'type': 'track',
+            'name': 'Song $i',
+            'artists': [
+              {'name': 'Artist'},
+            ],
+            'duration_ms': 1000,
+          },
+        };
+        return _json({
+          'total': 120,
+          'items': [
+            for (var i = offset; i < offset + 50 && i < 120; i++)
+              i == 5
+                  ? {
+                      'item': {'is_local': true},
+                    }
+                  : item(i),
+          ],
+          'next': offset + 50 < 120
+              ? 'https://api.spotify.com/v1/playlists/abcdefghij/items?offset=${offset + 50}&limit=50'
+              : null,
+        });
+      }),
+    );
+    importer.debugSetToken('cid', 'tok');
+    final progress = <int>[];
+    final result = await importer.fetchPlaylist(
+      'cid',
+      'abcdefghij',
+      onProgress: (loaded, total) => progress.add(loaded),
+    );
+    expect(result.name, 'Big list');
+    expect(result.tracks.length, 119);
+    expect(result.skipped, 1);
+    expect(pages.length, 3);
+    expect(progress, [50, 100, 120]);
   });
 }

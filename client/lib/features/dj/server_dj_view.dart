@@ -6,6 +6,8 @@ import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../data/dj_controller.dart';
 import '../../models/dj_model.dart';
+import '../../data/spotify_import.dart';
+import 'dj_spotify_import_dialog.dart';
 import 'dj_widgets.dart';
 
 /// The DJ room, shown in the main area when DJ is selected in the channel
@@ -26,6 +28,9 @@ class _ServerDjViewState extends State<ServerDjView> {
   bool _searching = false;
   bool _queueing = false;
   int _shownNotice = 0;
+  List<DjTrack>? _popular;
+  bool _popularLoading = false;
+  bool _popularWanted = true;
 
   DjController get _dj => widget.appState.dj;
   String? get _me => widget.appState.currentUserIdForSelectedServer;
@@ -47,6 +52,7 @@ class _ServerDjViewState extends State<ServerDjView> {
 
   void _handleDjChanged() {
     if (!mounted) return;
+    if (_dj.room.current != null) _popularWanted = true;
     if (_dj.noticeSerial != _shownNotice) {
       _shownNotice = _dj.noticeSerial;
       final notice = _dj.notice;
@@ -75,9 +81,50 @@ class _ServerDjViewState extends State<ServerDjView> {
   bool get _looksLikeLink =>
       _requestController.text.trim().toLowerCase().startsWith('https://');
 
+  void _openImport([String link = '']) {
+    final clientId = _dj.info.spotifyClientId;
+    if (clientId == null) return;
+    unawaited(
+      DjSpotifyImportDialog.show(
+        context,
+        dj: _dj,
+        clientId: clientId,
+        initialLink: link,
+      ),
+    );
+  }
+
+  Future<void> _loadPopular() async {
+    if (_popularLoading) return;
+    _popularLoading = true;
+    try {
+      final popular = await _dj.popular();
+      if (mounted) setState(() => _popular = popular);
+    } catch (_) {
+      if (mounted) setState(() => _popular = const []);
+    } finally {
+      _popularLoading = false;
+    }
+  }
+
+  Future<void> _queuePopular(DjTrack track) async {
+    final id = track.historyId;
+    if (id == null) return;
+    await _run(() async {
+      await _dj.queueFromHistory(id);
+      if (mounted) _snack('Added "${track.title}" to the queue.');
+    });
+  }
+
   Future<void> _queueInput(String input) async {
     final value = input.trim();
     if (value.isEmpty || _queueing) return;
+    if (_dj.info.spotifyClientId != null &&
+        SpotifyPlaylistImporter.playlistIdFrom(value) != null) {
+      _requestController.clear();
+      setState(() {});
+      return _openImport(value);
+    }
     setState(() => _queueing = true);
     try {
       final note = await _dj.queue(value);
@@ -135,6 +182,18 @@ class _ServerDjViewState extends State<ServerDjView> {
             _buildNowPlaying(info),
             const SizedBox(height: 16),
             if (info.canQueue) _buildRequestBar(),
+            if (info.canQueue && info.spotifyClientId != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('dj-spotify-import'),
+                  onPressed: _openImport,
+                  icon: const Icon(Icons.queue_music_rounded),
+                  label: const Text('Import a whole Spotify playlist'),
+                ),
+              ),
+            if (_dj.room.current == null && !_dj.room.preparing)
+              ..._buildPopular(info),
             if (_results != null) ...[
               const SizedBox(height: 10),
               _buildResults(_results!),
@@ -412,6 +471,69 @@ class _ServerDjViewState extends State<ServerDjView> {
     );
   }
 
+  List<Widget> _buildPopular(ServerDj info) {
+    // Reload each time the room goes idle, so it reflects the latest votes.
+    if (_popularWanted) {
+      _popularWanted = false;
+      unawaited(_loadPopular());
+    }
+    final popular = _popular;
+    if (popular == null || popular.isEmpty) return const [];
+    return [
+      const SizedBox(height: 16),
+      _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Popular in this server',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'The most liked and most played songs lately.',
+              style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            for (final (index, track) in popular.indexed)
+              _TrackRow(
+                key: ValueKey('dj-popular-$index'),
+                dj: _dj,
+                track: track,
+                leading: '${index + 1}',
+                subtitle: [
+                  ?track.artist,
+                  '${track.plays} ${track.plays == 1 ? 'play' : 'plays'}',
+                  if (track.likes > 0) '👍 ${track.likes}',
+                ].join(' · '),
+                trailing: info.canQueue
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Add to the queue',
+                            onPressed: () => _queuePopular(track),
+                            icon: const Icon(Icons.playlist_add_rounded),
+                          ),
+                          if (track.historyId != null)
+                            _AddToPlaylistButton(
+                              dj: _dj,
+                              onError: _snack,
+                              add: (playlistId) => _dj.addToPlaylist(
+                                playlistId,
+                                fromHistoryId: track.historyId,
+                              ),
+                            ),
+                        ],
+                      )
+                    : null,
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
   Widget _buildRequestBar() {
     return Row(
       children: [
@@ -511,6 +633,7 @@ class _TrackRow extends StatelessWidget {
   final Widget? trailing;
 
   const _TrackRow({
+    super.key,
     required this.dj,
     required this.track,
     required this.subtitle,
@@ -648,7 +771,7 @@ class _DjSidePanelState extends State<_DjSidePanel> {
             indicatorColor: NewChatColors.accentGlow,
             labelStyle: const TextStyle(fontWeight: FontWeight.w800),
             tabs: [
-              Tab(text: 'Queue (${widget.state._dj.room.queue.length})'),
+              Tab(text: 'Queue (${widget.state._dj.room.queueLength})'),
               const Tab(text: 'Playlists'),
               const Tab(text: 'History'),
             ],
@@ -679,6 +802,7 @@ class _QueueTab extends StatelessWidget {
     final queue = dj.room.queue;
     final me = state._me;
     final owner = dj.info.canManage;
+    final more = dj.room.queueLength - queue.length;
     if (queue.isEmpty) {
       return Center(
         child: Padding(
@@ -695,8 +819,20 @@ class _QueueTab extends StatelessWidget {
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-            itemCount: queue.length,
+            itemCount: queue.length + (more > 0 ? 1 : 0),
             itemBuilder: (context, index) {
+              if (index >= queue.length) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    '+ $more more ${more == 1 ? 'song' : 'songs'}',
+                    style: TextStyle(
+                      color: NewChatColors.textMuted,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                );
+              }
               final track = queue[index];
               final mine = me != null && track.by?.id == me;
               return _TrackRow(
@@ -1118,11 +1254,26 @@ class _HistoryTabState extends State<_HistoryTab> {
               if (track.endReason == 'voteskip') 'voted off',
             ].join(' · '),
             trailing: dj.info.canQueue
-                ? _AddToPlaylistButton(
-                    dj: dj,
-                    onError: widget.state._snack,
-                    add: (playlistId) =>
-                        dj.addToPlaylist(playlistId, fromHistoryId: track.id),
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Queue again',
+                        onPressed: () => widget.state._run(() async {
+                          await dj.queueFromHistory(track.id);
+                          widget.state._snack('Added to the queue.');
+                        }),
+                        icon: const Icon(Icons.replay_rounded),
+                      ),
+                      _AddToPlaylistButton(
+                        dj: dj,
+                        onError: widget.state._snack,
+                        add: (playlistId) => dj.addToPlaylist(
+                          playlistId,
+                          fromHistoryId: track.id,
+                        ),
+                      ),
+                    ],
                   )
                 : null,
           ),

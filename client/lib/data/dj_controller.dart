@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:crypto/crypto.dart' as hashes;
@@ -505,6 +506,60 @@ class DjController extends ChangeNotifier {
     );
     final note = json['note']?.toString();
     return note == null || note.isEmpty ? null : note;
+  }
+
+  /// Queues a song from history (used by the popular list).
+  Future<void> queueFromHistory(String historyId) =>
+      _request('POST', '/api/dj/queue', body: {'fromHistoryId': historyId});
+
+  /// The most liked and most played songs on this server lately.
+  Future<List<DjTrack>> popular() async {
+    final json = await _request('GET', '/api/dj/popular');
+    final rows = json['popular'];
+    if (rows is! List) return const <DjTrack>[];
+    return [
+      for (final (index, row) in rows.indexed)
+        if (row is Map)
+          DjTrack.fromJson({...Map<String, dynamic>.from(row), 'id': '$index'}),
+    ];
+  }
+
+  /// Sends songs read from Spotify in batches, to the queue or to a server
+  /// playlist. Returns how many were added. The server matches each one on
+  /// YouTube just before it plays.
+  Future<({int added, int skipped})> importTracks(
+    List<Map<String, dynamic>> tracks, {
+    String? playlistId,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    const batch = 200;
+    var added = 0;
+    var skipped = 0;
+    final path = playlistId == null
+        ? '/api/dj/queue'
+        : '/api/dj/playlists/${Uri.encodeComponent(playlistId)}/tracks';
+    for (var start = 0; start < tracks.length; start += batch) {
+      final chunk = tracks.sublist(start, min(start + batch, tracks.length));
+      try {
+        final json = await _request(
+          'POST',
+          path,
+          body: {'tracks': chunk},
+          timeout: const Duration(seconds: 30),
+        );
+        added += json['added'] is num ? (json['added'] as num).toInt() : 0;
+        skipped += json['skipped'] is num
+            ? (json['skipped'] as num).toInt()
+            : 0;
+      } catch (error) {
+        // Stop once the queue is full, but keep what already went in.
+        if (added == 0) rethrow;
+        skipped += tracks.length - start;
+        break;
+      }
+      onProgress?.call(min(start + batch, tracks.length), tracks.length);
+    }
+    return (added: added, skipped: skipped);
   }
 
   Future<List<DjTrack>> search(String query) async {

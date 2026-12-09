@@ -2653,7 +2653,8 @@ and `client/lib/features/dj/`). Details and operating notes:
 - A plug.dj-style shared listening room. Off by default; the owner turns it
   on in Server Admin > DJ and picks who can listen (`viewRoles`) and who can
   queue and make playlists (`queueRoles`), the longest song (default 15 min),
-  songs per person in the queue (default 10) and the voteskip share (default
+  songs per person in the queue (default 10; a checkbox turns it off, stored as 0; the queue holds
+  5,000) and the voteskip share (default
   50% of listeners). It appears in the channel list as the "DJ" server app
   (`KNOWN_APPS`/`ServerAppIds.dj`).
 - Everyone with the server open hears the same song at the same moment,
@@ -2667,9 +2668,12 @@ and `client/lib/features/dj/`). Details and operating notes:
   play, scoring YouTube Music catalog and YouTube search candidates on title,
   primary artist, duration and version labels, with explicit cuts enforced; a
   plain text search queues YouTube's top result, and the Search button lists
-  YouTube Music songs then YouTube videos to pick from. Synopti's Spotify
-  OAuth import (playlists over 100 tracks), saved `/music-fix` overrides and
-  local MP3s were not ported.
+  YouTube Music songs then YouTube videos to pick from. Whole Spotify
+  playlists (past the embed's 100) are imported by the client with the
+  member's own Spotify sign-in (PKCE, owner-registered Client ID) and sent as
+  metadata in batches; the server matches each song lazily. When nothing is
+  playing the tab lists popular songs from history. Saved `/music-fix`
+  overrides and local MP3s were not ported. See DJ.md.
 - Playback: the backend fetches each song once with yt-dlp, converts it to a
   320 kbps MP3 in `<DATA_ROOT>/<serverId>/dj/cache` (about 3 GiB kept,
   oldest evicted) and prepares the next two queued songs early. A song starts

@@ -16,8 +16,11 @@ independent review justify that claim.
   else. Search for a song or paste a YouTube, Spotify or SoundCloud link to
   queue it, give songs a thumbs up or down, vote to skip, and save songs to
   shared server playlists. While you read other channels, a small player
-  above the voice controls shows what is on. Your server needs the latest
-  Yappa backend for this.
+  above the voice controls shows what is on. When nothing is playing, the
+  DJ tab shows the songs your server likes most so you can queue them in one
+  click. Paste a Spotify playlist link to import the whole thing, even
+  thousands of songs, once your server owner has added a Spotify Client ID
+  in Server Admin > DJ. Your server needs the latest Yappa backend for this.
 - Calendar events can now have a colour, pictures and files, and details
   with bold, italics and clickable links. Use the colour dots, the
   formatting buttons and Attach files when adding or editing an event.

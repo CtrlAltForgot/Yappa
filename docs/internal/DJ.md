@@ -19,13 +19,18 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
 
 1. A member queues a request (`POST /api/dj/queue {input}`). The matcher turns
    it into tracks: a YouTube/SoundCloud upload, YouTube's top result for a
-   search, or Spotify metadata to match later. Up to 100 tracks per request.
+   search, or Spotify metadata to match later. Up to 1,000 tracks per
+   request (YouTube playlists); Spotify links give at most 100 because
+   Spotify's public embed stops there. Whole Spotify playlists come in
+   through the client import below.
 2. While at least one device is listening and nothing is playing, the
    runtime takes the queue head (or a random autoplay playlist song not among
    the last 20 played), matches it if needed, and prepares it: yt-dlp
    `bestaudio`, FFmpeg to MP3 320 kbps 48 kHz stereo, ffprobe for the exact
    length. Up to five candidates are tried; a song that cannot be prepared is
-   skipped with a `dj:notice`, and five failures in a row leave the room idle.
+   skipped with a `dj:notice`. After ten failures in a row the room pauses
+   for 15 seconds and then carries on with the rest of the queue, so a run of
+   unmatched songs in a big import does not stop playback.
 3. The song starts at `now + 2 s`. `dj:state` gives `current.audioKey`,
    `startedAt`, `durationMs` and `serverTime`. A timer ends it at
    `startedAt + durationMs + 0.5 s`.
@@ -46,9 +51,13 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
 - Voteskip: `ceil(listeners * skipPercent / 100)` votes, at least one. Votes
   count from anyone who can view. The owner, or whoever queued the song, can
   skip it outright. Likes and dislikes are kept in `dj_history`.
-- Queue: 200 songs total; each member may have `maxQueuePerUser` songs
-  waiting (the owner is exempt); songs longer than `maxTrackSeconds` are
-  refused. Members remove their own entries; the owner reorders, removes and
+- Queue: 5,000 songs total; each member may have `maxQueuePerUser` songs
+  waiting (0 = no limit, shown in Server Admin as an unticked "Limit songs
+  per person" checkbox; the default stays 10, the owner is exempt;
+  role-based overrides wait for roles); songs
+  longer than `maxTrackSeconds` are refused. `dj:state` carries only the first
+  100 queue entries plus `queueLength`. Imports and playlist queueing trim to
+  what fits instead of refusing the whole batch. Members remove their own entries; the owner reorders, removes and
   clears.
 - Playlists: anyone who can queue can create playlists and add songs; the
   creator and the owner rename or delete them; songs can be removed by the
@@ -59,13 +68,14 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
 
 All routes need a session. `GET /api/dj` (what this account may do),
 `PATCH /api/dj/settings` (owner), `GET /api/dj/state`, `GET /api/dj/search?q=`,
-`POST /api/dj/queue`, `PATCH /api/dj/queue/:id {index}` (owner),
+`POST /api/dj/queue {input | fromHistoryId | tracks}`, `PATCH /api/dj/queue/:id {index}` (owner),
 `DELETE /api/dj/queue/:id`, `POST /api/dj/queue/clear` (owner),
 `POST /api/dj/vote {vote: like|dislike|none}`, `POST /api/dj/skip-vote {skip}`,
 `POST /api/dj/skip`, `POST /api/dj/stop` (owner), `GET /api/dj/audio/:key`,
-`GET /api/dj/artwork?u=`, `GET /api/dj/history`, and playlists:
+`GET /api/dj/artwork?u=`, `GET /api/dj/history`, `GET /api/dj/popular`, and
+playlists:
 `GET|POST /api/dj/playlists`, `GET|PATCH|DELETE /api/dj/playlists/:id`,
-`POST /api/dj/playlists/:id/tracks {input | fromCurrent | fromHistoryId}`,
+`POST /api/dj/playlists/:id/tracks {input | fromCurrent | fromHistoryId | tracks}`,
 `DELETE /api/dj/playlists/:id/tracks/:trackId`,
 `POST /api/dj/playlists/:id/queue {shuffle}`.
 
@@ -73,7 +83,48 @@ Realtime: `dj:state` (full room snapshot, to viewers), `dj:notice`,
 `dj:changed` (settings; clients refetch `GET /api/dj`), `dj:playlists`; the
 client sends `dj:listen {listening}` and repeats it after every reconnect.
 
+## Whole Spotify playlists
+
+Spotify's public embed only lists the first 100 songs, and since February
+2026 the Web API only returns playlist contents to the playlist's owner or
+collaborators, through that user's own sign-in. So the import runs in the
+client (`client/lib/data/spotify_import.dart`):
+
+1. The owner registers a Spotify app, adds the redirect URI
+   `http://127.0.0.1:43117/callback` (Spotify refuses changing ports), and
+   saves its Client ID in Server Admin > DJ (`spotifyClientId`, a 32-hex
+   column added to `dj_settings` within schema 15 by structure check). While
+   the app is in development mode, each importer's Spotify account must be
+   added under User Management (max 5) and the app owner needs Premium.
+2. A member pastes a playlist link (or presses "Import a whole Spotify
+   playlist"). The client signs in with PKCE (no secret), listening once on
+   127.0.0.1:43117, scopes `playlist-read-private playlist-read-collaborative`,
+   keeps the token in memory, and pages `GET /v1/playlists/{id}/items`
+   (50 at a time, honouring 429 Retry-After), skipping local files and
+   episodes. Up to 5,000 songs.
+3. It sends the metadata in batches of 200 to `POST /api/dj/queue {tracks}`
+   or a new server playlist's `/tracks {tracks}`. The server drops any `url`,
+   forces `source` to "Spotify match", sanitizes every field, allows 250 per
+   request on the content rate limit, and matches each song on YouTube only
+   when it is about to play (the normal lazy Spotify path).
+
+## Popular songs
+
+`GET /api/dj/popular` groups the last 2,000 `dj_history` rows by track and
+scores likes × 2 + plays − dislikes, returning the top 12 with a positive
+score and the newest history id for each. The DJ tab shows them under the
+idle card ("Popular in this server") with queue and save buttons
+(`POST /api/dj/queue {fromHistoryId}`); History has a "Queue again" button
+that uses the same route.
+
 ## Operating notes
+
+- The backend image's music tools (FFmpeg, Python with yt-dlp and
+  ytmusicapi) come from `server/Dockerfile`. Since this release,
+  `update-in-place.sh` also replaces the Dockerfile (Compose file and
+  Caddyfile stay the operator's), so Server Updates installs them. Updaters
+  from before this release skip it until their helper scripts refresh after
+  one successful update.
 
 - YouTube changes break yt-dlp regularly. The fix is a newer pinned
   `yt-dlp[default]` in `server/Dockerfile` and a backend release; Server
@@ -83,6 +134,5 @@ client sends `dj:listen {listening}` and repeats it after every reconnect.
 - The client needs no extra system libraries on Windows. On Linux,
   `audioplayers` plays through GStreamer; MP3 needs the usual
   `gst-plugins-good` (mpg123), which desktop distributions install by default.
-- Not ported from Synopti yet: Spotify OAuth playlist import past 100 tracks,
-  owner-confirmed match overrides (`/music-fix`), local MP3s, loop and shuffle
+- Not ported from Synopti yet: owner-confirmed match overrides (`/music-fix`), local MP3s, loop and shuffle
   modes.

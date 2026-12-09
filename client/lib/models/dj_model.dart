@@ -13,6 +13,10 @@ class ServerDj {
   final int skipPercent;
   final DjPlaylistRef? autoplayPlaylist;
 
+  /// Spotify app the owner registered so members can import their own
+  /// playlists. Null when imports are not set up.
+  final String? spotifyClientId;
+
   const ServerDj({
     required this.enabled,
     required this.canManage,
@@ -26,6 +30,7 @@ class ServerDj {
     this.maxQueuePerUser = 10,
     this.skipPercent = 50,
     this.autoplayPlaylist,
+    this.spotifyClientId,
   });
 
   /// The DJ is off, hidden from this account, or the server is too old.
@@ -55,6 +60,7 @@ class ServerDj {
       maxQueuePerUser: number(json['maxQueuePerUser'], 10),
       skipPercent: number(json['skipPercent'], 50),
       autoplayPlaylist: DjPlaylistRef.tryParse(json['autoplayPlaylist']),
+      spotifyClientId: _text(json['spotifyClientId']),
     );
   }
 }
@@ -116,6 +122,11 @@ class DjTrack {
   final int dislikes;
   final String? endReason;
 
+  /// Popular songs only: how often it played lately, and the history entry
+  /// to queue it again from.
+  final int plays;
+  final String? historyId;
+
   const DjTrack({
     required this.id,
     required this.title,
@@ -130,6 +141,8 @@ class DjTrack {
     this.likes = 0,
     this.dislikes = 0,
     this.endReason,
+    this.plays = 0,
+    this.historyId,
   });
 
   factory DjTrack.fromJson(Map<String, dynamic> json) {
@@ -149,6 +162,8 @@ class DjTrack {
       likes: json['likes'] is num ? (json['likes'] as num).toInt() : 0,
       dislikes: json['dislikes'] is num ? (json['dislikes'] as num).toInt() : 0,
       endReason: _text(json['endReason']),
+      plays: json['plays'] is num ? (json['plays'] as num).toInt() : 0,
+      historyId: _text(json['historyId']),
     );
   }
 }
@@ -232,6 +247,9 @@ class DjRoomState {
   final List<String> upNext;
   final List<DjTrack> queue;
 
+  /// Songs waiting in total. [queue] only carries the first hundred.
+  final int queueLength;
+
   const DjRoomState({
     required this.status,
     required this.serverTime,
@@ -241,6 +259,7 @@ class DjRoomState {
     this.current,
     this.upNext = const <String>[],
     this.queue = const <DjTrack>[],
+    this.queueLength = 0,
   });
 
   static const empty = DjRoomState(status: 'idle', serverTime: 0);
@@ -249,6 +268,14 @@ class DjRoomState {
 
   factory DjRoomState.fromJson(Map<String, dynamic> json) {
     final queue = json['queue'];
+    final items = queue is List
+        ? [
+            for (final item in queue)
+              if (item is Map)
+                DjTrack.fromJson(Map<String, dynamic>.from(item)),
+          ]
+        : const <DjTrack>[];
+    final total = json['queueLength'];
     return DjRoomState(
       status: _text(json['status']) ?? 'idle',
       serverTime: json['serverTime'] is num
@@ -261,13 +288,10 @@ class DjRoomState {
       autoplayPlaylist: DjPlaylistRef.tryParse(json['autoplayPlaylist']),
       current: DjNowPlaying.tryParse(json['current']),
       upNext: _ids(json['upNext']),
-      queue: queue is List
-          ? [
-              for (final item in queue)
-                if (item is Map)
-                  DjTrack.fromJson(Map<String, dynamic>.from(item)),
-            ]
-          : const <DjTrack>[],
+      queue: items,
+      queueLength: total is num && total.toInt() > items.length
+          ? total.toInt()
+          : items.length,
     );
   }
 }

@@ -10,8 +10,10 @@
 # "| bash -s -- REVISION". The Server Updates button in the client uses the
 # same script through backend-updater.sh, which passes it a verified release.
 #
-# It replaces only src/, package.json and package-lock.json. It never touches
-# .env, livekit.yaml, data/, docker-compose.yml, Caddyfile or the Dockerfile.
+# It replaces only src/, package.json, package-lock.json and the Dockerfile
+# (the backend image recipe, which carries tools such as the DJ app's FFmpeg
+# and yt-dlp). It never touches .env, livekit.yaml, data/,
+# docker-compose.yml or the Caddyfile.
 # The new image is built before the running backend is stopped, the data
 # folder is copied while the backend is stopped, and the previous code and
 # data are put back automatically if the new backend does not become healthy.
@@ -97,12 +99,13 @@ main() {
 
   if diff -rq "$NEW/src" src >/dev/null 2>&1 \
     && cmp -s "$NEW/package.json" package.json \
-    && cmp -s "$NEW/package-lock.json" package-lock.json; then
+    && cmp -s "$NEW/package-lock.json" package-lock.json \
+    && { [[ ! -f "$NEW/Dockerfile" ]] || cmp -s "$NEW/Dockerfile" Dockerfile; }; then
     say "The backend code is already up to date. Nothing was changed."
     exit 0
   fi
 
-  for unmanaged in docker-compose.yml Dockerfile Caddyfile; do
+  for unmanaged in docker-compose.yml Caddyfile; do
     if [[ -f "$NEW/$unmanaged" && -f "$unmanaged" ]] \
       && ! cmp -s "$NEW/$unmanaged" "$unmanaged"; then
       echo "Note: $unmanaged here differs from the repository and is left as it is."
@@ -117,7 +120,7 @@ main() {
     die "there is not enough free disk space to back up the data folder first."
   fi
   mkdir -p "$BACKUP/code"
-  cp -a src package.json package-lock.json "$BACKUP/code/"
+  cp -a src package.json package-lock.json Dockerfile "$BACKUP/code/"
 
   install_code() {
     local from="$1"
@@ -129,9 +132,12 @@ main() {
     rm -rf -- "$DEPLOY_DIR/src.replaced"
     cp "$from/package.json" "$DEPLOY_DIR/package.json"
     cp "$from/package-lock.json" "$DEPLOY_DIR/package-lock.json"
+    if [[ -f "$from/Dockerfile" ]]; then
+      cp "$from/Dockerfile" "$DEPLOY_DIR/Dockerfile"
+    fi
     chown -R --reference="$DEPLOY_DIR/docker-compose.yml" \
       "$DEPLOY_DIR/src" "$DEPLOY_DIR/package.json" \
-      "$DEPLOY_DIR/package-lock.json" 2>/dev/null || true
+      "$DEPLOY_DIR/package-lock.json" "$DEPLOY_DIR/Dockerfile" 2>/dev/null || true
     chmod -R u+rwX,go+rX "$DEPLOY_DIR/src" 2>/dev/null || true
   }
 
