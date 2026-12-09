@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -37,6 +39,12 @@ class ShellScreen extends StatefulWidget {
 class _ShellScreenState extends State<ShellScreen> {
   double _channelSidebarWidth = 270;
   double _memberSidebarWidth = 280;
+
+  /// Width of the panel that takes the member list's place: a voice deck's
+  /// chat, or the calendar's selected day. It can grow wider than the list.
+  double _widePanelWidth = 360;
+  static const double _minWidePanelWidth = 280;
+  static const double _maxWidePanelWidth = 760;
   bool _screenShareToggleInFlight = false;
 
   Future<void> _showAddServerDialog(BuildContext context) async {
@@ -306,6 +314,29 @@ class _ShellScreenState extends State<ShellScreen> {
                 leftWidth = leftWidth.clamp(minChannelSidebarWidth, 360.0);
                 rightWidth = rightWidth.clamp(minMemberSidebarWidth, 360.0);
 
+                // A voice deck's chat takes the member list's place and may be
+                // dragged wider, as long as the call keeps a usable width.
+                final showVoiceChat =
+                    isVoiceDeck &&
+                    selectedChannel.hasTextFeed &&
+                    widget.appState.selectedAppId == null;
+                // The calendar's selected day does the same.
+                final showCalendarDay =
+                    widget.appState.selectedAppId == ServerAppIds.calendar &&
+                    widget.appState.selectedServerCalendar.canView;
+                final replacesMemberList = showVoiceChat || showCalendarDay;
+                final sidePanelMax = math.max(
+                  _minWidePanelWidth,
+                  math.min(
+                    _maxWidePanelWidth,
+                    totalWidth - railWidth - leftWidth - 360.0,
+                  ),
+                );
+                final sidePanelWidth = _widePanelWidth.clamp(
+                  _minWidePanelWidth,
+                  sidePanelMax,
+                );
+
                 return Row(
                   children: [
                     SizedBox(
@@ -510,6 +541,15 @@ class _ShellScreenState extends State<ShellScreen> {
                         children: [
                           _MainAreaSlot(
                             appState: widget.appState,
+                            calendarDayWidth: showCalendarDay
+                                ? sidePanelWidth
+                                : null,
+                            onResizeCalendarDay: (delta) {
+                              setState(() {
+                                _widePanelWidth = (sidePanelWidth - delta)
+                                    .clamp(_minWidePanelWidth, sidePanelMax);
+                              });
+                            },
                             child: ChatArea(
                               channel: selectedChannel,
                               messages: widget.appState.selectedMessages,
@@ -705,55 +745,66 @@ class _ShellScreenState extends State<ShellScreen> {
                               onLoadLinkPreview: widget
                                   .appState
                                   .fetchLinkPreviewForSelectedServer,
+                              voiceChatWidth: showVoiceChat
+                                  ? sidePanelWidth
+                                  : null,
+                              onResizeVoiceChat: (delta) {
+                                setState(() {
+                                  _widePanelWidth = (sidePanelWidth - delta)
+                                      .clamp(_minWidePanelWidth, sidePanelMax);
+                                });
+                              },
                             ),
                           ),
-                          SizedBox(
-                            width: rightWidth,
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Positioned.fill(
-                                  child: MemberSidebar(
-                                    members: widget.appState.selectedMembers,
-                                    currentUserId: widget
-                                        .appState
-                                        .currentUserIdForSelectedServer,
-                                    onKickMember:
-                                        widget.appState.isSelectedServerOwner
-                                        ? widget
-                                              .appState
-                                              .kickMemberOnSelectedServer
-                                        : null,
-                                    onBanMember:
-                                        widget.appState.isSelectedServerOwner
-                                        ? (member, reason) => widget.appState
-                                              .banMemberOnSelectedServer(
-                                                member,
-                                                reason: reason,
-                                              )
-                                        : null,
+                          if (!replacesMemberList)
+                            SizedBox(
+                              width: rightWidth,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned.fill(
+                                    child: MemberSidebar(
+                                      members: widget.appState.selectedMembers,
+                                      currentUserId: widget
+                                          .appState
+                                          .currentUserIdForSelectedServer,
+                                      onKickMember:
+                                          widget.appState.isSelectedServerOwner
+                                          ? widget
+                                                .appState
+                                                .kickMemberOnSelectedServer
+                                          : null,
+                                      onBanMember:
+                                          widget.appState.isSelectedServerOwner
+                                          ? (member, reason) => widget.appState
+                                                .banMemberOnSelectedServer(
+                                                  member,
+                                                  reason: reason,
+                                                )
+                                          : null,
+                                    ),
                                   ),
-                                ),
-                                Positioned(
-                                  top: 0,
-                                  left: -6,
-                                  bottom: 0,
-                                  width: 12,
-                                  child: _EdgeResizeHandle(
-                                    onDrag: (delta) {
-                                      setState(() {
-                                        _memberSidebarWidth =
-                                            (_memberSidebarWidth - delta).clamp(
-                                              minMemberSidebarWidth,
-                                              360.0,
-                                            );
-                                      });
-                                    },
+                                  Positioned(
+                                    top: 0,
+                                    left: -6,
+                                    bottom: 0,
+                                    width: 12,
+                                    child: _EdgeResizeHandle(
+                                      onDrag: (delta) {
+                                        setState(() {
+                                          _memberSidebarWidth =
+                                              (_memberSidebarWidth - delta)
+                                                  .clamp(
+                                                    minMemberSidebarWidth,
+                                                    360.0,
+                                                  );
+                                        });
+                                      },
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -1370,8 +1421,15 @@ class _SidebarVoiceControlDivider extends StatelessWidget {
 class _MainAreaSlot extends StatelessWidget {
   final AppState appState;
   final Widget child;
+  final double? calendarDayWidth;
+  final ValueChanged<double>? onResizeCalendarDay;
 
-  const _MainAreaSlot({required this.appState, required this.child});
+  const _MainAreaSlot({
+    required this.appState,
+    required this.child,
+    this.calendarDayWidth,
+    this.onResizeCalendarDay,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1381,6 +1439,8 @@ class _MainAreaSlot extends StatelessWidget {
         child: ServerCalendarView(
           key: ValueKey('calendar:${appState.selectedServerId}'),
           appState: appState,
+          dayPanelWidth: calendarDayWidth,
+          onResizeDayPanel: onResizeCalendarDay,
         ),
       ),
       ServerAppIds.files => ColoredBox(

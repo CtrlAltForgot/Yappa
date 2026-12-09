@@ -15,7 +15,16 @@ import 'calendar_month_panel.dart';
 class ServerCalendarView extends StatefulWidget {
   final AppState appState;
 
-  const ServerCalendarView({super.key, required this.appState});
+  /// Width of the selected day's column, which takes the member list's place.
+  final double? dayPanelWidth;
+  final ValueChanged<double>? onResizeDayPanel;
+
+  const ServerCalendarView({
+    super.key,
+    required this.appState,
+    this.dayPanelWidth,
+    this.onResizeDayPanel,
+  });
 
   @override
   State<ServerCalendarView> createState() => _ServerCalendarViewState();
@@ -221,6 +230,8 @@ class _ServerCalendarViewState extends State<ServerCalendarView> {
             }
           : null,
       onRetry: () => unawaited(_load()),
+      dayPanelWidth: widget.dayPanelWidth,
+      onResizeDayPanel: widget.onResizeDayPanel,
     );
   }
 }

@@ -2556,7 +2556,7 @@ terms can change.
 
 ## Voice Channel Side Chat
 
-Added 2026-12-09, not yet deployed to Unraid.
+Added 2026-12-09 (schema 10, deployed by Tristan with later releases).
 
 - Every voice channel carries its own text feed, the same machinery as an
   encrypted text feed: MLS group per channel id, encrypted events and
@@ -2573,16 +2573,30 @@ Added 2026-12-09, not yet deployed to Unraid.
 - Client: `ChatChannel.hasTextFeed` (text, or voice at `e2ee`) replaces the text-only checks in AppState's
   sync/send/edit/delete/upload paths. The owner client initializes each voice
   channel's MLS group when it first opens it, exactly like a new text feed.
-  `ChatArea` shows the feed in a toggleable side panel next to the call view
-  (`_VoiceDeckWithSideChat`), hidden by default with an unseen-message count.
+  The chat replaces the member list for a voice deck: `ShellScreen` drops
+  the member sidebar and passes `voiceChatWidth` to `ChatArea`, which draws
+  the feed full height on the right (`_VoiceDeckWithSideChat`) with a drag
+  handle. The width (`_widePanelWidth`, 280 to 760 px, leaving the call at
+  least 360 px) is shared with the calendar, whose selected-day column takes
+  the member list's place the same way (`CalendarMonthPanel.dayPanelWidth`).
   Push-to-talk key presses are ignored while a text field has focus, and taps
   in the panel do not hand keyboard focus back to the call.
 - Deployment: the backend change needs schema 10 on the Unraid server. Until
   it is deployed, voice channels there stay legacy; `hasTextFeed` is false for
   a legacy voice channel, so the client simply shows no Chat button.
+- Fixed 2026-12-09: every new encrypted feed stalled on "Preparing encrypted
+  messaging…". After founding a group the owner acknowledged sequence 0 on an
+  empty delivery batch, but the server only creates a device's delivery
+  cursor once something is delivered, so `/mls/ack` answered
+  `mls_acknowledgement_conflict` and `synchronize()` threw. The client now
+  skips acknowledging sequence 0 (`MlsReceiveCoordinator.synchronize`).
+  Reproduced and verified with a Dart MLS runtime against a locally started
+  backend: text and voice feeds both reach `ready`. Re-clicking an already
+  selected feed that is not ready retries setup.
 - Verification: server authorization, schema, moderation, manifest and restore
-  tests; `client/test/voice_side_chat_test.dart` widget tests. Not yet tested
-  between two real clients.
+  tests; `voice_side_chat_test.dart`, `calendar_day_column_test.dart` and the
+  founder case in `mls_receive_coordinator_test.dart`. Not yet tested between
+  two real clients.
 
 ## Shared Server Files
 

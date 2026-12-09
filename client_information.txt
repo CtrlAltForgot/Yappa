@@ -55,11 +55,13 @@ independent review justify that claim.
   on the server you are viewing. The server needs the latest Yappa backend.
 - User Settings has been redesigned: Profile, Fonts, Identity and Devices
   each have their own page, with a preview of how other people see you.
-- Every voice deck now has its own text chat for sharing links and notes
-  during a call. Press Chat in the call view to open it beside the call; a
-  number on the button shows messages you have not seen yet. Voice chat is
-  end-to-end encrypted like new text feeds, and typing in it never triggers
-  push-to-talk.
+- Every voice deck now has its own end-to-end encrypted text chat for
+  sharing links and notes during a call. When you open a voice deck the chat
+  sits on the right where the member list usually is, and you can drag its
+  edge to make it wider. Typing in it never triggers push-to-talk.
+- The calendar's selected day now sits on the right where the member list
+  usually is, and can be made wider the same way.
+- Fixed encrypted chats getting stuck on "Preparing encrypted messaging…".
 - New text feeds now prepare end-to-end encrypted messaging automatically from
   the moment they are created. Yappa will not silently fall back to plaintext
   if preparation fails. Existing feeds keep their honest legacy status and

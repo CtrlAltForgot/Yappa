@@ -126,6 +126,13 @@ class ChatArea extends StatefulWidget {
   final Future<void> Function(bool value)? onSetScreenShareEnabled;
   final Future<void> Function(bool value)? onSetSpeaking;
 
+  /// Width of the voice channel's chat, which takes the member list's place
+  /// on the right of a voice deck. Null keeps the call full width.
+  final double? voiceChatWidth;
+
+  /// Called with the horizontal drag distance on the chat's left edge.
+  final ValueChanged<double>? onResizeVoiceChat;
+
   const ChatArea({
     super.key,
     required this.channel,
@@ -193,6 +200,8 @@ class ChatArea extends StatefulWidget {
     this.onSetCameraEnabled,
     this.onSetScreenShareEnabled,
     this.onSetSpeaking,
+    this.voiceChatWidth,
+    this.onResizeVoiceChat,
   });
 
   @override
@@ -278,11 +287,11 @@ class _ChatAreaState extends State<ChatArea> {
   bool _pttMouseDown = false;
   ChatMessage? _editingMessage;
 
-  /// Whether the voice channel's side text chat is showing next to the call.
-  bool _voiceChatOpen = false;
-
-  /// Messages that arrived in the voice channel chat while it was closed.
-  int _voiceChatUnseenCount = 0;
+  /// Whether the voice channel's chat is showing beside the call.
+  bool get _voiceChatOpen =>
+      _isVoiceDeck &&
+      widget.channel.hasTextFeed &&
+      widget.voiceChatWidth != null;
 
   bool get _canAttach =>
       widget.channel.type == ChannelType.text &&
@@ -329,22 +338,12 @@ class _ChatAreaState extends State<ChatArea> {
     if (widget.channel.id != oldWidget.channel.id) {
       _editingMessage = null;
       _unseenMessageCount = 0;
-      _voiceChatUnseenCount = 0;
       _isNearMessageBottom = true;
       _isNearMessageTop = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _scrollToLatest(jump: true);
       });
       return;
-    }
-
-    if (_isVoiceDeck &&
-        !_voiceChatOpen &&
-        widget.messages.length > oldWidget.messages.length) {
-      setState(() {
-        _voiceChatUnseenCount +=
-            widget.messages.length - oldWidget.messages.length;
-      });
     }
 
     if ((!_isVoiceDeck || _voiceChatOpen) &&
@@ -852,25 +851,6 @@ class _ChatAreaState extends State<ChatArea> {
     if (primary == null || primary == _voiceKeyboardFocusNode) return false;
     return primary.context?.findAncestorWidgetOfExactType<EditableText>() !=
         null;
-  }
-
-  void _toggleVoiceChat() {
-    setState(() {
-      _voiceChatOpen = !_voiceChatOpen;
-      if (_voiceChatOpen) {
-        _voiceChatUnseenCount = 0;
-        _unseenMessageCount = 0;
-        _isNearMessageBottom = true;
-        _isNearMessageTop = false;
-      }
-    });
-    if (_voiceChatOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _scrollToLatest(jump: true);
-      });
-    } else if (!_voiceKeyboardFocusNode.hasFocus) {
-      _voiceKeyboardFocusNode.requestFocus();
-    }
   }
 
   bool _memberHasLiveScreenShare(Member member) {
@@ -1537,10 +1517,8 @@ class _ChatAreaState extends State<ChatArea> {
                     }
                   },
                   child: _VoiceDeckWithSideChat(
-                    chatAvailable: widget.channel.hasTextFeed,
-                    chatOpen: _voiceChatOpen,
-                    unseenCount: _voiceChatUnseenCount,
-                    onToggleChat: _toggleVoiceChat,
+                    chatWidth: _voiceChatOpen ? widget.voiceChatWidth : null,
+                    onResizeChat: widget.onResizeVoiceChat,
                     chatChildren: _voiceChatOpen
                         ? _buildTextFeedChildren()
                         : const <Widget>[],
@@ -1607,55 +1585,39 @@ class _HistoryPager extends StatelessWidget {
   }
 }
 
-/// The call view with the voice channel's own text chat beside it. The chat
-/// is the channel's encrypted feed, so it works like any text channel.
+/// The call view with the voice channel's own text chat on the right, where
+/// the member list sits for text feeds. The chat is the channel's encrypted
+/// feed, so it works like any text channel.
 class _VoiceDeckWithSideChat extends StatelessWidget {
   final Widget room;
-  final bool chatAvailable;
-  final bool chatOpen;
-  final int unseenCount;
-  final VoidCallback onToggleChat;
+  final double? chatWidth;
+  final ValueChanged<double>? onResizeChat;
   final List<Widget> chatChildren;
 
   const _VoiceDeckWithSideChat({
     required this.room,
-    required this.chatAvailable,
-    required this.chatOpen,
-    required this.unseenCount,
-    required this.onToggleChat,
+    required this.chatWidth,
+    required this.onResizeChat,
     required this.chatChildren,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (!chatAvailable) return room;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final panelWidth = (constraints.maxWidth * 0.42).clamp(260.0, 380.0);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(child: room),
-                  if (!chatOpen)
-                    Positioned(
-                      top: 26,
-                      left: 26,
-                      child: _VoiceChatToggleButton(
-                        unseenCount: unseenCount,
-                        onPressed: onToggleChat,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (chatOpen)
-              SizedBox(
-                width: panelWidth,
-                // Taps in the chat stay in the chat instead of handing
-                // keyboard focus back to push-to-talk.
+    final width = chatWidth;
+    if (width == null) return room;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: room),
+        SizedBox(
+          key: const ValueKey('voice-chat-panel'),
+          width: width,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Taps in the chat stay in the chat instead of handing keyboard
+              // focus back to push-to-talk.
+              Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {},
@@ -1667,31 +1629,44 @@ class _VoiceDeckWithSideChat extends StatelessWidget {
                       ),
                     ),
                     child: Column(
-                      children: [
-                        _VoiceChatHeader(onClose: onToggleChat),
-                        ...chatChildren,
-                      ],
+                      children: [const _VoiceChatHeader(), ...chatChildren],
                     ),
                   ),
                 ),
               ),
-          ],
-        );
-      },
+              if (onResizeChat != null)
+                Positioned(
+                  top: 0,
+                  left: -6,
+                  bottom: 0,
+                  width: 12,
+                  child: MouseRegion(
+                    key: const ValueKey('voice-chat-resize'),
+                    cursor: SystemMouseCursors.resizeColumn,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onHorizontalDragUpdate: (details) =>
+                          onResizeChat!(details.delta.dx),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
 
 class _VoiceChatHeader extends StatelessWidget {
-  final VoidCallback onClose;
-
-  const _VoiceChatHeader({required this.onClose});
+  const _VoiceChatHeader();
 
   @override
   Widget build(BuildContext context) {
     return Container(
       height: 48,
-      padding: const EdgeInsets.only(left: 16, right: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: NewChatColors.outline)),
       ),
@@ -1713,90 +1688,7 @@ class _VoiceChatHeader extends StatelessWidget {
               ),
             ),
           ),
-          IconButton(
-            tooltip: 'Hide chat',
-            onPressed: onClose,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 20,
-              color: NewChatColors.textMuted,
-            ),
-          ),
         ],
-      ),
-    );
-  }
-}
-
-class _VoiceChatToggleButton extends StatelessWidget {
-  final int unseenCount;
-  final VoidCallback onPressed;
-
-  const _VoiceChatToggleButton({
-    required this.unseenCount,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Show chat',
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(999),
-          child: Ink(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: NewChatColors.panel.withValues(alpha: 0.86),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: NewChatColors.outline),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.chat_bubble_outline_rounded,
-                  size: 16,
-                  color: Colors.white,
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  'Chat',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                if (unseenCount > 0) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 20),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: NewChatColors.accent,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      unseenCount > 99 ? '99+' : '$unseenCount',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

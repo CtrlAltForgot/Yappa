@@ -72,120 +72,108 @@ void main() {
     );
   });
 
-  testWidgets('a legacy voice channel offers no chat', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildYappaTheme(),
-        home: Scaffold(
-          body: ChatArea(
-            channel: const ChatChannel(
-              id: 'old',
-              serverId: 'server',
-              name: 'Old',
-              type: ChannelType.voice,
-            ),
-            messages: const [],
-            members: const [],
-            voiceMembers: const [],
-            isInSelectedVoiceDeck: false,
-            currentUserId: '1',
-            onSend: (_) {},
+  Widget deck(
+    ChatChannel channel, {
+    List<ChatMessage> messages = const [],
+    List<Member> members = const [],
+    double? chatWidth = 360,
+    ValueChanged<double>? onResize,
+    ValueChanged<String>? onSend,
+  }) {
+    return MaterialApp(
+      theme: buildYappaTheme(),
+      home: Scaffold(
+        body: ChatArea(
+          channel: channel,
+          messages: messages,
+          members: members,
+          voiceMembers: members,
+          isInSelectedVoiceDeck: true,
+          currentUserId: '1',
+          mediaE2eeStatus: MediaE2eeStatus.encrypted,
+          textE2eeStartup: const MlsChannelStartup(
+            readiness: MlsChannelReadiness.ready,
           ),
+          onSend: onSend ?? (_) {},
+          voiceChatWidth: chatWidth,
+          onResizeVoiceChat: onResize,
         ),
       ),
     );
+  }
+
+  Future<void> pump(WidgetTester tester, Widget widget) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(widget);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Show chat'), findsNothing);
+  }
+
+  final panel = find.byKey(const ValueKey('voice-chat-panel'));
+
+  testWidgets('a legacy voice channel offers no chat', (tester) async {
+    await pump(
+      tester,
+      deck(
+        const ChatChannel(
+          id: 'old',
+          serverId: 'server',
+          name: 'Old',
+          type: ChannelType.voice,
+        ),
+      ),
+    );
+    expect(panel, findsNothing);
   });
 
-  group('voice channel side chat', () {
+  testWidgets('without a width the call stays full width', (tester) async {
+    await pump(tester, deck(_lobby, chatWidth: null));
+    expect(panel, findsNothing);
+  });
+
+  group('voice channel chat', () {
     final members = [_member('1', 'mishka'), _member('2', 'Ajax')];
 
-    Widget deck(List<ChatMessage> messages, {ValueChanged<String>? onSend}) {
-      return MaterialApp(
-        theme: buildYappaTheme(),
-        home: Scaffold(
-          body: ChatArea(
-            channel: _lobby,
-            messages: messages,
-            members: members,
-            voiceMembers: members,
-            isInSelectedVoiceDeck: true,
-            currentUserId: '1',
-            mediaE2eeStatus: MediaE2eeStatus.encrypted,
-            textE2eeStartup: const MlsChannelStartup(
-              readiness: MlsChannelReadiness.ready,
-            ),
-            onSend: onSend ?? (_) {},
-          ),
+    testWidgets('fills the right edge at the given width beside the call', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        deck(
+          _lobby,
+          members: members,
+          messages: [_message('m1', 'hello from the call')],
+          chatWidth: 420,
         ),
       );
-    }
 
-    Future<void> pump(WidgetTester tester, Widget widget) async {
-      await tester.binding.setSurfaceSize(const Size(1200, 760));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pumpWidget(widget);
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets('starts hidden and opens beside the call', (tester) async {
-      await pump(tester, deck([_message('m1', 'hello from the call')]));
-
-      expect(
-        find.textContaining('hello from the call', findRichText: true),
-        findsNothing,
-      );
-      expect(find.byTooltip('Show chat'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Show chat'));
-      await tester.pumpAndSettle();
-
+      final rect = tester.getRect(panel);
+      expect(rect.width, 420);
+      expect(rect.right, 1200);
       expect(
         find.textContaining('hello from the call', findRichText: true),
         findsOneWidget,
       );
-      expect(find.byTooltip('Hide chat'), findsOneWidget);
-      // The call is still on screen next to the chat.
       final tile = tester.getRect(find.byKey(const ValueKey('voice-tile-1')));
-      final message = tester.getRect(
-        find.textContaining('hello from the call', findRichText: true),
-      );
-      expect(message.left, greaterThan(tile.right));
+      expect(rect.left, greaterThanOrEqualTo(tile.right));
       expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byTooltip('Hide chat'));
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('hello from the call', findRichText: true),
-        findsNothing,
-      );
-      expect(find.byTooltip('Show chat'), findsOneWidget);
     });
 
-    testWidgets('counts messages that arrive while it is hidden', (
-      tester,
-    ) async {
-      await pump(tester, deck(const []));
-      await tester.pumpWidget(
-        deck([_message('m1', 'one'), _message('m2', 'two')]),
+    testWidgets('its left edge drags to resize', (tester) async {
+      final deltas = <double>[];
+      await pump(tester, deck(_lobby, members: members, onResize: deltas.add));
+      await tester.drag(
+        find.byKey(const ValueKey('voice-chat-resize')),
+        const Offset(-120, 0),
       );
       await tester.pumpAndSettle();
-
-      expect(find.text('2'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Show chat'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Hide chat'));
-      await tester.pumpAndSettle();
-      expect(find.text('2'), findsNothing);
+      expect(deltas, isNotEmpty);
+      expect(deltas.reduce((a, b) => a + b), lessThan(-60));
     });
 
     testWidgets('typing keeps focus in the chat and sends', (tester) async {
       final sent = <String>[];
-      await pump(tester, deck(const [], onSend: sent.add));
-      await tester.tap(find.byTooltip('Show chat'));
-      await tester.pumpAndSettle();
+      await pump(tester, deck(_lobby, members: members, onSend: sent.add));
 
       final field = find.byType(EditableText);
       expect(field, findsOneWidget);
@@ -195,11 +183,18 @@ void main() {
 
       // A rebuild (new presence, a new message) must not hand keyboard
       // focus back to push-to-talk while someone is typing.
-      await tester.pumpWidget(deck([_message('m1', 'nice')], onSend: sent.add));
+      await tester.pumpWidget(
+        deck(
+          _lobby,
+          members: members,
+          messages: [_message('m1', 'nice')],
+          onSend: sent.add,
+        ),
+      );
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
-
       expect(tester.widget<EditableText>(field).controller.text, 'gg');
+
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
       expect(sent, ['gg']);

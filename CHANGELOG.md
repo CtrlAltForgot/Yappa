@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Fixed encrypted feeds (voice deck chats and new encrypted text feeds)
+  staying on "Preparing encrypted messaging…" forever: a freshly created
+  encrypted group acknowledged a delivery before the server had recorded one,
+  the server refused it, and setup stopped. Clicking a feed that never
+  finished preparing now also tries again. Client-only fix.
+- A voice deck's chat now takes the member list's place on the right instead
+  of a toggled panel, and can be dragged wider than the member list. The
+  calendar's selected day does the same.
 - Edit Category: a category settings window (right-click a category, or its
   gear on hover) with the name on Overview, a Permissions page that is a
   placeholder until roles exist, and Delete. It replaces Rename Category.

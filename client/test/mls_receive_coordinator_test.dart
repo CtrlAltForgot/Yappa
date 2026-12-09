@@ -105,6 +105,75 @@ void main() {
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
   test(
+    'a founder with nothing delivered does not acknowledge sequence zero',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final root = await Directory.systemTemp.createTemp('yappa-mls-founder-');
+      addTearDown(() => root.delete(recursive: true));
+      final secrets = _MemorySecrets();
+      final yuid = YuidIdentityService(secretStorage: secrets);
+      final owner = await MlsLocalDevice.open(
+        serverId: 'server-id',
+        secretStorage: secrets,
+        yuidIdentity: yuid,
+        supportDirectory: () async => Directory('${root.path}/owner'),
+      );
+      addTearDown(owner.close);
+      final groupId = Uint8List.fromList('yappa-text-v1|server-id|1'.codeUnits);
+      await owner.mutate((native) => native.createGroup(groupId));
+      // The server keeps no delivery cursor for a device until something has
+      // been delivered to it, so an acknowledgement here would be refused.
+      final api = _ReplayApi(
+        const MlsDeliveryBatch(
+          group: MlsChannelGroup(
+            groupId: 'yappa-text-v1|server-id|1',
+            currentEpoch: 0,
+            nextSequence: 1,
+          ),
+          messages: [],
+          deliveredSequence: 0,
+        ),
+      );
+      final eventStore = await MlsEventStore.open(
+        serverId: 'server-id',
+        deviceId: owner.deviceId,
+        channelId: '1',
+        secretStorage: secrets,
+        supportDirectory: () async => Directory('${root.path}/events'),
+      );
+      addTearDown(eventStore.close);
+      final coordinator = MlsReceiveCoordinator(
+        api: api,
+        localDevice: owner,
+        keyPackages: _DirectoryService(
+          directory: const [],
+          api: api,
+          localDevice: owner,
+          yuidIdentity: yuid,
+        ),
+        cursorStore: MlsReceiveCursorStore(
+          serverId: 'server-id',
+          deviceId: owner.deviceId,
+          channelId: '1',
+          secretStorage: secrets,
+        ),
+        eventStore: eventStore,
+        baseUrl: 'http://127.0.0.1:4100',
+        token: 'unused',
+        serverId: 'server-id',
+        channelId: '1',
+      );
+      await coordinator.markLocalFounder();
+
+      final cursor = await coordinator.synchronize();
+      expect(cursor.joined, isTrue);
+      expect(cursor.sequence, 0);
+      expect(api.acknowledgement, isNull);
+    },
+    skip: !supportsMlsBridge,
+  );
+
+  test(
     'recipient skips pre-Welcome commit, verifies tree, and acknowledges',
     () async {
       SharedPreferences.setMockInitialValues({});

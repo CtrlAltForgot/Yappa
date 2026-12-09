@@ -133,7 +133,10 @@ class MlsReceiveCoordinator {
       limit: limit,
     );
     if (batch.messages.isEmpty) {
-      if (cursor.joined) {
+      // A founder at sequence zero has nothing to acknowledge yet, and older
+      // servers keep no delivery cursor until something has been delivered,
+      // so acknowledging zero would be refused and stall the channel.
+      if (cursor.joined && cursor.sequence > 0) {
         await api.acknowledgeMlsDelivery(
           baseUrl: baseUrl,
           token: token,
