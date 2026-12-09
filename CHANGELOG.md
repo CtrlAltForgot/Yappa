@@ -19,6 +19,11 @@ a complete semantic-versioning policy.
   folders, upload (button or drag and drop) and download files, and rename,
   move or delete their own. The owner sets who can see and upload, the total
   space and the largest file. Requires backend schema 12.
+- Server owners can update the server's backend from Server Admin > Server
+  Updates with one click, or turn on automatic updates. The server takes a
+  backup first and puts the previous version back if the new one does not
+  start. Needs the host updater installed once on the server
+  (`server/backend-updater.sh install`) and this backend deployed by hand once.
 - `/clear` slash command for server owners (count, today, week, all, optional
   `@name`), right-click Kick and Ban in the member list, and a working Bans
   page with Unban.

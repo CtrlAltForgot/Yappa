@@ -1621,6 +1621,27 @@ cover release selection, checksum and commit rejection, and the folder swap on
 the platform running the tests; a real update between two published releases
 has not been performed yet.
 
+Owner-triggered backend updates were added on 2026-12-09
+([BACKEND_UPDATES.md](../maintainers/BACKEND_UPDATES.md)). The backend
+container gets no Docker socket, host mount, or new capability. Owner-only,
+rate-limited routes let it write a request file into its own `data/` folder
+holding only a random id and `manual`/`auto`; a root helper run from host cron
+reads nothing else from it, resolves the newest release from GitHub itself,
+requires the tag to point at the release's stated exact commit, downloads that
+commit over HTTPS, and runs `update-in-place.sh` (build first, back up code and
+stopped data, roll back if unhealthy). The helper writes its status file in a
+root-owned folder and renames it into `data/`, so a planted symlink is
+replaced rather than followed. A compromised backend can therefore only cause
+an update to the newest published release at a time of its choosing, which
+restarts the server. The trust anchor and its limits are the same as for the
+client updater above: unsigned releases, GitHub over TLS, and the
+maintainer's account and release workflow. The helper's own scripts are
+refreshed from the verified commit after a successful update, so the same
+anchor also covers root code on the host. Automatic tests cover the
+request/status contract, authorization, symlink refusal, ignored request
+contents, tag/commit mismatch refusal, success and rollback with stand-in
+`curl` and `docker`; it has not yet been run on the Unraid host.
+
 - Define encrypted backup and filesystem guidance for self-hosters.
 - The server bundle now includes an `age`-based encrypted backup command. It
   pauses the backend for SQLite consistency, streams `.env` and `data/`

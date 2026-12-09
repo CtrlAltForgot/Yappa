@@ -18,6 +18,10 @@ const { createPinnedLookup } = require('./safe-preview-lookup');
 const { readStorageCapacity } = require('./storage-capacity');
 const { registerModerationRoutes } = require('./moderation');
 const {
+  createBackendUpdater,
+  registerBackendUpdateRoutes,
+} = require('./backend-update');
+const {
   accessFor: calendarAccessFor,
   calendarAttachmentBytes,
   readSettings: readCalendarSettings,
@@ -7712,6 +7716,21 @@ registerCalendarRoutes({
       return user;
     },
   },
+});
+
+const backendUpdater = createBackendUpdater({
+  dataDir: path.dirname(path.resolve(DB_PATH)),
+  releasesUrl: process.env.BACKEND_UPDATE_RELEASES_URL || null,
+});
+backendUpdater.startAutoUpdates();
+
+registerBackendUpdateRoutes({
+  app,
+  updater: backendUpdater,
+  authRequired,
+  ownerOnly,
+  rateLimit: accountMutationRateLimit,
+  apiError,
 });
 
 app.get('/api/admin/bans', authRequired, ownerOnly, (_req, res) => {

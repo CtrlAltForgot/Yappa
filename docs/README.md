@@ -26,6 +26,7 @@
 ## Maintainers
 
 - [Releasing](maintainers/RELEASING.md)
+- [Backend updates from the client](maintainers/BACKEND_UPDATES.md)
 - [Release engineering contract](maintainers/RELEASE_ENGINEERING.md)
 - [GitHub settings](maintainers/GITHUB_SETTINGS.md)
 

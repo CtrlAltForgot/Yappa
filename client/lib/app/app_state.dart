@@ -26,6 +26,7 @@ import '../data/secret_storage.dart';
 import '../data/voice_transport_service.dart';
 import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
+import '../models/backend_update_model.dart';
 import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
 import '../models/file_library_model.dart';
@@ -2246,6 +2247,57 @@ class AppState extends ChangeNotifier {
     } finally {
       _setBusy(false);
     }
+  }
+
+  Future<T> _withSelectedOwnerServer<T>(
+    Future<T> Function(String baseUrl, String token) action,
+  ) async {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null || !isSelectedServerOwner) {
+      throw Exception('Only the server owner can update the server.');
+    }
+    try {
+      return await action(server.address, token);
+    } on ApiException catch (error) {
+      if (error.statusCode == 404) {
+        throw ApiException(
+          'This server needs a newer Yappa backend before it can be updated from here. Update it once on the server itself.',
+          statusCode: 404,
+          code: 'server_update_required',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<BackendUpdateStatus> fetchSelectedBackendUpdate({
+    bool refresh = false,
+  }) {
+    return _withSelectedOwnerServer(
+      (baseUrl, token) => _api.fetchBackendUpdate(
+        baseUrl: baseUrl,
+        token: token,
+        refresh: refresh,
+      ),
+    );
+  }
+
+  Future<BackendUpdateStatus> requestSelectedBackendUpdate() {
+    return _withSelectedOwnerServer(
+      (baseUrl, token) =>
+          _api.requestBackendUpdate(baseUrl: baseUrl, token: token),
+    );
+  }
+
+  Future<BackendUpdateStatus> setSelectedBackendAutoUpdate(bool enabled) {
+    return _withSelectedOwnerServer(
+      (baseUrl, token) => _api.setBackendAutoUpdate(
+        baseUrl: baseUrl,
+        token: token,
+        enabled: enabled,
+      ),
+    );
   }
 
   Future<ServerStorageStatus> fetchSelectedServerStorage() async {

@@ -7,7 +7,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/CtrlAltForgot/Yappa/main/server/update-in-place.sh | bash
 #
 # To install a specific revision instead of main, end the line with
-# "| bash -s -- REVISION".
+# "| bash -s -- REVISION". The Server Updates button in the client uses the
+# same script through backend-updater.sh, which passes it a verified release.
 #
 # It replaces only src/, package.json and package-lock.json. It never touches
 # .env, livekit.yaml, data/, docker-compose.yml, Caddyfile or the Dockerfile.
@@ -28,11 +29,15 @@ main() {
   REPOSITORY="CtrlAltForgot/Yappa"
   BACKEND_CONTAINER="newchat-node"
   SOURCE_URL="${YAPPA_UPDATE_SOURCE_URL:-https://codeload.github.com/$REPOSITORY/tar.gz/$REF}"
+  HEALTH_ATTEMPTS="${YAPPA_UPDATE_HEALTH_ATTEMPTS:-60}"
+  HEALTH_DELAY="${YAPPA_UPDATE_HEALTH_DELAY:-3}"
 
   say() { printf '\n==> %s\n' "$*"; }
   die() { printf '\nYappa update stopped: %s\n' "$*" >&2; exit 1; }
 
   [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || die "the revision name is not valid."
+  [[ "$HEALTH_ATTEMPTS" =~ ^[1-9][0-9]{0,3}$ && "$HEALTH_DELAY" =~ ^[0-9]{1,3}$ ]] \
+    || die "the health check settings are not valid."
   for tool in curl tar docker diff cmp cp mv du df mktemp date; do
     command -v "$tool" >/dev/null 2>&1 || die "this server has no '$tool' command."
   done
@@ -113,13 +118,13 @@ main() {
 
   backend_healthy() {
     local attempt status
-    for attempt in $(seq 1 60); do
+    for attempt in $(seq 1 "$HEALTH_ATTEMPTS"); do
       status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
         "$BACKEND_CONTAINER" 2>/dev/null || true)"
       if [[ "$status" == "healthy" || "$status" == "running" ]]; then
         return 0
       fi
-      sleep 3
+      sleep "$HEALTH_DELAY"
     done
     return 1
   }

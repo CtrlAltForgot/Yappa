@@ -180,6 +180,21 @@ folder, and puts both back if the new backend does not become healthy. It does
 not apply changes to Compose, Caddy, LiveKit, or `.env`, and it is not a
 replacement for the encrypted backup and verified upgrade path above.
 
+### Updating from the client
+
+Once `backend-updater.sh` is installed on the host, the server owner can run
+the same update from **Server Admin > Server Updates** in the client, or turn
+on automatic updates:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CtrlAltForgot/Yappa/main/server/backend-updater.sh | bash -s -- install
+```
+
+The backend only drops a request file into `data/`; the root helper, run from
+cron every minute, resolves and verifies the newest release itself and runs
+`update-in-place.sh`. See
+[docs/maintainers/BACKEND_UPDATES.md](../docs/maintainers/BACKEND_UPDATES.md).
+
 ## Data-preserving uninstall
 
 Uninstall requires two new absolute destinations and preserves server state by
