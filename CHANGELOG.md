@@ -6,6 +6,8 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Shared files: the Total space and Largest file limits can each be typed in
+  MB or GB.
 - Calendar events can be colour coded, carry up to ten pictures or files, and
   have formatted details with bold, italics and links. Requires backend
   schema 11.

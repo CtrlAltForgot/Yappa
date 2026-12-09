@@ -18,7 +18,7 @@ independent review justify that claim.
   and calendar take up less space.
 - Servers can now have a shared Files area, like a server file browser.
   The server owner turns it on under Server Settings, Storage, and chooses
-  who can see it, who can upload, and how much space it may use. Files then
+  who can see it, who can upload, and how much space it may use (in MB or GB). Files then
   shows up in the channel list: open folders, upload with the Upload button
   or by dropping files onto it, and click a file to download it. You can
   rename, move or delete what you uploaded. Shared files are stored on the

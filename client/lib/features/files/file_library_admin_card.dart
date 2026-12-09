@@ -19,14 +19,13 @@ class FileLibraryAdminCard extends StatefulWidget {
 }
 
 class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
-  static const _gib = 1024 * 1024 * 1024;
-  static const _mib = 1024 * 1024;
-
   bool _loading = true;
   bool _saving = false;
   String? _error;
   final _totalController = TextEditingController();
   final _fileController = TextEditingController();
+  SizeUnit _totalUnit = SizeUnit.gb;
+  SizeUnit _fileUnit = SizeUnit.mb;
 
   @override
   void initState() {
@@ -48,13 +47,22 @@ class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
   }
 
   void _fillLimits(ServerFileLibrary library) {
-    _totalController.text = _trim(library.maxTotalBytes / _gib);
-    _fileController.text = _trim(library.maxFileBytes / _mib);
+    _totalUnit = SizeUnit.forBytes(library.maxTotalBytes);
+    _fileUnit = SizeUnit.forBytes(library.maxFileBytes);
+    _totalController.text = _totalUnit.format(library.maxTotalBytes);
+    _fileController.text = _fileUnit.format(library.maxFileBytes);
   }
 
-  static String _trim(double value) {
-    final text = value.toStringAsFixed(2);
-    return text.replaceFirst(RegExp(r'\.?0+$'), '');
+  /// Switching the unit keeps the same size: 1 GB becomes 1024 MB.
+  void _switchUnit(
+    TextEditingController controller,
+    SizeUnit from,
+    SizeUnit to,
+  ) {
+    final value = double.tryParse(controller.text.trim());
+    if (value != null && from != to) {
+      controller.text = to.format((value * from.bytes).round());
+    }
   }
 
   Future<void> _refresh() async {
@@ -74,7 +82,9 @@ class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
       final updated = await widget.appState.updateSelectedFileLibrarySettings(
         patch,
       );
-      if (patch.containsKey('maxTotalBytes')) _fillLimits(updated);
+      if (patch.containsKey('maxTotalBytes')) {
+        setState(() => _fillLimits(updated));
+      }
     } catch (error) {
       if (!mounted) return;
       _error = error.toString().replaceFirst(RegExp(r'^Exception: '), '');
@@ -92,8 +102,8 @@ class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
     }
     unawaited(
       _apply({
-        'maxTotalBytes': (total * _gib).round(),
-        'maxFileBytes': (file * _mib).round(),
+        'maxTotalBytes': _totalUnit.toBytes(total),
+        'maxFileBytes': _fileUnit.toBytes(file),
       }),
     );
   }
@@ -133,6 +143,53 @@ class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
                   },
           ),
       ],
+    );
+  }
+
+  Widget _limitField({
+    required String key,
+    required String label,
+    required TextEditingController controller,
+    required SizeUnit unit,
+    required ValueChanged<SizeUnit> onUnit,
+  }) {
+    return SizedBox(
+      width: 190,
+      child: TextField(
+        key: ValueKey(key),
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(
+          labelText: label,
+          suffixIcon: Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<SizeUnit>(
+                key: ValueKey('$key-unit'),
+                value: unit,
+                isDense: true,
+                borderRadius: BorderRadius.circular(12),
+                onChanged: _saving
+                    ? null
+                    : (value) {
+                        if (value != null) onUnit(value);
+                      },
+                items: [
+                  for (final option in SizeUnit.values)
+                    DropdownMenuItem(
+                      value: option,
+                      child: Text(
+                        option.label,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          suffixIconConstraints: const BoxConstraints(minWidth: 0),
+        ),
+      ),
     );
   }
 
@@ -207,27 +264,25 @@ class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
             runSpacing: 12,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
-                width: 160,
-                child: TextField(
-                  key: const ValueKey('files-max-total'),
-                  controller: _totalController,
-                  decoration: const InputDecoration(
-                    labelText: 'Total space',
-                    suffixText: 'GB',
-                  ),
-                ),
+              _limitField(
+                key: 'files-max-total',
+                label: 'Total space',
+                controller: _totalController,
+                unit: _totalUnit,
+                onUnit: (unit) => setState(() {
+                  _switchUnit(_totalController, _totalUnit, unit);
+                  _totalUnit = unit;
+                }),
               ),
-              SizedBox(
-                width: 160,
-                child: TextField(
-                  key: const ValueKey('files-max-file'),
-                  controller: _fileController,
-                  decoration: const InputDecoration(
-                    labelText: 'Largest file',
-                    suffixText: 'MB',
-                  ),
-                ),
+              _limitField(
+                key: 'files-max-file',
+                label: 'Largest file',
+                controller: _fileController,
+                unit: _fileUnit,
+                onUnit: (unit) => setState(() {
+                  _switchUnit(_fileController, _fileUnit, unit);
+                  _fileUnit = unit;
+                }),
               ),
               OutlinedButton(
                 onPressed: _saving ? null : _saveLimits,

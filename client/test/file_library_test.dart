@@ -17,6 +17,18 @@ http.Response _json(Object body, [int status = 200]) => http.Response(
 );
 
 void main() {
+  test('storage limits can be typed in MB or GB', () {
+    const gib = 1024 * 1024 * 1024;
+    expect(SizeUnit.forBytes(10 * gib), SizeUnit.gb);
+    expect(SizeUnit.forBytes(512 * 1024 * 1024), SizeUnit.mb);
+    expect(SizeUnit.forBytes(1536 * 1024 * 1024), SizeUnit.mb);
+    expect(SizeUnit.gb.format(10 * gib), '10');
+    expect(SizeUnit.mb.format(gib), '1024');
+    expect(SizeUnit.gb.format(512 * 1024 * 1024), '0.5');
+    expect(SizeUnit.mb.toBytes(512), 512 * 1024 * 1024);
+    expect(SizeUnit.gb.toBytes(1.5), 1536 * 1024 * 1024);
+  });
+
   test('files is a known sidebar app with its own title', () {
     expect(ServerAppIds.all, contains(ServerAppIds.files));
     expect(ServerAppIds.title(ServerAppIds.files), 'Files');
