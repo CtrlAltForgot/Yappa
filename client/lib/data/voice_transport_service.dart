@@ -8,6 +8,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:flutter_webrtc/yappa_portal_capture.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
 
+import '../models/voice_channel_settings.dart';
 import 'audio_preferences.dart';
 import 'media_e2ee_coordinator.dart';
 import 'secure_lan_http_overrides.dart';
@@ -16,6 +17,31 @@ import 'video_preferences.dart';
 enum VoiceTransportQualityPreset { lowLatency, balanced, highQuality }
 
 enum VoiceScreenShareTarget { any, screen, window }
+
+/// How the microphone is published in a deck with these settings.
+livekit.AudioPublishOptions audioPublishOptionsFor(
+  VoiceChannelSettings settings,
+) => livekit.AudioPublishOptions(
+  encoding: livekit.AudioEncoding(maxBitrate: settings.audioBitrateBps),
+  dtx: settings.audioDtx,
+);
+
+/// How the camera is captured in a deck with these settings.
+livekit.CameraCaptureOptions cameraCaptureOptionsFor(
+  VoiceChannelSettings settings,
+) {
+  final quality = settings.cameraQuality;
+  return livekit.CameraCaptureOptions(
+    maxFrameRate: quality.framesPerSecond.toDouble(),
+    params: livekit.VideoParameters(
+      dimensions: livekit.VideoDimensions(quality.width, quality.height),
+      encoding: livekit.VideoEncoding(
+        maxFramerate: quality.framesPerSecond,
+        maxBitrate: quality.maxBitrate,
+      ),
+    ),
+  );
+}
 
 typedef VoiceTransportIceCandidateCallback =
     FutureOr<void> Function(String peerId, RTCIceCandidate candidate);
@@ -360,6 +386,49 @@ class VoiceTransportService extends ChangeNotifier {
     );
   }
 
+  /// The joined deck's quality settings, or the defaults outside a call.
+  VoiceChannelSettings _channelSettings = VoiceChannelSettings.defaults;
+
+  livekit.AudioPublishOptions _audioPublishOptions() =>
+      audioPublishOptionsFor(_channelSettings);
+
+  livekit.CameraCaptureOptions _cameraCaptureOptions() =>
+      cameraCaptureOptionsFor(_channelSettings);
+
+  /// Takes on settings the owner changed while this device is in the deck.
+  ///
+  /// The microphone bitrate changes on the live track. Camera and screen
+  /// share settings apply the next time each is started, and the silence
+  /// setting the next time the deck is joined (it is fixed when the
+  /// microphone is published).
+  Future<void> updateChannelSettings(VoiceChannelSettings settings) async {
+    if (settings == _channelSettings) return;
+    final bitrateChanged =
+        settings.audioBitrateBps != _channelSettings.audioBitrateBps;
+    _channelSettings = settings;
+    if (!bitrateChanged) return;
+
+    final publications =
+        _room?.localParticipant?.audioTrackPublications ?? const [];
+    for (final publication in publications) {
+      if (publication.source != livekit.TrackSource.microphone) continue;
+      try {
+        final sender = publication.track?.sender;
+        if (sender == null) continue;
+        final parameters = sender.parameters;
+        final encodings = parameters.encodings;
+        if (encodings == null || encodings.isEmpty) continue;
+        for (final encoding in encodings) {
+          encoding.maxBitrate = settings.audioBitrateBps;
+        }
+        await sender.setParameters(parameters);
+      } catch (error) {
+        // Best effort: the new bitrate still applies on the next join.
+        debugPrint('[YappaVoice] Could not change live bitrate: $error');
+      }
+    }
+  }
+
   Future<void> initialize({
     VoiceTransportQualityPreset preset = VoiceTransportQualityPreset.lowLatency,
   }) async {
@@ -391,6 +460,7 @@ class VoiceTransportService extends ChangeNotifier {
     String? lanHost,
     int? lanTlsPort,
     VoiceTransportQualityPreset? preset,
+    VoiceChannelSettings channelSettings = VoiceChannelSettings.defaults,
   }) async {
     final desiredPreset = preset ?? _snapshot.qualityPreset;
 
@@ -402,6 +472,7 @@ class VoiceTransportService extends ChangeNotifier {
 
     await initialize(preset: desiredPreset);
     await leaveVoiceChannel();
+    _channelSettings = channelSettings;
 
     if (encryptionKey.length != 32 ||
         encryptionKeyIndex < 0 ||
@@ -448,6 +519,8 @@ class VoiceTransportService extends ChangeNotifier {
         adaptiveStream: true,
         dynacast: true,
         defaultAudioCaptureOptions: _audioCaptureOptions(),
+        defaultAudioPublishOptions: _audioPublishOptions(),
+        defaultCameraCaptureOptions: _cameraCaptureOptions(),
         encryption: livekit.E2EEOptions(keyProvider: e2eeKeyProvider),
       ),
     );
@@ -602,7 +675,10 @@ class VoiceTransportService extends ChangeNotifier {
       );
     }
 
-    await localParticipant.setCameraEnabled(enabled);
+    await localParticipant.setCameraEnabled(
+      enabled,
+      cameraCaptureOptions: _cameraCaptureOptions(),
+    );
     _refreshSnapshotFromRoom(clearError: true);
   }
 
@@ -673,7 +749,10 @@ class VoiceTransportService extends ChangeNotifier {
   }) async {
     try {
       await _removeLocalScreenSharePublications(localParticipant);
-      final quality = YappaVideoPreferences.screenShareQuality;
+      // The member's own preference, held to the deck's ceiling.
+      final quality = _channelSettings.effectiveScreenShareQuality(
+        YappaVideoPreferences.screenShareQuality,
+      );
       final captureParameters = livekit.VideoParameters(
         dimensions: livekit.VideoDimensions(quality.width, quality.height),
         encoding: livekit.VideoEncoding(
