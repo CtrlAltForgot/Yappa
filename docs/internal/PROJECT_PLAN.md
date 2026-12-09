@@ -2484,30 +2484,50 @@ Added 2026-12-09, not yet deployed to Unraid.
   tests; `client/test/voice_side_chat_test.dart` widget tests. Not yet tested
   between two real clients.
 
-## Future Hosted File Sharing
+## Shared Server Files
 
-Yappa should eventually let a server host durable files independently of chat
-attachments. This is a future subsystem, not permission to expose the existing
-data directory or reuse public static paths.
+Added 2026-12-09 (backend schema 11, `server/src/file-library.js`): a
+TeamSpeak-style file area per server, separate from chat attachments.
 
-The design must include:
-
-- Server-wide enable/disable controls and total/per-file quotas.
-- Explicit upload, browse, folder, rename, move, download, and delete APIs.
-- Member/role permissions for reading, uploading, organizing, and deleting.
-- Authenticated or short-lived signed downloads with path containment.
-- File type policy, malware-scanning integration points, and abuse limits.
-- Persistent metadata, migrations, ownership, timestamps, and optional expiry.
-- Atomic writes, duplicate-name behavior, interrupted-upload cleanup, and
-  storage accounting that survives restart.
-- Realtime updates so multiple clients see library changes.
-- Backup/restore guidance and a clear distinction from ephemeral attachments.
-- A later client-side encryption design consistent with Yappa's message and
-  attachment E2EE direction.
-
-The existing `file_storage_*` server settings are only policy groundwork; no
-user-facing hosted file library should be claimed until the complete storage,
-authorization, API, realtime, migration, client, and verification path exists.
+- Off by default. The owner switches it on in Server Settings, Storage
+  ("Shared files" card), picks which roles may see and download
+  (`viewRoles`) and which may upload and make folders (`uploadRoles`, kept a
+  subset of the view roles), and sets a total-space limit (default 10 GiB)
+  and a largest-file limit (default 512 MiB). The older `file_storage_*`
+  server settings are still only attachment policy and do not control this.
+- When on, it appears in the channel list as the "Files" server app
+  (`KNOWN_APPS`/`ServerAppIds.files`) and opens in the main area
+  (`client/lib/features/files/server_files_view.dart`): breadcrumb folders,
+  Upload button and drag-and-drop upload with progress, click to download
+  (save dialog, streamed to disk), and Rename / Move to… / Delete menus.
+- Ownership: members rename, move and delete only what they uploaded or
+  created, and may delete only empty folders. The owner can change anything
+  and delete a folder with its contents.
+- Storage: tables `file_library_settings`, `file_library_folders`,
+  `file_library_files`. Content is stored plaintext under
+  `<DATA_ROOT>/<serverId>/storage/root/<random>.bin`; user-chosen names never
+  touch the file system. Uploads land in `storage/incoming` first and are
+  moved into place only after quota, permission and durable-storage checks;
+  `incoming` is emptied at startup. Same-name uploads become "name (2).ext";
+  renames and moves onto an existing name are refused with 409. Limits: 20,000
+  files, 2,000 folders, 12 levels, 120-character names. The owner's storage
+  view reports `usage.sharedFileBytes`. Everything is inside `data/`, so it is
+  in the existing backups.
+- API (all signed in): `GET /api/files` (what this account may do, plus
+  usage), `PATCH /api/files/settings` (owner), `GET /api/files/list?folderId=`,
+  `POST /api/files/folders`, `PATCH|DELETE /api/files/folders/:id`,
+  `POST /api/files/upload?folderId=` (multipart `file`),
+  `GET /api/files/items/:id/content` (bearer-authenticated, always
+  `attachment`/`application/octet-stream`), `PATCH|DELETE
+  /api/files/items/:id`. Realtime: content-free `files:changed` (to viewers
+  for content, to everyone for settings), like `calendar:changed`.
+- Verified by `server/test/file_library_integration.js` (schema 10 to 11
+  migration, permissions, roles, ownership, duplicate names, folder moves,
+  quotas, downloads, recursive delete and content cleanup) and
+  `client/test/file_library_test.dart`. Not yet tried in a real client
+  against a real server and not deployed to Unraid.
+- Not done yet: client-side encryption, malware-scanning hooks, file type
+  policy, per-role quotas, expiry, resumable uploads, and previews.
 
 ## Release Principle
 

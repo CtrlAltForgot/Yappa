@@ -9,6 +9,7 @@ import '../../data/api_client.dart';
 import '../../shared/pick_and_adjust_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../calendar/calendar_admin_section.dart';
+import '../files/file_library_admin_card.dart';
 import 'bans_admin_section.dart';
 
 Future<void> showServerAdminDialog(
@@ -388,6 +389,8 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
         children: [
           _buildRetentionCard(),
           const SizedBox(height: 16),
+          FileLibraryAdminCard(appState: widget.appState),
+          const SizedBox(height: 16),
           FutureBuilder<ServerStorageStatus>(
             future: _storageFuture,
             builder: (context, snapshot) {
@@ -482,6 +485,11 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
                           'Encrypted attachments',
                           _formatBytes(storage.encryptedAttachmentBytes),
                         ),
+                        if (storage.sharedFileBytes != null)
+                          _storageMetric(
+                            'Shared files',
+                            _formatBytes(storage.sharedFileBytes!),
+                          ),
                         _storageMetric(
                           'Portable backups',
                           storage.backupMonitoringEnabled

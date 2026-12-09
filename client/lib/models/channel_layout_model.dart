@@ -4,11 +4,13 @@ import 'channel_model.dart';
 /// backend's `server_app_placements.app_id`.
 class ServerAppIds {
   static const calendar = 'calendar';
+  static const files = 'files';
 
-  static const all = <String>[calendar];
+  static const all = <String>[calendar, files];
 
   static String title(String appId) => switch (appId) {
     calendar => 'Calendar',
+    files => 'Files',
     _ => appId,
   };
 }

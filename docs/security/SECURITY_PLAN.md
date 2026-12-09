@@ -935,6 +935,25 @@ lists, reminders, links to channels or voice decks, per-event ownership,
 audit records, retention, export, and real multi-client validation. The list
 below remains the gate for a public release.
 
+Shared server files, 2026-12-09 (schema 11): files in the server file area
+are stored as plaintext on the server and are readable by the operator and
+anyone with disk or backup access; they are not end-to-end encrypted and must
+not be described as such. The area is off by default; every request checks
+the account's current role against the view and upload lists, and an account
+that cannot view it gets the same `files_unavailable` answer whether it is
+off or hidden. Members can rename, move and delete only their own uploads and
+folders, and only empty folders; the owner can change anything. Stored file
+names are random, so display names never reach the file system, and every
+stored path is checked to be inside the storage root. Downloads require the
+bearer session (no long-lived links) and are always sent as
+`application/octet-stream` attachments with `nosniff`. Uploads are bounded by
+the owner's per-file and total limits (checked before and after the body is
+read), file and folder count limits, the existing upload rate limit and the
+durable-storage guard, and land in a staging folder that is cleared at
+startup. Realtime sends only a content-free `files:changed`. No malware
+scanning or file type policy exists yet. Covered by
+`server/test/file_library_integration.js`.
+
 Channel layout, 2026-12-09 (schema 9): category names and the placement of
 apps in the channel list are plaintext server metadata, sent to every
 signed-in account with the channel list (like channel names). The calendar's

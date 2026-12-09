@@ -83,6 +83,7 @@ RUNTIME_FILES=(
   "src/calendar.js"
   "src/channel-layout.js"
   "src/config.js"
+  "src/file-library.js"
   "src/db.js"
   "src/lan-discovery-relay.js"
   "src/moderation.js"

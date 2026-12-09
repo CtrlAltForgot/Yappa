@@ -9,6 +9,13 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Servers can now have a shared Files area, like a server file browser.
+  The server owner turns it on under Server Settings, Storage, and chooses
+  who can see it, who can upload, and how much space it may use. Files then
+  shows up in the channel list: open folders, upload with the Upload button
+  or by dropping files onto it, and click a file to download it. You can
+  rename, move or delete what you uploaded. Shared files are stored on the
+  server without end-to-end encryption.
 - Every voice deck now has its own text chat for sharing links and notes
   during a call. Press Chat in the call view to open it beside the call; a
   number on the button shows messages you have not seen yet. Voice chat is

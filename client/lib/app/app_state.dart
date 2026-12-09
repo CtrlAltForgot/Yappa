@@ -28,6 +28,7 @@ import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
 import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
+import '../models/file_library_model.dart';
 import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
 import '../models/member_model.dart';
@@ -132,6 +133,9 @@ class AppState extends ChangeNotifier {
   ServerCalendar _calendar = ServerCalendar.unavailable;
   String? _calendarServerId;
   int _calendarRevision = 0;
+  ServerFileLibrary _fileLibrary = ServerFileLibrary.unavailable;
+  String? _fileLibraryServerId;
+  int _filesRevision = 0;
   final Set<String> _voiceOfferInFlightPeerIds = {};
 
   static const Duration _voiceActivityReleaseDelay = Duration(
@@ -402,6 +406,209 @@ class AppState extends ChangeNotifier {
       _calendarServerId != null && _calendarServerId == selectedServerId
       ? _calendar
       : ServerCalendar.unavailable;
+
+  /// The selected server's shared files as this account may see them.
+  ServerFileLibrary get selectedServerFileLibrary =>
+      _fileLibraryServerId != null && _fileLibraryServerId == selectedServerId
+      ? _fileLibrary
+      : ServerFileLibrary.unavailable;
+
+  /// Changes whenever the server reports a shared file change, so an open
+  /// file browser knows to reload its folder.
+  int get filesRevision => _filesRevision;
+
+  ({ChatServer server, String token}) _selectedFilesContext() {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null) {
+      throw Exception('Sign in to this server to use its shared files.');
+    }
+    return (server: server, token: token);
+  }
+
+  Never _rethrowFilesError(Object error) {
+    if (error is ApiException) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'This server needs a Yappa backend update before it can share files.',
+        );
+      }
+      throw Exception(error.message);
+    }
+    throw Exception('Could not reach this server\'s shared files.');
+  }
+
+  /// Reloads what this account may do with the selected server's shared
+  /// files. Servers without shared files report them as unavailable.
+  Future<void> refreshSelectedServerFileLibrary() async {
+    final serverId = selectedServerId;
+    final server = _serverById(serverId);
+    final token = _tokensByServerId[serverId];
+    if (server == null || token == null) return;
+    ServerFileLibrary next;
+    try {
+      next = await _api.fetchFileLibrary(baseUrl: server.address, token: token);
+    } catch (_) {
+      if (_fileLibraryServerId == serverId) return;
+      next = ServerFileLibrary.unavailable;
+    }
+    _fileLibrary = next;
+    _fileLibraryServerId = serverId;
+    notifyListeners();
+  }
+
+  Future<ServerFileLibrary> updateSelectedFileLibrarySettings(
+    Map<String, dynamic> patch,
+  ) async {
+    final context = _selectedFilesContext();
+    try {
+      final updated = await _api.updateFileLibrarySettings(
+        baseUrl: context.server.address,
+        token: context.token,
+        patch: patch,
+      );
+      _fileLibrary = updated;
+      _fileLibraryServerId = context.server.id;
+      notifyListeners();
+      return updated;
+    } catch (error) {
+      _rethrowFilesError(error);
+    }
+  }
+
+  Future<SharedFolderListing> fetchSelectedSharedFolder(
+    String? folderId,
+  ) async {
+    final context = _selectedFilesContext();
+    try {
+      return await _api.fetchSharedFolder(
+        baseUrl: context.server.address,
+        token: context.token,
+        folderId: folderId,
+      );
+    } catch (error) {
+      _rethrowFilesError(error);
+    }
+  }
+
+  /// Runs a shared file change, then marks the file area changed so open
+  /// views and the space shown in them refresh.
+  Future<T> _changeSharedFiles<T>(
+    Future<T> Function(({ChatServer server, String token}) context) action,
+  ) async {
+    final context = _selectedFilesContext();
+    try {
+      final result = await action(context);
+      _filesRevision += 1;
+      notifyListeners();
+      unawaited(refreshSelectedServerFileLibrary());
+      return result;
+    } catch (error) {
+      _rethrowFilesError(error);
+    }
+  }
+
+  Future<void> createSelectedSharedFolder(String name, {String? parentId}) =>
+      _changeSharedFiles(
+        (context) => _api.createSharedFolder(
+          baseUrl: context.server.address,
+          token: context.token,
+          name: name,
+          parentId: parentId,
+        ),
+      );
+
+  Future<void> renameSelectedSharedFolder(String folderId, String name) =>
+      _changeSharedFiles(
+        (context) => _api.updateSharedFolder(
+          baseUrl: context.server.address,
+          token: context.token,
+          folderId: folderId,
+          name: name,
+        ),
+      );
+
+  Future<void> moveSelectedSharedFolder(String folderId, String? parentId) =>
+      _changeSharedFiles(
+        (context) => _api.updateSharedFolder(
+          baseUrl: context.server.address,
+          token: context.token,
+          folderId: folderId,
+          move: true,
+          parentId: parentId,
+        ),
+      );
+
+  Future<void> deleteSelectedSharedFolder(String folderId) =>
+      _changeSharedFiles(
+        (context) => _api.deleteSharedFolder(
+          baseUrl: context.server.address,
+          token: context.token,
+          folderId: folderId,
+        ),
+      );
+
+  Future<void> renameSelectedSharedFile(String fileId, String name) =>
+      _changeSharedFiles(
+        (context) => _api.updateSharedFile(
+          baseUrl: context.server.address,
+          token: context.token,
+          fileId: fileId,
+          name: name,
+        ),
+      );
+
+  Future<void> moveSelectedSharedFile(String fileId, String? folderId) =>
+      _changeSharedFiles(
+        (context) => _api.updateSharedFile(
+          baseUrl: context.server.address,
+          token: context.token,
+          fileId: fileId,
+          move: true,
+          folderId: folderId,
+        ),
+      );
+
+  Future<void> deleteSelectedSharedFile(String fileId) => _changeSharedFiles(
+    (context) => _api.deleteSharedFile(
+      baseUrl: context.server.address,
+      token: context.token,
+      fileId: fileId,
+    ),
+  );
+
+  Future<SharedFile> uploadSelectedSharedFile(
+    File file, {
+    String? folderId,
+    void Function(int sent, int total)? onProgress,
+  }) => _changeSharedFiles(
+    (context) => _api.uploadSharedFile(
+      baseUrl: context.server.address,
+      token: context.token,
+      file: file,
+      folderId: folderId,
+      onProgress: onProgress,
+    ),
+  );
+
+  Future<void> downloadSelectedSharedFile(
+    String fileId,
+    File destination, {
+    void Function(int received, int? total)? onProgress,
+  }) async {
+    final context = _selectedFilesContext();
+    try {
+      await _api.downloadSharedFile(
+        baseUrl: context.server.address,
+        token: context.token,
+        fileId: fileId,
+        destination: destination,
+        onProgress: onProgress,
+      );
+    } catch (error) {
+      _rethrowFilesError(error);
+    }
+  }
 
   /// Changes whenever the server reports a calendar change, so open calendar
   /// views know to reload their events.
@@ -726,6 +933,7 @@ class AppState extends ChangeNotifier {
   /// The apps this account can open on the selected server.
   Set<String> get visibleAppsForSelectedServer => {
     if (selectedServerCalendar.canView) ServerAppIds.calendar,
+    if (selectedServerFileLibrary.canView) ServerAppIds.files,
   };
 
   /// The channel sidebar of the selected server: categories, channels and
@@ -3752,6 +3960,7 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         _resumeVoiceDeckAfterReconnect(serverId);
         unawaited(refreshSelectedServerCalendar());
+        unawaited(refreshSelectedServerFileLibrary());
       },
       onMessagesCleared: (channelId, messageIds) {
         _applyClearedMessages(serverId, channelId, messageIds);
@@ -3764,6 +3973,12 @@ class AppState extends ChangeNotifier {
         _calendarRevision += 1;
         notifyListeners();
         unawaited(refreshSelectedServerCalendar());
+      },
+      onFilesChanged: () {
+        if (_activeServerId != serverId) return;
+        _filesRevision += 1;
+        notifyListeners();
+        unawaited(refreshSelectedServerFileLibrary());
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
       onSessionEnded: (reason, message) {

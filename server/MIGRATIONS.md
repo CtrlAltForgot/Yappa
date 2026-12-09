@@ -188,6 +188,15 @@ message stay `legacy`/`0`. Schema 9 (channel categories) was developed in
 parallel and landed after schema 10; its migration runs by structure, so
 databases upgraded straight to 10 still get categories.
 
+Schema 11 adds the shared server files tables: `file_library_settings` (one
+row: enabled flag, view and upload roles, total and per-file limits, off by
+default), `file_library_folders` and `file_library_files` (display name,
+random stored name, size, MIME type, SHA-256, uploader). All are created with
+`CREATE TABLE IF NOT EXISTS`, so the step does not depend on the version
+number and applies cleanly whichever parallel schema lands first. No existing
+table or row changes. The Files app placement is added by
+`ensureAppPlacements`. Not deployed to Unraid as of 2026-12-09.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

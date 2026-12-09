@@ -12,6 +12,7 @@ import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../admin/server_admin_dialog.dart';
 import '../calendar/server_calendar_view.dart';
+import '../files/server_files_view.dart';
 import '../channels/channel_sidebar.dart';
 import '../chat/chat_area.dart';
 import '../connect/connect_screen.dart';
@@ -1356,6 +1357,13 @@ class _MainAreaSlot extends StatelessWidget {
         color: NewChatColors.panel,
         child: ServerCalendarView(
           key: ValueKey('calendar:${appState.selectedServerId}'),
+          appState: appState,
+        ),
+      ),
+      ServerAppIds.files => ColoredBox(
+        color: NewChatColors.panel,
+        child: ServerFilesView(
+          key: ValueKey('files:${appState.selectedServerId}'),
           appState: appState,
         ),
       ),

@@ -15,6 +15,7 @@ import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
 import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
+import '../models/file_library_model.dart';
 import '../models/link_preview_model.dart';
 import '../models/member_model.dart';
 import '../models/message_model.dart';
@@ -554,6 +555,9 @@ class ServerStorageStatus {
   final int? backupBytes;
   final bool backupMonitoringEnabled;
 
+  /// Bytes used by the shared file area, or null from a server without it.
+  final int? sharedFileBytes;
+
   const ServerStorageStatus({
     required this.status,
     required this.acceptsDurableWrites,
@@ -567,6 +571,7 @@ class ServerStorageStatus {
     required this.encryptedAttachmentBytes,
     required this.backupBytes,
     required this.backupMonitoringEnabled,
+    this.sharedFileBytes,
   });
 
   factory ServerStorageStatus.fromJson(Map<String, dynamic> json) {
@@ -607,6 +612,9 @@ class ServerStorageStatus {
       encryptedAttachmentBytes: readBytes(usage, 'encryptedAttachmentBytes'),
       backupBytes: backupBytes,
       backupMonitoringEnabled: backupMonitoringEnabled,
+      sharedFileBytes: usage['sharedFileBytes'] == null
+          ? null
+          : readBytes(usage, 'sharedFileBytes'),
     );
   }
 }
@@ -1359,6 +1367,267 @@ class ApiClient {
       '$normalized/api/calendar/events/${Uri.encodeComponent(eventId)}',
       token: token,
     );
+  }
+
+  T _parseFilesResponse<T>(T Function() parse) {
+    try {
+      return parse();
+    } on Object {
+      throw ApiException(
+        'The server returned incomplete shared file data.',
+        code: 'invalid_files_response',
+      );
+    }
+  }
+
+  Future<ServerFileLibrary> fetchFileLibrary({
+    required String baseUrl,
+    required String token,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'GET',
+      '$normalized/api/files',
+      token: token,
+    );
+    return _parseFilesResponse(
+      () => ServerFileLibrary.fromJson(
+        Map<String, dynamic>.from(json['library'] as Map),
+      ),
+    );
+  }
+
+  Future<ServerFileLibrary> updateFileLibrarySettings({
+    required String baseUrl,
+    required String token,
+    required Map<String, dynamic> patch,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'PATCH',
+      '$normalized/api/files/settings',
+      token: token,
+      body: patch,
+    );
+    return _parseFilesResponse(
+      () => ServerFileLibrary.fromJson(
+        Map<String, dynamic>.from(json['library'] as Map),
+      ),
+    );
+  }
+
+  /// The folders and files in [folderId], or at the top level when null.
+  Future<SharedFolderListing> fetchSharedFolder({
+    required String baseUrl,
+    required String token,
+    String? folderId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final query = folderId == null
+        ? ''
+        : '?folderId=${Uri.encodeQueryComponent(folderId)}';
+    final json = await _requestJson(
+      'GET',
+      '$normalized/api/files/list$query',
+      token: token,
+    );
+    return _parseFilesResponse(() => SharedFolderListing.fromJson(json));
+  }
+
+  Future<SharedFolder> createSharedFolder({
+    required String baseUrl,
+    required String token,
+    required String name,
+    String? parentId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'POST',
+      '$normalized/api/files/folders',
+      token: token,
+      body: {'name': name, 'parentId': parentId},
+    );
+    return _parseFilesResponse(
+      () => SharedFolder.fromJson(
+        Map<String, dynamic>.from(json['folder'] as Map),
+      ),
+    );
+  }
+
+  /// Renames or moves a folder. A null [parentId] with [move] set moves it to
+  /// the top level.
+  Future<void> updateSharedFolder({
+    required String baseUrl,
+    required String token,
+    required String folderId,
+    String? name,
+    bool move = false,
+    String? parentId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'PATCH',
+      '$normalized/api/files/folders/${Uri.encodeComponent(folderId)}',
+      token: token,
+      body: {'name': ?name, if (move) 'parentId': parentId},
+    );
+  }
+
+  Future<void> deleteSharedFolder({
+    required String baseUrl,
+    required String token,
+    required String folderId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'DELETE',
+      '$normalized/api/files/folders/${Uri.encodeComponent(folderId)}',
+      token: token,
+    );
+  }
+
+  /// Renames or moves a file. A null [folderId] with [move] set moves it to
+  /// the top level.
+  Future<void> updateSharedFile({
+    required String baseUrl,
+    required String token,
+    required String fileId,
+    String? name,
+    bool move = false,
+    String? folderId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'PATCH',
+      '$normalized/api/files/items/${Uri.encodeComponent(fileId)}',
+      token: token,
+      body: {'name': ?name, if (move) 'folderId': folderId},
+    );
+  }
+
+  Future<void> deleteSharedFile({
+    required String baseUrl,
+    required String token,
+    required String fileId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'DELETE',
+      '$normalized/api/files/items/${Uri.encodeComponent(fileId)}',
+      token: token,
+    );
+  }
+
+  /// Streams [file] to the shared file area, reporting the bytes sent so far.
+  Future<SharedFile> uploadSharedFile({
+    required String baseUrl,
+    required String token,
+    required File file,
+    String? folderId,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final query = folderId == null
+        ? ''
+        : '?folderId=${Uri.encodeQueryComponent(folderId)}';
+    final uri = Uri.parse('$normalized/api/files/upload$query');
+    final length = await file.length();
+    var sent = 0;
+    final stream = file.openRead().map((chunk) {
+      sent += chunk.length;
+      onProgress?.call(sent, length);
+      return chunk;
+    });
+    final name = file.uri.pathSegments.isNotEmpty
+        ? Uri.decodeComponent(file.uri.pathSegments.last)
+        : 'file';
+    final request = http.MultipartRequest('POST', uri)
+      ..headers['Accept'] = 'application/json'
+      ..headers['Authorization'] = 'Bearer $token'
+      ..files.add(http.MultipartFile('file', stream, length, filename: name));
+    final client = _clientFor(uri);
+    late final http.Response response;
+    try {
+      final streamed = await client
+          .send(request)
+          .timeout(const Duration(hours: 2));
+      response = await http.Response.fromStream(
+        streamed,
+      ).timeout(const Duration(minutes: 5));
+    } on TimeoutException {
+      throw ApiException(
+        'The server did not finish the upload in time.',
+        code: 'connection_timeout',
+      );
+    } finally {
+      client.close();
+    }
+    final json = _decodeJsonResponse(response);
+    return _parseFilesResponse(
+      () => SharedFile.fromJson(Map<String, dynamic>.from(json['file'] as Map)),
+    );
+  }
+
+  /// Streams a shared file into [destination], reporting bytes received.
+  /// A partly written file is removed if the download fails.
+  Future<void> downloadSharedFile({
+    required String baseUrl,
+    required String token,
+    required String fileId,
+    required File destination,
+    void Function(int received, int? total)? onProgress,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final uri = Uri.parse(
+      '$normalized/api/files/items/${Uri.encodeComponent(fileId)}/content',
+    );
+    final request = http.Request('GET', uri)
+      ..headers['Authorization'] = 'Bearer $token';
+    final client = _clientFor(uri);
+    IOSink? sink;
+    try {
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        _decodeJsonResponse(await http.Response.fromStream(response));
+        throw ApiException(
+          'Download failed with status ${response.statusCode}.',
+          statusCode: response.statusCode,
+        );
+      }
+      final total = response.contentLength;
+      var received = 0;
+      sink = destination.openWrite();
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (total != null && received != total) {
+        throw ApiException('The download was cut short. Try again.');
+      }
+    } catch (error) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (await destination.exists()) await destination.delete();
+      } catch (_) {}
+      if (error is ApiException) rethrow;
+      if (error is TimeoutException) {
+        throw ApiException(
+          'The server did not respond in time.',
+          code: 'connection_timeout',
+        );
+      }
+      throw ApiException('The download did not finish. Try again.');
+    } finally {
+      client.close();
+    }
   }
 
   Future<ServerSettings> updateServerSettings({

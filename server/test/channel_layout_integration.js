@@ -51,7 +51,10 @@ function checkFreshDatabase() {
         channel.name,
       );
     }
-    assert.deepEqual(rows.apps, [{ app_id: 'calendar', category_id: null }]);
+    assert.deepEqual(rows.apps, [
+      { app_id: 'calendar', category_id: null },
+      { app_id: 'files', category_id: null },
+    ]);
   } finally {
     db.close();
   }
@@ -97,7 +100,7 @@ function checkMigrationFromSchema8() {
       rows.channels.find((channel) => channel.name === 'late-text').category_id,
       rows.categories[0].id,
     );
-    assert.equal(rows.apps.length, 1);
+    assert.equal(rows.apps.length, 2);
     // The owner deletes every category; reopening must not recreate them.
     db.exec('UPDATE channels SET category_id = NULL; DELETE FROM channel_categories;');
   } finally {
@@ -132,7 +135,7 @@ function checkCurrentVersionWithoutCategories() {
       ['Text Feeds', 'Voice Decks'],
     );
     assert.ok(rows.channels.every((channel) => channel.category_id !== null));
-    assert.equal(rows.apps.length, 1);
+    assert.equal(rows.apps.length, 2);
   } finally {
     db.close();
   }
@@ -333,7 +336,7 @@ async function run() {
     );
     assert.deepEqual(
       hello.layout.apps.map((app) => [app.id, app.categoryId]),
-      [['calendar', null]],
+      [['calendar', null], ['files', null]],
     );
     const [textFeeds, voiceDecks] = hello.layout.categories;
     assert.ok(hello.channels.every((channel) => channel.categoryId !== null));
@@ -415,7 +418,9 @@ async function run() {
     let state = await call(owner, 'GET', '/api/channels');
     let body = layoutBody(state.json.layout, state.json.channels);
     const eventsGroup = body.categories.find((c) => c.id === events.id);
-    const calendarItem = body.uncategorized.find((item) => item.type === 'app');
+    const calendarItem = body.uncategorized.find(
+      (item) => item.type === 'app' && item.id === 'calendar',
+    );
     body.uncategorized = body.uncategorized.filter((item) => item !== calendarItem);
     eventsGroup.items.unshift(calendarItem);
     body.categories = [
@@ -435,7 +440,7 @@ async function run() {
     );
     assert.deepEqual(
       saved.json.layout.apps.map((app) => [app.id, app.categoryId]),
-      [['calendar', events.id]],
+      [['files', null], ['calendar', events.id]],
     );
 
     // Layouts that leave something out, repeat it, or name unknown items
@@ -445,7 +450,7 @@ async function run() {
     const duplicated = structuredClone(body);
     duplicated.uncategorized.push(duplicated.categories[1].items[0]);
     const unknownApp = structuredClone(body);
-    unknownApp.uncategorized.push({ type: 'app', id: 'files' });
+    unknownApp.uncategorized.push({ type: 'app', id: 'jukebox' });
     const missingCategory = structuredClone(body);
     missingCategory.categories.pop();
     const missingApp = structuredClone(body);
