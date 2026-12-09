@@ -57,6 +57,7 @@ class AppState extends ChangeNotifier {
   static const _currentUsernameKey = 'yappa_current_username';
   static const _selectedServerIdKey = 'yappa_selected_server_id';
   static const _selectedChannelIdKey = 'yappa_selected_channel_id';
+  static const _selectedAppKey = 'yappa_selected_app';
   static const _localProfilesKey = 'yappa_local_profiles';
   static const _globalYuidKey = 'yappa_global_yuid';
   static const _voiceMemberVolumesKey = 'yappa_voice_member_volumes';
@@ -988,6 +989,40 @@ class AppState extends ChangeNotifier {
     if (selectedServerId.isEmpty) return;
     _selectedApp = (serverId: selectedServerId, appId: appId);
     notifyListeners();
+    unawaited(_persistSelectedApp());
+  }
+
+  // Remembers the open app tab on its own, so that Yappa comes back on it
+  // after a restart without rewriting everything else it stores.
+  Future<void> _persistSelectedApp() async {
+    final selected = _selectedApp;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (selected == null) {
+        await prefs.remove(_selectedAppKey);
+      } else {
+        await prefs.setString(
+          _selectedAppKey,
+          jsonEncode({'serverId': selected.serverId, 'appId': selected.appId}),
+        );
+      }
+    } catch (_) {}
+  }
+
+  void _restoreSelectedApp(String? raw) {
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final serverId = decoded['serverId'];
+      final appId = decoded['appId'];
+      if (serverId is String &&
+          serverId.isNotEmpty &&
+          appId is String &&
+          appId.isNotEmpty) {
+        _selectedApp = (serverId: serverId, appId: appId);
+      }
+    } catch (_) {}
   }
 
   List<ChatChannel> get channelsForSelectedServer {
@@ -1413,6 +1448,7 @@ class AppState extends ChangeNotifier {
   Future<void> selectChannel(String channelId) async {
     if (_selectedApp != null) {
       _selectedApp = null;
+      unawaited(_persistSelectedApp());
       if (channelId == selectedChannelId) {
         notifyListeners();
         _retryEncryptedChannelIfNotReady(channelId);
@@ -2532,6 +2568,7 @@ class AppState extends ChangeNotifier {
       }
       _selectedChannelId = result.channel.id;
       _selectedApp = null;
+      unawaited(_persistSelectedApp());
       if (result.channel.encryptionMode == ChannelEncryptionMode.e2ee &&
           result.channel.encryptionVersion == 1) {
         await _synchronizeEncryptedChannel(
@@ -4965,6 +5002,7 @@ class AppState extends ChangeNotifier {
     _currentUsername = prefs.getString(_currentUsernameKey);
     _selectedServerId = prefs.getString(_selectedServerIdKey);
     _selectedChannelId = prefs.getString(_selectedChannelIdKey);
+    _restoreSelectedApp(prefs.getString(_selectedAppKey));
     _globalYuid = prefs.getString(_globalYuidKey);
 
     _localDisplayNamesByAccount.clear();

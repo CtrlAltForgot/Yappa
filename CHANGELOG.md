@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Linux: Yappa comes back the way you left it. It remembers its window size
+  and whether it was maximized (and its position on X11; Wayland desktops
+  place windows themselves), and after an update restart it stays minimized
+  if it was minimized and does not take focus if you were in another app. It
+  also reopens the app tab you were on (DJ, Calendar, Files), not just the
+  server and channel. Windows does not restore its window yet.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

@@ -220,7 +220,18 @@ installs a found release by itself unless `isBusy` reports a joined voice
 call, in which case the banner stays up and the controller looks again every
 30 seconds, so the install follows the end of the call. Release checks run
 every 5 minutes on a timer whether or not the window is focused (and when
-returning to the window), so a backgrounded Yappa updates too. A failed install is not retried for the
+returning to the window), so a backgrounded Yappa updates too. Before an
+update restart the client calls `prepareRestart` on the `yappa/window`
+channel. The Linux runner (`client/linux/runner/window_state.cc`) keeps the
+window's size, position (X11 only; Wayland gives applications no position)
+and maximized state in `$XDG_CONFIG_HOME/yappa/window-state.ini` on every run,
+and `prepareRestart` adds a note, honoured for ten minutes and for one start,
+that the window was minimized and/or unfocused, so the new build starts
+minimized or without taking focus. Wayland does not report minimization, so
+the runner infers it from the compositor no longer delivering frames
+(verified on weston and X11/openbox; not yet on KWin). Windows does not
+restore window state yet. The open app tab is stored as `yappa_selected_app`
+next to the already-remembered server and channel. A failed install is not retried for the
 same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
 an HSV color wheel, brightness slider and hex field for the custom accent
 (still stored as `yappa_custom_accent_hex`).
