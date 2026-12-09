@@ -111,6 +111,33 @@ function checkMigrationFromSchema8() {
   }
 }
 
+// A database that reached the current schema number on another branch
+// without the category column still gets categories.
+function checkCurrentVersionWithoutCategories() {
+  const migrationPath = path.join(testDir, 'parallel.db');
+  const defaults = { serverName: 'Parallel', serverDescription: 'No column' };
+  let db = createDb(migrationPath, defaults);
+  db.exec(`
+    DROP INDEX IF EXISTS idx_channels_category;
+    ALTER TABLE channels DROP COLUMN category_id;
+    DROP TABLE channel_categories;
+    DROP TABLE server_app_placements;
+  `);
+  db.close();
+  db = createDb(migrationPath, defaults);
+  try {
+    const rows = layoutRows(db);
+    assert.deepEqual(
+      rows.categories.map((row) => row.name),
+      ['Text Feeds', 'Voice Decks'],
+    );
+    assert.ok(rows.channels.every((channel) => channel.category_id !== null));
+    assert.equal(rows.apps.length, 1);
+  } finally {
+    db.close();
+  }
+}
+
 function identity(username) {
   const mediaKeyPair = crypto.generateKeyPairSync('x25519');
   return {
@@ -274,6 +301,7 @@ function layoutBody(layout, channels) {
 async function run() {
   checkFreshDatabase();
   checkMigrationFromSchema8();
+  checkCurrentVersionWithoutCategories();
   await waitForServer();
 
   const owner = identity('layoutowner');

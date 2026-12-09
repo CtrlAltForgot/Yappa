@@ -172,7 +172,10 @@ showed. Each known app (only `calendar` today) gets a placement row above the
 first category. Channel names, messages and positions are unchanged. The
 channel layout integration test builds a fresh database and a rebuilt
 schema-8 database and confirms both, and that reopening does not recreate
-categories the owner deleted. Schema 9 has not been deployed to Unraid as of
+categories the owner deleted. Because schema 10 was developed in parallel,
+the category column and seeding are applied whenever `channels.category_id`
+is missing, not only below version 9, so a database that reached version 10
+first still gets categories. Schema 9 has not been deployed to Unraid as of
 2026-12-09.
 
 The distributable install manifest must equal the backend's current schema.

@@ -433,12 +433,6 @@ function runMigrations(db) {
       'ALTER TABLE channels ADD COLUMN encryption_version INTEGER NOT NULL DEFAULT 0',
     );
   }
-  if (!hasColumn(db, 'channels', 'category_id')) {
-    db.exec('ALTER TABLE channels ADD COLUMN category_id INTEGER');
-  }
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_channels_category ON channels (category_id, position)',
-  );
   if (!hasColumn(db, 'messages', 'updated_at')) {
     db.exec('ALTER TABLE messages ADD COLUMN updated_at TEXT');
   }
@@ -807,7 +801,17 @@ function createDb(dbPath, defaults) {
       if (transactionVersion > CURRENT_SCHEMA_VERSION) {
         throw unsupportedSchemaVersion(transactionVersion);
       }
-      const needsChannelLayout = transactionVersion < 9;
+      // Checked by structure as well as version, so the categories still
+      // arrive on a database that reached a later schema number without them
+      // (parallel branches numbered their migrations independently).
+      const needsChannelLayout =
+        transactionVersion < 9 || !hasColumn(db, 'channels', 'category_id');
+      if (!hasColumn(db, 'channels', 'category_id')) {
+        db.exec('ALTER TABLE channels ADD COLUMN category_id INTEGER');
+      }
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_channels_category ON channels (category_id, position)',
+      );
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`
