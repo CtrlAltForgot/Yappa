@@ -34,6 +34,8 @@ const {
   registerFileLibraryRoutes,
   usedBytes: fileLibraryUsedBytes,
 } = require('./file-library');
+const { registerDjRoutes, registerDjSocket } = require('./dj');
+const djSources = require('./dj-sources');
 const {
   describeLayout: describeChannelLayout,
   maxItemPosition,
@@ -7658,6 +7660,22 @@ registerFileLibraryRoutes({
   notifyFilesChanged,
 });
 
+const djRuntime = registerDjRoutes({
+  app,
+  db,
+  io,
+  dataRoot: serverRoot,
+  authRequired,
+  ownerOnly,
+  settingsRateLimit: accountMutationRateLimit,
+  contentRateLimit: contentMutationRateLimit,
+  lookupRateLimit: expensiveOperationRateLimit,
+  downloadRateLimit: attachmentDownloadRateLimit,
+  apiError,
+  providers: djSources,
+  log: (message) => console.warn(`[dj] ${message}`),
+});
+
 registerCalendarRoutes({
   app,
   db,
@@ -7995,6 +8013,8 @@ io.on('connection', (socket) => {
               members: getMemberList(),
               bans: socket.user.role === 'owner' ? currentBans() : [],
   });
+
+  registerDjSocket(socket, djRuntime, db);
 
   socket.on('presence:ping', () => {
     if (!allowSocketEvent(socket, 'control', socketControlLimit)) return;

@@ -14,6 +14,19 @@ FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 
+# DJ app tools: FFmpeg prepares 320 kbps MP3s, yt-dlp fetches YouTube and
+# SoundCloud audio (using this image's Node as its JavaScript runtime), and
+# ytmusicapi reads YouTube Music's catalog for song matching. Versions are
+# pinned; bump yt-dlp when YouTube changes break fetching.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && python3 -m venv /opt/dj-tools \
+  && /opt/dj-tools/bin/pip install --no-cache-dir 'yt-dlp[default]==2026.12.6' 'ytmusicapi==1.12.4' \
+  && /opt/dj-tools/bin/yt-dlp --version
+ENV PATH="/opt/dj-tools/bin:${PATH}" \
+  PYTHONDONTWRITEBYTECODE=1
+
 COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node src ./src
