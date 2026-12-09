@@ -80,6 +80,7 @@ RUNTIME_FILES=(
   "service-yappa.sh"
   "setup-domain.sh"
   "src/auth.js"
+  "src/backend-update.js"
   "src/calendar.js"
   "src/channel-layout.js"
   "src/config.js"
