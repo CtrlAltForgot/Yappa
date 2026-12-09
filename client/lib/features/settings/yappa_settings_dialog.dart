@@ -11,10 +11,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
+import '../../app/yappa_fonts.dart';
 import '../../data/audio_preferences.dart';
-import '../../data/system_fonts.dart';
 import '../../data/video_preferences.dart';
 import '../updates/app_update_controller.dart';
+import 'settings_shell.dart';
 
 /// The pages of App Settings, in sidebar order.
 enum YappaSettingsPage {
@@ -149,246 +150,24 @@ class YappaSettingsPanel extends StatelessWidget {
         (updates.stage == AppUpdateStage.available ||
             updates.stage == AppUpdateStage.failed);
 
-    return Dialog(
-      insetPadding: const EdgeInsets.all(24),
-      backgroundColor: Colors.transparent,
-      child: Container(
-        width: 1100,
-        height: 720,
-        decoration: BoxDecoration(
-          color: NewChatColors.panel,
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: NewChatColors.outline),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 40,
-              offset: Offset(0, 18),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Row(
-          children: [
-            Container(
-              width: 244,
-              decoration: BoxDecoration(
-                color: NewChatColors.panelAlt,
-                border: Border(right: BorderSide(color: NewChatColors.outline)),
-              ),
-              padding: const EdgeInsets.fromLTRB(14, 22, 14, 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.settings_rounded,
-                          size: 20,
-                          color: NewChatColors.accentGlow,
-                        ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: Text(
-                            'App Settings',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Expanded(
-                    child: ListView(
-                      padding: EdgeInsets.zero,
-                      children: [
-                        for (final page in YappaSettingsPage.values)
-                          _SettingsSidebarItem(
-                            key: ValueKey('settings-nav-${page.name}'),
-                            label: page.label,
-                            hint: page.hint,
-                            icon: page.icon,
-                            selected: page == selected,
-                            badge:
-                                page == YappaSettingsPage.updates &&
-                                updateWaiting,
-                            onTap: () => onSelect(page),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(30, 22, 18, 22),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                selected.label,
-                                style: const TextStyle(
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                selected.description,
-                                style: TextStyle(
-                                  color: NewChatColors.textMuted,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close (Esc)',
-                          onPressed: onClose,
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: KeyedSubtree(
-                          key: ValueKey('settings-page-${selected.name}'),
-                          child: pageBuilder(selected),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SettingsSidebarItem extends StatelessWidget {
-  final String label;
-  final String hint;
-  final IconData icon;
-  final bool selected;
-  final bool badge;
-  final VoidCallback onTap;
-
-  const _SettingsSidebarItem({
-    super.key,
-    required this.label,
-    required this.hint,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-    this.badge = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final background = selected ? NewChatColors.surface : Colors.transparent;
-    final borderColor = selected ? NewChatColors.outline : Colors.transparent;
-    final foreground = selected ? Colors.white : NewChatColors.textMuted;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          mouseCursor: SystemMouseCursors.click,
-          borderRadius: BorderRadius.circular(14),
-          hoverColor: const Color(0x0FFFFFFF),
-          child: Ink(
-            padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: borderColor),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? NewChatColors.accent.withValues(alpha: 0.55)
-                        : NewChatColors.surface,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    icon,
-                    size: 18,
-                    color: selected ? Colors.white : NewChatColors.textMuted,
-                  ),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: foreground,
-                          fontSize: 14,
-                          fontWeight: selected
-                              ? FontWeight.w800
-                              : FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        hint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: NewChatColors.textMuted,
-                          fontSize: 11.5,
-                          height: 1.3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (badge)
-                  Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(
-                      color: NewChatColors.success,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-              ],
-            ),
+    return SettingsShell(
+      title: 'App Settings',
+      icon: Icons.settings_rounded,
+      pages: [
+        for (final page in YappaSettingsPage.values)
+          SettingsNavEntry(
+            id: page.name,
+            label: page.label,
+            hint: page.hint,
+            icon: page.icon,
+            description: page.description,
+            badge: page == YappaSettingsPage.updates && updateWaiting,
           ),
-        ),
-      ),
+      ],
+      selectedId: selected.name,
+      onSelect: (id) => onSelect(YappaSettingsPage.values.byName(id)),
+      onClose: onClose,
+      body: pageBuilder(selected),
     );
   }
 }
@@ -498,14 +277,8 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
     _pick(HSVColor.fromColor(parsed), finished: true);
   }
 
-  Future<void> _chooseFont() async {
-    final choice = await showYappaFontPicker(context);
-    if (choice == null) return;
-    if (choice.family != null) {
-      await YappaAppearance.setFontFamily(choice.family);
-    } else {
-      await YappaAppearance.setFontPreset(choice.preset!);
-    }
+  Future<void> _setFont(String? id) async {
+    await YappaAppearance.setInterfaceFont(id);
     if (!mounted) return;
     setState(() {});
     widget.onChanged();
@@ -545,7 +318,7 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
     final shades = YappaAppearance.accentShades(picked);
     final hexValid = YappaAppearance.parseColorHex(_hexController.text) != null;
 
-    return _SettingsCard(
+    return SettingsCard(
       title: 'Accent color',
       subtitle: 'Choose a preset or pick any color on the wheel.',
       child: Column(
@@ -684,63 +457,140 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
   }
 
   Widget _buildFontCard() {
-    final family = YappaAppearance.currentFontFamily;
-    return _SettingsCard(
+    final selectedId = YappaAppearance.interfaceFontId;
+    return SettingsCard(
       title: 'Font',
-      subtitle: 'Use any font installed on this computer.',
+      subtitle:
+          'Used across Yappa. Your own name and message font is in '
+          'User Settings.',
+      expandChild: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: NewChatColors.panelAlt,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              key: const ValueKey('font-picker-button'),
-              borderRadius: BorderRadius.circular(14),
-              onTap: _chooseFont,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
+          GridView.count(
+            key: const ValueKey('interface-font-grid'),
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 4.2,
+            children: [
+              YappaFontTile(
+                key: const ValueKey('interface-font-default'),
+                label: 'Default',
+                family: null,
+                selected: selectedId == null,
+                onTap: () => _setFont(null),
+              ),
+              for (final font in YappaFonts.forInterface)
+                YappaFontTile(
+                  key: ValueKey('interface-font-${font.id}'),
+                  label: font.label,
+                  family: font.family,
+                  selected: selectedId == font.id,
+                  onTap: () => _setFont(font.id),
                 ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: NewChatColors.outline),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.text_fields_rounded,
-                      size: 20,
-                      color: NewChatColors.textMuted,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        YappaAppearance.currentFontLabel,
+            ],
+          ),
+          const SizedBox(height: 14),
+          const _FieldLabel('Preview'),
+          const SizedBox(height: 8),
+          // Clipped rather than overflowing if a large font needs more room.
+          const Expanded(
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.topCenter,
+                maxHeight: double.infinity,
+                child: _AppearancePreview(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A selectable font sample: the font's name drawn in that font.
+class YappaFontTile extends StatelessWidget {
+  final String label;
+  final String? family;
+  final String? caption;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const YappaFontTile({
+    super.key,
+    required this.label,
+    required this.family,
+    required this.selected,
+    required this.onTap,
+    this.caption,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label font',
+      child: Material(
+        color: selected ? NewChatColors.surfaceSoft : NewChatColors.panelAlt,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: selected ? NewChatColors.accentGlow : NewChatColors.outline,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontFamily: family,
-                          fontSize: 15,
+                          fontSize: 14,
                           fontWeight: FontWeight.w700,
+                          height: 1.2,
                         ),
                       ),
-                    ),
-                    Icon(
-                      Icons.unfold_more_rounded,
-                      color: NewChatColors.textMuted,
-                    ),
-                  ],
+                      if (caption != null)
+                        Text(
+                          caption!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: NewChatColors.textMuted,
+                            fontSize: 11,
+                            height: 1.2,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
+                if (selected)
+                  Icon(
+                    Icons.check_rounded,
+                    size: 16,
+                    color: NewChatColors.accentGlow,
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 18),
-          const _FieldLabel('Preview'),
-          const SizedBox(height: 8),
-          const _AppearancePreview(),
-        ],
+        ),
       ),
     );
   }
@@ -1170,244 +1020,6 @@ class _GradientSlider extends StatelessWidget {
   }
 }
 
-/// What the font picker returned: an installed [family], or a built-in
-/// [preset].
-class YappaFontChoice {
-  final String? family;
-  final YappaFontPreset? preset;
-
-  const YappaFontChoice.family(String this.family) : preset = null;
-  const YappaFontChoice.preset(YappaFontPreset this.preset) : family = null;
-}
-
-/// A searchable list of the fonts installed on this computer, each shown in
-/// its own typeface.
-Future<YappaFontChoice?> showYappaFontPicker(
-  BuildContext context, {
-  Future<List<String>> Function()? loadFamilies,
-}) {
-  return showDialog<YappaFontChoice>(
-    context: context,
-    builder: (context) => _FontPickerDialog(
-      loadFamilies: loadFamilies ?? SystemFonts.installedFamilies,
-    ),
-  );
-}
-
-class _FontPickerDialog extends StatefulWidget {
-  final Future<List<String>> Function() loadFamilies;
-
-  const _FontPickerDialog({required this.loadFamilies});
-
-  @override
-  State<_FontPickerDialog> createState() => _FontPickerDialogState();
-}
-
-class _FontPickerDialogState extends State<_FontPickerDialog> {
-  late final Future<List<String>> _families = widget.loadFamilies();
-  String _query = '';
-
-  static const _builtIns = [
-    (YappaFontPreset.system, 'Default', null),
-    (YappaFontPreset.serif, 'Serif', 'serif'),
-    (YappaFontPreset.monospace, 'Monospace', 'monospace'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final currentFamily = YappaAppearance.fontFamily;
-    final query = _query.trim().toLowerCase();
-
-    return Dialog(
-      backgroundColor: NewChatColors.panel,
-      insetPadding: const EdgeInsets.all(32),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: BorderSide(color: NewChatColors.outline),
-      ),
-      child: SizedBox(
-        width: 460,
-        height: 560,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Choose a font',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                key: const ValueKey('font-search'),
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Search fonts',
-                  prefixIcon: Icon(Icons.search_rounded),
-                  isDense: true,
-                ),
-                onChanged: (value) => setState(() => _query = value),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: FutureBuilder<List<String>>(
-                  future: _families,
-                  builder: (context, snapshot) {
-                    final loading =
-                        snapshot.connectionState != ConnectionState.done;
-                    final installed = (snapshot.data ?? const <String>[])
-                        .where((f) => f.toLowerCase().contains(query))
-                        .toList();
-                    final builtIns = _builtIns
-                        .where((b) => b.$2.toLowerCase().contains(query))
-                        .toList();
-
-                    final rows = <Widget>[
-                      if (builtIns.isNotEmpty) const _FontSection('Built in'),
-                      for (final b in builtIns)
-                        _FontRow(
-                          name: b.$2,
-                          family: b.$3,
-                          selected:
-                              currentFamily == null &&
-                              YappaAppearance.fontPreset == b.$1,
-                          onTap: () => Navigator.of(
-                            context,
-                          ).pop(YappaFontChoice.preset(b.$1)),
-                        ),
-                      const _FontSection('Installed on this computer'),
-                    ];
-
-                    return ListView.builder(
-                      itemCount:
-                          rows.length +
-                          (loading || installed.isEmpty ? 1 : installed.length),
-                      itemBuilder: (context, index) {
-                        if (index < rows.length) return rows[index];
-                        if (loading) {
-                          return const Padding(
-                            padding: EdgeInsets.all(20),
-                            child: Center(child: CircularProgressIndicator()),
-                          );
-                        }
-                        if (installed.isEmpty) {
-                          return Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Text(
-                              query.isEmpty
-                                  ? 'Yappa couldn’t list the fonts on this computer.'
-                                  : 'No installed fonts match “$_query”.',
-                              style: TextStyle(color: NewChatColors.textMuted),
-                            ),
-                          );
-                        }
-                        final family = installed[index - rows.length];
-                        return _FontRow(
-                          name: family,
-                          family: family,
-                          selected:
-                              currentFamily?.toLowerCase() ==
-                              family.toLowerCase(),
-                          onTap: () => Navigator.of(
-                            context,
-                          ).pop(YappaFontChoice.family(family)),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FontSection extends StatelessWidget {
-  final String title;
-
-  const _FontSection(this.title);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-      child: Text(
-        title.toUpperCase(),
-        style: TextStyle(
-          color: NewChatColors.textMuted,
-          fontSize: 11,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 0.7,
-        ),
-      ),
-    );
-  }
-}
-
-class _FontRow extends StatelessWidget {
-  final String name;
-  final String? family;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _FontRow({
-    required this.name,
-    required this.family,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? NewChatColors.surface : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontFamily: family, fontSize: 15),
-                ),
-              ),
-              if (selected)
-                Icon(
-                  Icons.check_rounded,
-                  size: 18,
-                  color: NewChatColors.accentGlow,
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Updates
 
@@ -1427,7 +1039,7 @@ class YappaUpdateSettings extends StatelessWidget {
 
     return ListView(
       children: [
-        _SettingsCard(
+        SettingsCard(
           title: 'Automatic updates',
           child: SwitchListTile.adaptive(
             key: const ValueKey('auto-update-switch'),
@@ -1448,7 +1060,7 @@ class YappaUpdateSettings extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        _SettingsCard(
+        SettingsCard(
           title: 'This version',
           child: _UpdateStatus(updates: updates),
         ),
@@ -1890,7 +1502,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
 
     return ListView(
       children: [
-        _SettingsCard(
+        SettingsCard(
           title: 'Devices',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1981,7 +1593,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
           ),
         ),
         const SizedBox(height: 18),
-        _SettingsCard(
+        SettingsCard(
           title: 'How your voice is sent',
           child: SegmentedButton<YappaVoiceInputMode>(
             key: const ValueKey('voice-input-mode'),
@@ -2013,7 +1625,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         ),
         if (isPtt) ...[
           const SizedBox(height: 18),
-          _SettingsCard(
+          SettingsCard(
             title: 'Push to talk key',
             subtitle:
                 'Hold this key or mouse button while Yappa is focused to talk.',
@@ -2047,7 +1659,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
           ),
         ],
         const SizedBox(height: 18),
-        _SettingsCard(
+        SettingsCard(
           title: 'Microphone',
           headerTrailing: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
@@ -2158,7 +1770,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
           ),
         ),
         const SizedBox(height: 18),
-        _SettingsCard(
+        SettingsCard(
           title: 'Voice processing',
           subtitle:
               'Clean up echo and background noise, and keep your volume even.',
@@ -2201,7 +1813,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
           ),
         ),
         const SizedBox(height: 18),
-        _SettingsCard(
+        SettingsCard(
           title: 'Call connection',
           subtitle: 'Helpful when something sounds wrong during a call.',
           child: Wrap(
@@ -2306,7 +1918,7 @@ class _VideoSettingsTabState extends State<_VideoSettingsTab> {
 
     return ListView(
       children: [
-        _SettingsCard(
+        SettingsCard(
           title: 'Screen share quality',
           subtitle:
               'Choose the maximum capture quality. Yappa can reduce bitrate or delivered quality when the network cannot sustain this ceiling.',
@@ -2381,7 +1993,7 @@ class _VideoSettingsTabState extends State<_VideoSettingsTab> {
             ),
             children: [
               const SizedBox(height: 8),
-              _SettingsCard(
+              SettingsCard(
                 title: 'Session detection',
                 subtitle:
                     'Yappa auto-detects the current Linux session every time screen share is started.',
@@ -2420,7 +2032,7 @@ class _VideoSettingsTabState extends State<_VideoSettingsTab> {
                 ),
               ),
               const SizedBox(height: 8),
-              _SettingsCard(
+              SettingsCard(
                 title: 'Linux screen share backend',
                 subtitle:
                     'Pick how Yappa should behave before it attempts Linux screen capture.',
@@ -2516,68 +2128,6 @@ class _VideoSettingsTabState extends State<_VideoSettingsTab> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _SettingsCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final Widget child;
-  final bool expandChild;
-  final Widget? headerTrailing;
-
-  const _SettingsCard({
-    required this.title,
-    this.subtitle = '',
-    required this.child,
-    this.expandChild = false,
-    this.headerTrailing,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: NewChatColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: NewChatColors.outline),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-                if (headerTrailing != null) ...[
-                  const SizedBox(width: 12),
-                  headerTrailing!,
-                ],
-              ],
-            ),
-            if (subtitle.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                subtitle,
-                style: TextStyle(color: NewChatColors.textMuted, height: 1.35),
-              ),
-              const SizedBox(height: 14),
-            ] else
-              const SizedBox(height: 12),
-            if (expandChild) Expanded(child: child) else child,
-          ],
-        ),
-      ),
     );
   }
 }
@@ -2951,7 +2501,7 @@ class _InfoSettingsTabState extends State<_InfoSettingsTab> {
             ),
             const SizedBox(height: 16),
             Expanded(
-              child: _SettingsCard(
+              child: SettingsCard(
                 title: 'Announcements and Changelog',
                 expandChild: true,
                 headerTrailing: OutlinedButton.icon(

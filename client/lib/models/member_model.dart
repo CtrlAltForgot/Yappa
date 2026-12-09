@@ -5,6 +5,13 @@ class Member {
   final String username;
   final String name;
   final String? avatarUrl;
+
+  /// Bundled font id this member picked for their name on this server, or
+  /// null to use each reader's own font. See `YappaFonts`.
+  final String? nameFont;
+
+  /// Bundled font id this member picked for their messages on this server.
+  final String? messageFont;
   final String role;
   final bool isOnline;
   final String status;
@@ -19,6 +26,8 @@ class Member {
     required this.username,
     required this.name,
     required this.avatarUrl,
+    this.nameFont,
+    this.messageFont,
     required this.role,
     required this.isOnline,
     required this.status,
@@ -40,6 +49,8 @@ class Member {
       username: (json['username'] ?? '').toString(),
       name: (json['name'] ?? json['username'] ?? '').toString(),
       avatarUrl: json['avatarUrl']?.toString(),
+      nameFont: _fontId(json['nameFont']),
+      messageFont: _fontId(json['messageFont']),
       role: (json['role'] ?? 'member').toString(),
       isOnline: json['isOnline'] == true,
       status: (json['status'] ?? 'offline').toString(),
@@ -71,6 +82,8 @@ class Member {
       'username': username,
       'name': name,
       'avatarUrl': avatarUrl,
+      'nameFont': nameFont,
+      'messageFont': messageFont,
       'role': role,
       'isOnline': isOnline,
       'status': status,
@@ -87,6 +100,10 @@ class Member {
     String? username,
     String? name,
     String? avatarUrl,
+    String? nameFont,
+    String? messageFont,
+    bool clearNameFont = false,
+    bool clearMessageFont = false,
     String? role,
     bool? isOnline,
     String? status,
@@ -104,6 +121,8 @@ class Member {
       username: username ?? this.username,
       name: name ?? this.name,
       avatarUrl: clearAvatarUrl ? null : (avatarUrl ?? this.avatarUrl),
+      nameFont: clearNameFont ? null : (nameFont ?? this.nameFont),
+      messageFont: clearMessageFont ? null : (messageFont ?? this.messageFont),
       role: role ?? this.role,
       isOnline: isOnline ?? this.isOnline,
       status: status ?? this.status,
@@ -117,5 +136,10 @@ class Member {
       createdAt: createdAt ?? this.createdAt,
       lastLoginAt: lastLoginAt ?? this.lastLoginAt,
     );
+  }
+
+  static String? _fontId(Object? raw) {
+    final value = raw?.toString().trim().toLowerCase();
+    return value == null || value.isEmpty ? null : value;
   }
 }

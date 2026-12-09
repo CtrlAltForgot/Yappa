@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
 
 import '../../app/theme.dart';
+import '../../app/yappa_fonts.dart';
 import '../../data/decrypted_attachment_preview.dart';
 import '../../data/encrypted_attachment_failure.dart';
 import '../../models/link_preview_model.dart';
@@ -414,7 +415,10 @@ class _MessageTileState extends State<_MessageTile> {
                                   resolvedName,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
+                                    fontFamily: YappaFonts.familyFor(
+                                      member?.nameFont,
+                                    ),
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800,
                                     height: 1.15,
@@ -442,6 +446,9 @@ class _MessageTileState extends State<_MessageTile> {
                               Expanded(
                                 child: _LinkifiedMessageText(
                                   text: message.content,
+                                  fontFamily: YappaFonts.familyFor(
+                                    member?.messageFont,
+                                  ),
                                 ),
                               ),
                               if (message.isEdited) ...[
@@ -788,7 +795,10 @@ Future<void> _launchExternalUrl(String url) async {
 class _LinkifiedMessageText extends StatefulWidget {
   final String text;
 
-  const _LinkifiedMessageText({required this.text});
+  /// The author's chosen message font family, or null for the reader's font.
+  final String? fontFamily;
+
+  const _LinkifiedMessageText({required this.text, this.fontFamily});
 
   @override
   State<_LinkifiedMessageText> createState() => _LinkifiedMessageTextState();
@@ -862,9 +872,16 @@ class _LinkifiedMessageTextState extends State<_LinkifiedMessageText> {
       spans.add(TextSpan(text: widget.text.substring(cursor)));
     }
 
-    return RichText(
-      text: TextSpan(
-        style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.35),
+    // Text.rich (not RichText) so the interface font applies unless the
+    // author picked their own message font.
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 16,
+          height: 1.35,
+          fontFamily: widget.fontFamily,
+        ),
         children: spans,
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../app/yappa_fonts.dart';
 import '../../models/member_model.dart';
 import '../../shared/avatar_image.dart';
 
@@ -435,7 +436,8 @@ class _MemberTile extends StatelessWidget {
                   member.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
+                    fontFamily: YappaFonts.familyFor(member.nameFont),
                     fontWeight: FontWeight.w800,
                     fontSize: 13,
                     height: 1.1,

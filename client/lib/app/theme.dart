@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum YappaAccentPreset { crimson, violet, ocean, emerald, amber, custom }
+import 'yappa_fonts.dart';
 
-enum YappaFontPreset { system, serif, monospace }
+enum YappaAccentPreset { crimson, violet, ocean, emerald, amber, custom }
 
 class NewChatColors {
   static Color background = const Color(0xFF0B0D11);
@@ -38,25 +38,26 @@ TextStyle yappaEmojiTextStyle(double fontSize, {double? height}) {
 
 class YappaAppearance {
   static const _accentKey = 'yappa_accent_preset';
-  static const _fontKey = 'yappa_font_preset';
   static const _customAccentKey = 'yappa_custom_accent_hex';
-  static const _fontFamilyKey = 'yappa_font_family';
+  static const _interfaceFontKey = 'yappa_interface_font';
+  // Earlier font settings, read once to carry a choice over.
+  static const _legacyFontPresetKey = 'yappa_font_preset';
+  static const _legacyFontFamilyKey = 'yappa_font_family';
 
   static final ValueNotifier<int> notifier = ValueNotifier<int>(0);
 
   static YappaAccentPreset accentPreset = YappaAccentPreset.crimson;
-  static YappaFontPreset fontPreset = YappaFontPreset.system;
   static Color customAccentGlow = const Color(0xFFDA5368);
 
-  /// An installed system font family chosen by name. When set it wins over
-  /// [fontPreset].
-  static String? fontFamily;
+  /// The bundled font used for the whole interface, by [YappaFont.id], or
+  /// null for the computer's default font. Members' own profile fonts still
+  /// win for their names and messages.
+  static String? interfaceFontId;
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
 
     final savedAccent = prefs.getString(_accentKey);
-    final savedFont = prefs.getString(_fontKey);
     final savedCustomAccent = prefs.getString(_customAccentKey);
 
     accentPreset = YappaAccentPreset.values.firstWhere(
@@ -64,18 +65,10 @@ class YappaAppearance {
       orElse: () => YappaAccentPreset.crimson,
     );
 
-    fontPreset = YappaFontPreset.values.firstWhere(
-      (value) => value.name == savedFont,
-      orElse: () => YappaFontPreset.system,
-    );
-
     customAccentGlow =
         _colorFromHex(savedCustomAccent) ?? const Color(0xFFDA5368);
 
-    final savedFamily = prefs.getString(_fontFamilyKey)?.trim();
-    fontFamily = savedFamily == null || savedFamily.isEmpty
-        ? null
-        : savedFamily;
+    interfaceFontId = await _loadInterfaceFont(prefs);
 
     _applyAccentPreset(accentPreset);
   }
@@ -102,58 +95,43 @@ class YappaAppearance {
     notifier.value = notifier.value + 1;
   }
 
-  static Future<void> setFontPreset(YappaFontPreset preset) async {
-    fontPreset = preset;
-    fontFamily = null;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_fontKey, preset.name);
-    await prefs.remove(_fontFamilyKey);
-
-    notifier.value = notifier.value + 1;
+  static Future<String?> _loadInterfaceFont(SharedPreferences prefs) async {
+    if (prefs.containsKey(_interfaceFontKey)) {
+      final font = YappaFonts.byId(prefs.getString(_interfaceFontKey));
+      return font != null && font.forInterface ? font.id : null;
+    }
+    // Carry over the old Serif and Monospace choices; installed system fonts
+    // are no longer offered.
+    final legacy = switch (prefs.getString(_legacyFontPresetKey)) {
+      'serif' => 'lora',
+      'monospace' => 'jetbrains-mono',
+      _ => null,
+    };
+    await prefs.remove(_legacyFontPresetKey);
+    await prefs.remove(_legacyFontFamilyKey);
+    if (legacy != null) await prefs.setString(_interfaceFontKey, legacy);
+    return legacy;
   }
 
-  /// Uses an installed font family by name, or the built-in presets when
-  /// [family] is null or blank.
-  static Future<void> setFontFamily(String? family) async {
-    final trimmed = family?.trim();
+  /// Uses the bundled font [id] for the interface, or the computer's default
+  /// font when [id] is null or not an interface font.
+  static Future<void> setInterfaceFont(String? id) async {
+    final font = YappaFonts.byId(id);
+    interfaceFontId = font != null && font.forInterface ? font.id : null;
     final prefs = await SharedPreferences.getInstance();
-    if (trimmed == null || trimmed.isEmpty) {
-      fontFamily = null;
-      await prefs.remove(_fontFamilyKey);
+    if (interfaceFontId == null) {
+      await prefs.setString(_interfaceFontKey, '');
     } else {
-      fontFamily = trimmed;
-      await prefs.setString(_fontFamilyKey, trimmed);
+      await prefs.setString(_interfaceFontKey, interfaceFontId!);
     }
     notifier.value = notifier.value + 1;
   }
 
-  /// Human-readable name of the font in use.
-  static String get currentFontLabel {
-    final family = fontFamily;
-    if (family != null) return family;
-    switch (fontPreset) {
-      case YappaFontPreset.system:
-        return 'Default';
-      case YappaFontPreset.serif:
-        return 'Serif';
-      case YappaFontPreset.monospace:
-        return 'Monospace';
-    }
-  }
+  /// Name of the interface font in use.
+  static String get currentFontLabel =>
+      YappaFonts.byId(interfaceFontId)?.label ?? 'Default';
 
-  static String? get currentFontFamily {
-    final family = fontFamily;
-    if (family != null) return family;
-    switch (fontPreset) {
-      case YappaFontPreset.system:
-        return null;
-      case YappaFontPreset.serif:
-        return 'serif';
-      case YappaFontPreset.monospace:
-        return 'monospace';
-    }
-  }
+  static String? get currentFontFamily => YappaFonts.familyFor(interfaceFontId);
 
   static void _applyAccentPreset(YappaAccentPreset preset) {
     switch (preset) {

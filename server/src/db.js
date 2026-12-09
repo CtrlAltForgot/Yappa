@@ -10,7 +10,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 12;
+const CURRENT_SCHEMA_VERSION = 13;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -103,7 +103,9 @@ function createBaseTables(db) {
     yuid_public_key TEXT,
     yuid_bound_at TEXT,
     yuid_last_seen_at TEXT,
-    kicked_at TEXT
+    kicked_at TEXT,
+    name_font TEXT,
+    message_font TEXT
   );
 
   CREATE TABLE IF NOT EXISTS sessions (
@@ -838,6 +840,13 @@ function createDb(dbPath, defaults) {
       db.exec(
         'CREATE INDEX IF NOT EXISTS idx_channels_category ON channels (category_id, position)',
       );
+      // Schema 13: per-server profile fonts. Also checked by structure.
+      if (!hasColumn(db, 'users', 'name_font')) {
+        db.exec('ALTER TABLE users ADD COLUMN name_font TEXT');
+      }
+      if (!hasColumn(db, 'users', 'message_font')) {
+        db.exec('ALTER TABLE users ADD COLUMN message_font TEXT');
+      }
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`
@@ -979,7 +988,7 @@ function createUserWithRole(db, { username, usernameNormalized, passwordHash, ro
 
 function getUserByYuid(db, yuid) {
   return db.prepare(`
-  SELECT id, username, username_normalized, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
+  SELECT id, username, username_normalized, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
   FROM users
   WHERE yuid = ?
   `).get(yuid);
@@ -993,15 +1002,19 @@ function bindUserYuid(db, userId, { yuid, yuidPublicKey, boundAt, lastSeenAt }) 
   `).run(yuid, yuidPublicKey, boundAt, lastSeenAt, userId);
 
   return db.prepare(`
-  SELECT id, username, username_normalized, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
+  SELECT id, username, username_normalized, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
   FROM users
   WHERE id = ?
   `).get(userId);
 }
 
-function updateUserProfile(db, userId, { displayName, avatarUrl }) {
+function updateUserProfile(
+  db,
+  userId,
+  { displayName, avatarUrl, nameFont, messageFont },
+) {
   const current = db.prepare(`
-  SELECT id, username, username_normalized, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
+  SELECT id, username, username_normalized, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
   FROM users
   WHERE id = ?
   `).get(userId);
@@ -1012,15 +1025,18 @@ function updateUserProfile(db, userId, { displayName, avatarUrl }) {
 
   const nextDisplayName = displayName === undefined ? current.display_name : displayName;
   const nextAvatarUrl = avatarUrl === undefined ? current.avatar_url : avatarUrl;
+  const nextNameFont = nameFont === undefined ? current.name_font : nameFont;
+  const nextMessageFont =
+    messageFont === undefined ? current.message_font : messageFont;
 
   db.prepare(`
   UPDATE users
-  SET display_name = ?, avatar_url = ?
+  SET display_name = ?, avatar_url = ?, name_font = ?, message_font = ?
   WHERE id = ?
-  `).run(nextDisplayName, nextAvatarUrl, userId);
+  `).run(nextDisplayName, nextAvatarUrl, nextNameFont, nextMessageFont, userId);
 
   return db.prepare(`
-  SELECT id, username, username_normalized, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
+  SELECT id, username, username_normalized, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key, yuid_bound_at, yuid_last_seen_at
   FROM users
   WHERE id = ?
   `).get(userId);

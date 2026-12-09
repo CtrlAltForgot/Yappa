@@ -3369,6 +3369,67 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Saves the bundled fonts used for the current user's name and messages
+  /// on the selected server. Null means "use each reader's own font".
+  Future<String?> updateCurrentUserFonts({
+    required String? nameFont,
+    required String? messageFont,
+  }) async {
+    final serverId = selectedServerId;
+    final server = _serverById(serverId);
+    final token = _tokensByServerId[serverId];
+    final username = _currentUsername;
+    if (serverId.isEmpty ||
+        server == null ||
+        token == null ||
+        username == null) {
+      return 'Sign in before editing your profile.';
+    }
+
+    try {
+      final updatedUser = await _api.updateCurrentUserSettings(
+        baseUrl: server.address,
+        token: token,
+        nameFont: nameFont,
+        messageFont: messageFont,
+      );
+      final members = List<Member>.from(
+        _membersByServer[serverId] ?? const <Member>[],
+      );
+      final userId = _userIdByServerId[serverId];
+      var replaced = false;
+      for (var i = 0; i < members.length; i++) {
+        final member = members[i];
+        if ((userId != null && member.id == userId) ||
+            member.username == username) {
+          members[i] = member.copyWith(
+            nameFont: updatedUser.nameFont,
+            messageFont: updatedUser.messageFont,
+            clearNameFont: updatedUser.nameFont == null,
+            clearMessageFont: updatedUser.messageFont == null,
+          );
+          replaced = true;
+        }
+      }
+      if (!replaced) members.add(updatedUser);
+      _membersByServer[serverId] = members;
+      notifyListeners();
+      await _persist();
+      return null;
+    } on ApiException catch (error) {
+      // An older backend ignores the font fields and reports an empty patch,
+      // and rejects font ids it does not know yet.
+      if (error.code == 'missing_profile_patch' ||
+          error.code == 'invalid_name_font' ||
+          error.code == 'invalid_message_font') {
+        return 'This server needs a newer Yappa backend for profile fonts.';
+      }
+      return error.message;
+    } catch (_) {
+      return 'Could not update your fonts right now.';
+    }
+  }
+
   Member _mergeProfileUpdate(
     Member existing,
     Member response, {

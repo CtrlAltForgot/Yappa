@@ -211,20 +211,33 @@ newer one, because clients compare publication time. See
 
 App Settings was reorganized on 2026-12-09 into five pages (Appearance, Voice
 & audio, Screen share, Updates, About) with one sidebar entry each; the
-placeholder Plugins page was removed. The Updates page exposes an opt-in
+placeholder Plugins page was removed. User Settings uses the same frame
+(`SettingsShell` in `client/lib/features/settings/settings_shell.dart`) with
+Profile, Fonts, Identity and Devices pages. The Updates page exposes an opt-in
 "Install updates automatically" switch (local `SharedPreferences` key
 `yappa_auto_update`, default off). When it is on, `AppUpdateController`
 installs a found release by itself unless `isBusy` reports a joined voice
 call, in which case the banner stays up and the next check (20 minutes, or
 returning to the window) tries again. A failed install is not retried for the
-same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance now
-uses an HSV color wheel, brightness slider and hex field for the custom accent
-(still stored as `yappa_custom_accent_hex`) and a searchable font picker over
-installed families (`SystemFonts`: `fc-list : family` on Linux, PowerShell
-`InstalledFontCollection` with a registry fallback on Windows), stored as
-`yappa_font_family`. All of these remain local device state. Verified with
-widget tests at the dialog's normal size; not yet tried on a real Windows
-install.
+same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
+an HSV color wheel, brightness slider and hex field for the custom accent
+(still stored as `yappa_custom_accent_hex`).
+
+Fonts (2026-12-09): the client bundles eleven SIL OFL fonts
+(`client/assets/fonts`, catalog in `client/lib/app/yappa_fonts.dart`). The
+installed-system-font picker from the same day was removed because listing
+and previewing hundreds of system fonts was slow. The interface font is local
+device state (`yappa_interface_font`, display fonts excluded; old Serif and
+Monospace choices migrate to Lora and JetBrains Mono). Each member's name font
+and message font are shared/server state, per server: `users.name_font` and
+`users.message_font` (schema 13), set through `PATCH /api/users/me`
+(`nameFont`, `messageFont`, validated against `server/src/profile-fonts.js`),
+serialized on every user/member payload and propagated by the existing
+`presence:update` broadcast. Their name in chat and the member list and their
+message text use that font for every reader, overriding the reader's
+interface font. A client test keeps the client and server id lists equal.
+Schema 13 is not yet deployed to Unraid; until it is, choosing a font reports
+that the server needs a newer backend.
 
 Pretests are now published by pushing a `v*-dev.*` tag after the manual Linux
 and Windows build workflows succeed on that commit; see
