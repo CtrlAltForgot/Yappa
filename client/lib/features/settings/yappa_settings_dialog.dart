@@ -1,26 +1,83 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../data/audio_preferences.dart';
+import '../../data/system_fonts.dart';
 import '../../data/video_preferences.dart';
+import '../updates/app_update_controller.dart';
+
+/// The pages of App Settings, in sidebar order.
+enum YappaSettingsPage {
+  appearance(
+    label: 'Appearance',
+    hint: 'Accent color and font',
+    icon: Icons.palette_outlined,
+    description: 'Pick a color and font for Yappa. Changes apply right away.',
+  ),
+  audio(
+    label: 'Voice & audio',
+    hint: 'Mic, speakers, push to talk',
+    icon: Icons.mic_none_rounded,
+    description:
+        'Choose your devices, how your voice is sent, and how sensitive your microphone is.',
+  ),
+  video(
+    label: 'Screen share',
+    hint: 'Quality and capture',
+    icon: Icons.screen_share_outlined,
+    description: 'Control how your screen looks to others when you share it.',
+  ),
+  updates(
+    label: 'Updates',
+    hint: 'Automatic updates',
+    icon: Icons.system_update_alt_rounded,
+    description: 'Keep Yappa up to date without hunting for downloads.',
+  ),
+  about(
+    label: 'About',
+    hint: 'Version and what’s new',
+    icon: Icons.info_outline_rounded,
+    description: 'Your Yappa version and the latest release notes.',
+  );
+
+  final String label;
+  final String hint;
+  final IconData icon;
+  final String description;
+
+  const YappaSettingsPage({
+    required this.label,
+    required this.hint,
+    required this.icon,
+    required this.description,
+  });
+}
+
+/// Remembers the last page so reopening settings returns to it.
+YappaSettingsPage _lastSettingsPage = YappaSettingsPage.appearance;
 
 Future<void> showYappaSettingsDialog({
   required BuildContext context,
   required AppState appState,
   required VoidCallback onThemeChanged,
+  YappaSettingsPage? initialPage,
 }) async {
-  int selectedTab = 0;
   await YappaAudioPreferences.load();
   await YappaVideoPreferences.load();
 
   if (!context.mounted) return;
+
+  var selected = initialPage ?? _lastSettingsPage;
 
   await showDialog<void>(
     context: context,
@@ -33,255 +90,35 @@ Future<void> showYappaSettingsDialog({
             onThemeChanged();
           }
 
-          return Dialog(
-            insetPadding: const EdgeInsets.all(24),
-            backgroundColor: Colors.transparent,
-            child: Container(
-              width: 1100,
-              height: 720,
-              decoration: BoxDecoration(
-                color: NewChatColors.panel,
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: NewChatColors.outline),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x66000000),
-                    blurRadius: 40,
-                    offset: Offset(0, 18),
-                  ),
-                ],
+          void select(YappaSettingsPage page) {
+            _lastSettingsPage = page;
+            setDialogState(() => selected = page);
+          }
+
+          return YappaSettingsPanel(
+            selected: selected,
+            onSelect: select,
+            onClose: () => Navigator.of(dialogContext).pop(),
+            pageBuilder: (page) => switch (page) {
+              YappaSettingsPage.appearance => YappaAppearanceSettings(
+                onChanged: refreshAll,
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Row(
-                children: [
-                  Container(
-                    width: 248,
-                    decoration: BoxDecoration(
-                      color: NewChatColors.panelAlt,
-                      border: Border(
-                        right: BorderSide(color: NewChatColors.outline),
-                      ),
-                    ),
-                    child: SafeArea(
-                      top: false,
-                      bottom: false,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              decoration: BoxDecoration(
-                                color: NewChatColors.surface,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: NewChatColors.outline,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 34,
-                                    height: 34,
-                                    decoration: BoxDecoration(
-                                      color: NewChatColors.panelAlt,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: NewChatColors.outline,
-                                      ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: const Icon(
-                                      Icons.settings_rounded,
-                                      size: 18,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'App Settings',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w900,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Customize Yappa',
-                                          style: TextStyle(
-                                            color: NewChatColors.textMuted,
-                                            fontSize: 11,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 22),
-                            Expanded(
-                              child: ListView(
-                                padding: EdgeInsets.zero,
-                                children: [
-                                  _SettingsSidebarSection(
-                                    title: 'Personalization',
-                                    children: [
-                                      _SettingsSidebarItem(
-                                        label: 'Appearance',
-                                        icon: Icons.palette_outlined,
-                                        selected: selectedTab == 0,
-                                        onTap: () {
-                                          setDialogState(() {
-                                            selectedTab = 0;
-                                          });
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 18),
-                                  _SettingsSidebarSection(
-                                    title: 'Devices',
-                                    children: [
-                                      _SettingsSidebarItem(
-                                        label: 'Audio',
-                                        icon: Icons.mic_none_rounded,
-                                        selected: selectedTab == 1,
-                                        onTap: () {
-                                          setDialogState(() {
-                                            selectedTab = 1;
-                                          });
-                                        },
-                                      ),
-                                      _SettingsSidebarItem(
-                                        label: 'Video',
-                                        icon: Icons.videocam_outlined,
-                                        selected: selectedTab == 2,
-                                        onTap: () {
-                                          setDialogState(() {
-                                            selectedTab = 2;
-                                          });
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 18),
-                                  _SettingsSidebarSection(
-                                    title: 'Extensions',
-                                    children: [
-                                      _SettingsSidebarItem(
-                                        label: 'Plugins',
-                                        icon: Icons.extension_outlined,
-                                        selected: selectedTab == 3,
-                                        onTap: () {
-                                          setDialogState(() {
-                                            selectedTab = 3;
-                                          });
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 18),
-                                  _SettingsSidebarSection(
-                                    title: 'About',
-                                    children: [
-                                      _SettingsSidebarItem(
-                                        label: 'Info',
-                                        icon: Icons.info_outline_rounded,
-                                        selected: selectedTab == 4,
-                                        onTap: () {
-                                          setDialogState(() {
-                                            selectedTab = 4;
-                                          });
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(28, 22, 22, 18),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  _settingsTabLabel(selectedTab),
-                                  style: TextStyle(
-                                    color: NewChatColors.textMuted,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Close',
-                                onPressed: () =>
-                                    Navigator.of(dialogContext).pop(),
-                                icon: const Icon(Icons.close_rounded),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Expanded(
-                            child: switch (selectedTab) {
-                              0 => _AppearanceSettingsTab(
-                                onChanged: refreshAll,
-                              ),
-                              1 => _AudioSettingsTab(
-                                appState: appState,
-                                onChanged: refreshAll,
-                              ),
-                              2 =>
-                                Platform.isLinux
-                                    ? const _VideoSettingsTab()
-                                    : const _SettingsPlaceholderTab(
-                                        title: 'Video settings',
-                                        description:
-                                            'Later this is where Yappa will expose cameras, screen share quality, capture sources, and device preview controls.',
-                                        icon: Icons.videocam_rounded,
-                                      ),
-                              3 => const _SettingsPlaceholderTab(
-                                title: 'Plugins and themes',
-                                description:
-                                    'Later this is where custom plugins, theme packs, and extension management will live.',
-                                icon: Icons.extension_rounded,
-                              ),
-                              _ => const _InfoSettingsTab(),
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(),
-                              child: const Text('Close'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+              YappaSettingsPage.audio => _AudioSettingsTab(
+                appState: appState,
+                onChanged: refreshAll,
               ),
-            ),
+              YappaSettingsPage.video =>
+                Platform.isLinux
+                    ? const _VideoSettingsTab()
+                    : const _SettingsPlaceholderTab(
+                        title: 'More screen share options are coming',
+                        description:
+                            'Screen sharing on this platform uses the best available quality automatically.',
+                        icon: Icons.screen_share_rounded,
+                      ),
+              YappaSettingsPage.updates => const YappaUpdateSettings(),
+              YappaSettingsPage.about => const _InfoSettingsTab(),
+            },
           );
         },
       );
@@ -289,96 +126,264 @@ Future<void> showYappaSettingsDialog({
   );
 }
 
-String _settingsTabLabel(int index) {
-  switch (index) {
-    case 0:
-      return 'Appearance';
-    case 1:
-      return 'Audio';
-    case 2:
-      return 'Video';
-    case 3:
-      return 'Plugins';
-    default:
-      return 'Info';
-  }
-}
+/// The App Settings frame: a sidebar of pages and the selected page.
+class YappaSettingsPanel extends StatelessWidget {
+  final YappaSettingsPage selected;
+  final ValueChanged<YappaSettingsPage> onSelect;
+  final VoidCallback onClose;
+  final Widget Function(YappaSettingsPage page) pageBuilder;
 
-class _SettingsSidebarSection extends StatelessWidget {
-  final String title;
-  final List<Widget> children;
-
-  const _SettingsSidebarSection({required this.title, required this.children});
+  const YappaSettingsPanel({
+    super.key,
+    required this.selected,
+    required this.onSelect,
+    required this.onClose,
+    required this.pageBuilder,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title.toUpperCase(),
-          style: TextStyle(
-            color: NewChatColors.textMuted,
-            fontSize: 12,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 0.7,
-          ),
+    final updates = AppUpdateScope.maybeOf(context);
+    final updateWaiting =
+        updates != null &&
+        (updates.stage == AppUpdateStage.available ||
+            updates.stage == AppUpdateStage.failed);
+
+    return Dialog(
+      insetPadding: const EdgeInsets.all(24),
+      backgroundColor: Colors.transparent,
+      child: Container(
+        width: 1100,
+        height: 720,
+        decoration: BoxDecoration(
+          color: NewChatColors.panel,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: NewChatColors.outline),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 40,
+              offset: Offset(0, 18),
+            ),
+          ],
         ),
-        const SizedBox(height: 8),
-        ...children,
-      ],
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          children: [
+            Container(
+              width: 244,
+              decoration: BoxDecoration(
+                color: NewChatColors.panelAlt,
+                border: Border(right: BorderSide(color: NewChatColors.outline)),
+              ),
+              padding: const EdgeInsets.fromLTRB(14, 22, 14, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.settings_rounded,
+                          size: 20,
+                          color: NewChatColors.accentGlow,
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            'App Settings',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        for (final page in YappaSettingsPage.values)
+                          _SettingsSidebarItem(
+                            key: ValueKey('settings-nav-${page.name}'),
+                            label: page.label,
+                            hint: page.hint,
+                            icon: page.icon,
+                            selected: page == selected,
+                            badge:
+                                page == YappaSettingsPage.updates &&
+                                updateWaiting,
+                            onTap: () => onSelect(page),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(30, 22, 18, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                selected.label,
+                                style: const TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                selected.description,
+                                style: TextStyle(
+                                  color: NewChatColors.textMuted,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close (Esc)',
+                          onPressed: onClose,
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: KeyedSubtree(
+                          key: ValueKey('settings-page-${selected.name}'),
+                          child: pageBuilder(selected),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
 class _SettingsSidebarItem extends StatelessWidget {
   final String label;
+  final String hint;
   final IconData icon;
   final bool selected;
+  final bool badge;
   final VoidCallback onTap;
 
   const _SettingsSidebarItem({
+    super.key,
     required this.label,
+    required this.hint,
     required this.icon,
     required this.selected,
     required this.onTap,
+    this.badge = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final background = selected ? const Color(0xFF1A212D) : Colors.transparent;
+    final background = selected ? NewChatColors.surface : Colors.transparent;
     final borderColor = selected ? NewChatColors.outline : Colors.transparent;
     final foreground = selected ? Colors.white : NewChatColors.textMuted;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
+      child: Material(
+        color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
+          mouseCursor: SystemMouseCursors.click,
+          borderRadius: BorderRadius.circular(14),
           hoverColor: const Color(0x0FFFFFFF),
           child: Ink(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
             decoration: BoxDecoration(
               color: background,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: borderColor),
             ),
             child: Row(
               children: [
-                Icon(icon, size: 18, color: foreground),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: foreground,
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                    ),
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? NewChatColors.accent.withValues(alpha: 0.55)
+                        : NewChatColors.surface,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: selected ? Colors.white : NewChatColors.textMuted,
                   ),
                 ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 14,
+                          fontWeight: selected
+                              ? FontWeight.w800
+                              : FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        hint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: NewChatColors.textMuted,
+                          fontSize: 11.5,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (badge)
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: NewChatColors.success,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -388,19 +393,43 @@ class _SettingsSidebarItem extends StatelessWidget {
   }
 }
 
-class _AppearanceSettingsTab extends StatefulWidget {
-  final VoidCallback onChanged;
+// ---------------------------------------------------------------------------
+// Appearance
 
-  const _AppearanceSettingsTab({required this.onChanged});
+class _AccentPresetInfo {
+  final YappaAccentPreset preset;
+  final String label;
+  final Color color;
 
-  @override
-  State<_AppearanceSettingsTab> createState() => _AppearanceSettingsTabState();
+  const _AccentPresetInfo(this.preset, this.label, this.color);
 }
 
-class _AppearanceSettingsTabState extends State<_AppearanceSettingsTab> {
-  late double _hue;
-  late double _saturation;
-  late double _lightness;
+const List<_AccentPresetInfo> _accentPresets = [
+  _AccentPresetInfo(YappaAccentPreset.crimson, 'Crimson', Color(0xFFDA5368)),
+  _AccentPresetInfo(YappaAccentPreset.violet, 'Violet', Color(0xFFB07DFF)),
+  _AccentPresetInfo(YappaAccentPreset.ocean, 'Ocean', Color(0xFF54C7EC)),
+  _AccentPresetInfo(YappaAccentPreset.emerald, 'Emerald', Color(0xFF55D28E)),
+  _AccentPresetInfo(YappaAccentPreset.amber, 'Amber', Color(0xFFFFB347)),
+];
+
+/// Accent color and font, laid out to fit the settings page without
+/// scrolling at the dialog's normal size.
+class YappaAppearanceSettings extends StatefulWidget {
+  final VoidCallback onChanged;
+
+  const YappaAppearanceSettings({super.key, required this.onChanged});
+
+  @override
+  State<YappaAppearanceSettings> createState() =>
+      _YappaAppearanceSettingsState();
+}
+
+class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
+  late HSVColor _hsv;
+  final TextEditingController _hexController = TextEditingController();
+  final FocusNode _hexFocus = FocusNode();
+  Timer? _commitTimer;
+  DateTime _lastCommit = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -408,47 +437,75 @@ class _AppearanceSettingsTabState extends State<_AppearanceSettingsTab> {
     _loadFromTheme();
   }
 
-  void _loadFromTheme() {
-    final sourceColor = YappaAppearance.accentPreset == YappaAccentPreset.custom
-        ? YappaAppearance.customAccentGlow
-        : NewChatColors.accentGlow;
-    final hsl = HSLColor.fromColor(sourceColor);
-    _hue = hsl.hue;
-    _saturation = hsl.saturation;
-    _lightness = hsl.lightness;
+  @override
+  void dispose() {
+    _commitTimer?.cancel();
+    _hexController.dispose();
+    _hexFocus.dispose();
+    super.dispose();
   }
 
-  Future<void> _setAccent(YappaAccentPreset preset) async {
+  void _loadFromTheme() {
+    final source = YappaAppearance.accentPreset == YappaAccentPreset.custom
+        ? YappaAppearance.customAccentGlow
+        : NewChatColors.accentGlow;
+    _hsv = HSVColor.fromColor(source);
+    _syncHex();
+  }
+
+  void _syncHex() {
+    if (_hexFocus.hasFocus) return;
+    _hexController.text = YappaAppearance.colorToRgbHex(_hsv.toColor());
+  }
+
+  Future<void> _setPreset(YappaAccentPreset preset) async {
+    _commitTimer?.cancel();
     await YappaAppearance.setAccentPreset(preset);
     if (!mounted) return;
     setState(_loadFromTheme);
     widget.onChanged();
   }
 
-  Future<void> _updateCustomColor({
-    double? hue,
-    double? saturation,
-    double? lightness,
-  }) async {
-    _hue = hue ?? _hue;
-    _saturation = saturation ?? _saturation;
-    _lightness = lightness ?? _lightness;
+  /// Updates the picker immediately and applies the accent to the app at
+  /// most every ~100 ms while dragging, then once more when [finished].
+  void _pick(HSVColor next, {bool finished = false}) {
+    setState(() {
+      _hsv = next;
+      _syncHex();
+    });
+    _commitTimer?.cancel();
+    final now = DateTime.now();
+    if (finished || now.difference(_lastCommit).inMilliseconds >= 100) {
+      unawaited(_commit());
+    } else {
+      _commitTimer = Timer(const Duration(milliseconds: 100), _commit);
+    }
+  }
 
-    final color = HSLColor.fromAHSL(
-      1,
-      _hue,
-      _saturation.clamp(0.0, 1.0),
-      _lightness.clamp(0.0, 1.0),
-    ).toColor();
-
-    await YappaAppearance.setCustomAccentColor(color);
+  Future<void> _commit() async {
+    _lastCommit = DateTime.now();
+    await YappaAppearance.setCustomAccentColor(_hsv.toColor());
     if (!mounted) return;
-    setState(() {});
     widget.onChanged();
   }
 
-  Future<void> _setFont(YappaFontPreset preset) async {
-    await YappaAppearance.setFontPreset(preset);
+  void _submitHex(String text) {
+    final parsed = YappaAppearance.parseColorHex(text);
+    if (parsed == null) {
+      setState(() {});
+      return;
+    }
+    _pick(HSVColor.fromColor(parsed), finished: true);
+  }
+
+  Future<void> _chooseFont() async {
+    final choice = await showYappaFontPicker(context);
+    if (choice == null) return;
+    if (choice.family != null) {
+      await YappaAppearance.setFontFamily(choice.family);
+    } else {
+      await YappaAppearance.setFontPreset(choice.preset!);
+    }
     if (!mounted) return;
     setState(() {});
     widget.onChanged();
@@ -456,174 +513,1148 @@ class _AppearanceSettingsTabState extends State<_AppearanceSettingsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final isCustom = YappaAppearance.accentPreset == YappaAccentPreset.custom;
-    final customColor = HSLColor.fromAHSL(
-      1,
-      _hue,
-      _saturation.clamp(0.0, 1.0),
-      _lightness.clamp(0.0, 1.0),
-    ).toColor();
-
-    return ListView(
-      children: [
-        Text('Appearance', style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 10),
-        Text(
-          'Customize the core Yappa look. These settings persist on this machine.',
-          style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
-        ),
-        const SizedBox(height: 24),
-        const Text(
-          'Accent color',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-        ),
-        const SizedBox(height: 14),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide =
+            constraints.maxWidth >= 700 && constraints.maxHeight >= 470;
+        final accent = _buildAccentCard();
+        final font = _buildFontCard();
+        if (wide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _AccentChoiceChip(
-                label: 'Crimson',
-                color: const Color(0xFFDA5368),
-                selected:
-                    YappaAppearance.accentPreset == YappaAccentPreset.crimson,
-                onTap: () => _setAccent(YappaAccentPreset.crimson),
-              ),
-              const SizedBox(width: 12),
-              _AccentChoiceChip(
-                label: 'Violet',
-                color: const Color(0xFFB07DFF),
-                selected:
-                    YappaAppearance.accentPreset == YappaAccentPreset.violet,
-                onTap: () => _setAccent(YappaAccentPreset.violet),
-              ),
-              const SizedBox(width: 12),
-              _AccentChoiceChip(
-                label: 'Ocean',
-                color: const Color(0xFF54C7EC),
-                selected:
-                    YappaAppearance.accentPreset == YappaAccentPreset.ocean,
-                onTap: () => _setAccent(YappaAccentPreset.ocean),
-              ),
-              const SizedBox(width: 12),
-              _AccentChoiceChip(
-                label: 'Emerald',
-                color: const Color(0xFF55D28E),
-                selected:
-                    YappaAppearance.accentPreset == YappaAccentPreset.emerald,
-                onTap: () => _setAccent(YappaAccentPreset.emerald),
-              ),
-              const SizedBox(width: 12),
-              _AccentChoiceChip(
-                label: 'Amber',
-                color: const Color(0xFFFFB347),
-                selected:
-                    YappaAppearance.accentPreset == YappaAccentPreset.amber,
-                onTap: () => _setAccent(YappaAccentPreset.amber),
-              ),
-              const SizedBox(width: 12),
-              _AccentChoiceChip(
+              Expanded(flex: 13, child: accent),
+              const SizedBox(width: 16),
+              Expanded(flex: 10, child: font),
+            ],
+          );
+        }
+        return SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [accent, const SizedBox(height: 16), font],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAccentCard() {
+    final isCustom = YappaAppearance.accentPreset == YappaAccentPreset.custom;
+    final picked = _hsv.toColor();
+    final shades = YappaAppearance.accentShades(picked);
+    final hexValid = YappaAppearance.parseColorHex(_hexController.text) != null;
+
+    return _SettingsCard(
+      title: 'Accent color',
+      subtitle: 'Choose a preset or pick any color on the wheel.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final info in _accentPresets)
+                _AccentSwatch(
+                  key: ValueKey('accent-${info.preset.name}'),
+                  label: info.label,
+                  color: info.color,
+                  selected: YappaAppearance.accentPreset == info.preset,
+                  onTap: () => _setPreset(info.preset),
+                ),
+              _AccentSwatch(
+                key: const ValueKey('accent-custom'),
                 label: 'Custom',
-                color: customColor,
+                color: YappaAppearance.customAccentGlow,
                 selected: isCustom,
-                onTap: () => _setAccent(YappaAccentPreset.custom),
+                rainbow: true,
+                onTap: () => _setPreset(YappaAccentPreset.custom),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              YappaColorWheel(
+                key: const ValueKey('accent-color-wheel'),
+                color: _hsv,
+                size: 228,
+                onChanged: (next) => _pick(next),
+                onChangeEnd: (next) => _pick(next, finished: true),
+              ),
+              const SizedBox(width: 20),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _FieldLabel('Brightness'),
+                    const SizedBox(height: 8),
+                    _GradientSlider(
+                      key: const ValueKey('accent-brightness'),
+                      value: _hsv.value,
+                      colors: [Colors.black, _hsv.withValue(1).toColor()],
+                      onChanged: (v) => _pick(_hsv.withValue(v)),
+                      onChangeEnd: (v) =>
+                          _pick(_hsv.withValue(v), finished: true),
+                    ),
+                    const SizedBox(height: 16),
+                    const _FieldLabel('Hex code'),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 44,
+                      child: TextField(
+                        key: const ValueKey('accent-hex'),
+                        controller: _hexController,
+                        focusNode: _hexFocus,
+                        maxLength: 7,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(
+                            RegExp(r'[#0-9a-fA-F]'),
+                          ),
+                        ],
+                        decoration: InputDecoration(
+                          counterText: '',
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          prefixIcon: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: picked,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: NewChatColors.outline,
+                                ),
+                              ),
+                            ),
+                          ),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 40,
+                          ),
+                          errorText: hexValid ? null : '',
+                          errorStyle: const TextStyle(height: 0, fontSize: 0),
+                        ),
+                        onChanged: (text) {
+                          final parsed = YappaAppearance.parseColorHex(text);
+                          if (parsed != null &&
+                              text.replaceFirst('#', '').length == 6) {
+                            _pick(HSVColor.fromColor(parsed), finished: true);
+                          } else {
+                            setState(() {});
+                          }
+                        },
+                        onSubmitted: _submitHex,
+                        onTapOutside: (_) {
+                          _hexFocus.unfocus();
+                          setState(_syncHex);
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const _FieldLabel('Shades Yappa uses'),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        _ShadeChip(color: shades.accent, label: 'Buttons'),
+                        const SizedBox(width: 8),
+                        _ShadeChip(color: shades.accentSoft, label: 'Hover'),
+                        const SizedBox(width: 8),
+                        _ShadeChip(color: shades.accentGlow, label: 'Glow'),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFontCard() {
+    final family = YappaAppearance.currentFontFamily;
+    return _SettingsCard(
+      title: 'Font',
+      subtitle: 'Use any font installed on this computer.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Material(
+            color: NewChatColors.panelAlt,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              key: const ValueKey('font-picker-button'),
+              borderRadius: BorderRadius.circular(14),
+              onTap: _chooseFont,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: NewChatColors.outline),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.text_fields_rounded,
+                      size: 20,
+                      color: NewChatColors.textMuted,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        YappaAppearance.currentFontLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: family,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.unfold_more_rounded,
+                      color: NewChatColors.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          const _FieldLabel('Preview'),
+          const SizedBox(height: 8),
+          const _AppearancePreview(),
+        ],
+      ),
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  final String text;
+
+  const _FieldLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: TextStyle(
+        color: NewChatColors.textMuted,
+        fontSize: 12,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+      ),
+    );
+  }
+}
+
+class _AccentSwatch extends StatelessWidget {
+  final String label;
+  final Color color;
+  final bool selected;
+  final bool rainbow;
+  final VoidCallback onTap;
+
+  const _AccentSwatch({
+    super.key,
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+    this.rainbow = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: '$label accent',
+        child: GestureDetector(
+          onTap: onTap,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: 40,
+              height: 40,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? Colors.white : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: rainbow ? null : color,
+                  gradient: rainbow
+                      ? const SweepGradient(
+                          colors: [
+                            Color(0xFFFF4D4D),
+                            Color(0xFFFFD84D),
+                            Color(0xFF4DFF88),
+                            Color(0xFF4DD2FF),
+                            Color(0xFF8C4DFF),
+                            Color(0xFFFF4DD2),
+                            Color(0xFFFF4D4D),
+                          ],
+                        )
+                      : null,
+                ),
+                alignment: Alignment.center,
+                child: rainbow
+                    ? Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.5),
+                        ),
+                      )
+                    : selected
+                    ? const Icon(
+                        Icons.check_rounded,
+                        size: 18,
+                        color: Colors.white,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShadeChip extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _ShadeChip({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(
+        children: [
+          Container(
+            height: 22,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: NewChatColors.outline),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: TextStyle(color: NewChatColors.textMuted, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppearancePreview extends StatelessWidget {
+  const _AppearancePreview();
+
+  @override
+  Widget build(BuildContext context) {
+    final family = YappaAppearance.currentFontFamily;
+    final base = TextStyle(fontFamily: family);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: NewChatColors.background,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: NewChatColors.outline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                radius: 17,
+                backgroundColor: NewChatColors.accentSoft,
+                child: Text(
+                  'Y',
+                  style: base.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Yappa',
+                      style: base.copyWith(
+                        color: NewChatColors.accentGlow,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'The quick brown fox jumps over the lazy dog. 0123456789',
+                      style: base.copyWith(height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              FilledButton(
+                onPressed: () {},
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                ),
+                child: Text('Send', style: base),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: NewChatColors.accentGlow),
+                ),
+                child: Text(
+                  '# general',
+                  style: base.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A hue and saturation disc. Angle is hue (red at the right, clockwise) and
+/// distance from the center is saturation. The disc is always drawn at full
+/// brightness so it stays easy to read; the marker shows the actual color.
+class YappaColorWheel extends StatelessWidget {
+  final HSVColor color;
+  final double size;
+  final ValueChanged<HSVColor> onChanged;
+  final ValueChanged<HSVColor>? onChangeEnd;
+
+  const YappaColorWheel({
+    super.key,
+    required this.color,
+    required this.onChanged,
+    this.onChangeEnd,
+    this.size = 200,
+  });
+
+  /// The color at [position] inside a wheel of [size], keeping [current]'s
+  /// brightness. Points outside the disc clamp to its edge.
+  static HSVColor colorAt(Offset position, double size, HSVColor current) {
+    final radius = size / 2;
+    final dx = position.dx - radius;
+    final dy = position.dy - radius;
+    final distance = math.sqrt(dx * dx + dy * dy);
+    var hue = math.atan2(dy, dx) * 180 / math.pi;
+    if (hue < 0) hue += 360;
+    final saturation = (distance / radius).clamp(0.0, 1.0);
+    return HSVColor.fromAHSV(1, hue % 360, saturation, current.value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    HSVColor at(Offset local) => colorAt(local, size, color);
+
+    return Semantics(
+      label: 'Color wheel',
+      value: YappaAppearance.colorToRgbHex(color.toColor()),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.precise,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanDown: (d) => onChanged(at(d.localPosition)),
+          onPanUpdate: (d) => onChanged(at(d.localPosition)),
+          onPanEnd: (_) => onChangeEnd?.call(color),
+          onTapUp: (d) => onChangeEnd?.call(at(d.localPosition)),
+          child: SizedBox.square(
+            dimension: size,
+            child: CustomPaint(painter: _ColorWheelPainter(color)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorWheelPainter extends CustomPainter {
+  final HSVColor color;
+
+  _ColorWheelPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..shader = SweepGradient(
+          colors: [
+            for (var h = 0; h <= 360; h += 30)
+              HSVColor.fromAHSV(1, h % 360, 1, 1).toColor(),
+          ],
+        ).createShader(rect),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Colors.white, Color(0x00FFFFFF)],
+        ).createShader(rect),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = NewChatColors.outline,
+    );
+
+    final angle = color.hue * math.pi / 180;
+    final marker =
+        center +
+        Offset(math.cos(angle), math.sin(angle)) * (color.saturation * radius);
+    canvas.drawCircle(marker, 10, Paint()..color = color.toColor());
+    canvas.drawCircle(
+      marker,
+      10,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = Colors.white,
+    );
+    canvas.drawCircle(
+      marker,
+      11.5,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = const Color(0x66000000),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ColorWheelPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// A horizontal 0..1 slider drawn over a color gradient.
+class _GradientSlider extends StatelessWidget {
+  final double value;
+  final List<Color> colors;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
+
+  const _GradientSlider({
+    super.key,
+    required this.value,
+    required this.colors,
+    required this.onChanged,
+    this.onChangeEnd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        double at(Offset local) => (local.dx / width).clamp(0.0, 1.0);
+        final thumbLeft = (value.clamp(0.0, 1.0) * width - 11).clamp(
+          -11.0,
+          width - 11,
+        );
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragDown: (d) => onChanged(at(d.localPosition)),
+            onHorizontalDragUpdate: (d) => onChanged(at(d.localPosition)),
+            onHorizontalDragEnd: (_) => onChangeEnd?.call(value),
+            onTapUp: (d) => onChangeEnd?.call(at(d.localPosition)),
+            child: SizedBox(
+              height: 26,
+              child: Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.centerLeft,
+                children: [
+                  Container(
+                    height: 14,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      gradient: LinearGradient(colors: colors),
+                      border: Border.all(color: NewChatColors.outline),
+                    ),
+                  ),
+                  Positioned(
+                    left: thumbLeft,
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color.lerp(
+                          colors.first,
+                          colors.last,
+                          value.clamp(0.0, 1.0),
+                        ),
+                        border: Border.all(color: Colors.white, width: 3),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x66000000), blurRadius: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// What the font picker returned: an installed [family], or a built-in
+/// [preset].
+class YappaFontChoice {
+  final String? family;
+  final YappaFontPreset? preset;
+
+  const YappaFontChoice.family(String this.family) : preset = null;
+  const YappaFontChoice.preset(YappaFontPreset this.preset) : family = null;
+}
+
+/// A searchable list of the fonts installed on this computer, each shown in
+/// its own typeface.
+Future<YappaFontChoice?> showYappaFontPicker(
+  BuildContext context, {
+  Future<List<String>> Function()? loadFamilies,
+}) {
+  return showDialog<YappaFontChoice>(
+    context: context,
+    builder: (context) => _FontPickerDialog(
+      loadFamilies: loadFamilies ?? SystemFonts.installedFamilies,
+    ),
+  );
+}
+
+class _FontPickerDialog extends StatefulWidget {
+  final Future<List<String>> Function() loadFamilies;
+
+  const _FontPickerDialog({required this.loadFamilies});
+
+  @override
+  State<_FontPickerDialog> createState() => _FontPickerDialogState();
+}
+
+class _FontPickerDialogState extends State<_FontPickerDialog> {
+  late final Future<List<String>> _families = widget.loadFamilies();
+  String _query = '';
+
+  static const _builtIns = [
+    (YappaFontPreset.system, 'Default', null),
+    (YappaFontPreset.serif, 'Serif', 'serif'),
+    (YappaFontPreset.monospace, 'Monospace', 'monospace'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final currentFamily = YappaAppearance.fontFamily;
+    final query = _query.trim().toLowerCase();
+
+    return Dialog(
+      backgroundColor: NewChatColors.panel,
+      insetPadding: const EdgeInsets.all(32),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: NewChatColors.outline),
+      ),
+      child: SizedBox(
+        width: 460,
+        height: 560,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Choose a font',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('font-search'),
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'Search fonts',
+                  prefixIcon: Icon(Icons.search_rounded),
+                  isDense: true,
+                ),
+                onChanged: (value) => setState(() => _query = value),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: FutureBuilder<List<String>>(
+                  future: _families,
+                  builder: (context, snapshot) {
+                    final loading =
+                        snapshot.connectionState != ConnectionState.done;
+                    final installed = (snapshot.data ?? const <String>[])
+                        .where((f) => f.toLowerCase().contains(query))
+                        .toList();
+                    final builtIns = _builtIns
+                        .where((b) => b.$2.toLowerCase().contains(query))
+                        .toList();
+
+                    final rows = <Widget>[
+                      if (builtIns.isNotEmpty) const _FontSection('Built in'),
+                      for (final b in builtIns)
+                        _FontRow(
+                          name: b.$2,
+                          family: b.$3,
+                          selected:
+                              currentFamily == null &&
+                              YappaAppearance.fontPreset == b.$1,
+                          onTap: () => Navigator.of(
+                            context,
+                          ).pop(YappaFontChoice.preset(b.$1)),
+                        ),
+                      const _FontSection('Installed on this computer'),
+                    ];
+
+                    return ListView.builder(
+                      itemCount:
+                          rows.length +
+                          (loading || installed.isEmpty ? 1 : installed.length),
+                      itemBuilder: (context, index) {
+                        if (index < rows.length) return rows[index];
+                        if (loading) {
+                          return const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        if (installed.isEmpty) {
+                          return Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Text(
+                              query.isEmpty
+                                  ? 'Yappa couldn’t list the fonts on this computer.'
+                                  : 'No installed fonts match “$_query”.',
+                              style: TextStyle(color: NewChatColors.textMuted),
+                            ),
+                          );
+                        }
+                        final family = installed[index - rows.length];
+                        return _FontRow(
+                          name: family,
+                          family: family,
+                          selected:
+                              currentFamily?.toLowerCase() ==
+                              family.toLowerCase(),
+                          onTap: () => Navigator.of(
+                            context,
+                          ).pop(YappaFontChoice.family(family)),
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ],
           ),
         ),
-        if (isCustom) ...[
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: NewChatColors.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: NewChatColors.outline),
+      ),
+    );
+  }
+}
+
+class _FontSection extends StatelessWidget {
+  final String title;
+
+  const _FontSection(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+      child: Text(
+        title.toUpperCase(),
+        style: TextStyle(
+          color: NewChatColors.textMuted,
+          fontSize: 11,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.7,
+        ),
+      ),
+    );
+  }
+}
+
+class _FontRow extends StatelessWidget {
+  final String name;
+  final String? family;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FontRow({
+    required this.name,
+    required this.family,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? NewChatColors.surface : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontFamily: family, fontSize: 15),
+                ),
+              ),
+              if (selected)
+                Icon(
+                  Icons.check_rounded,
+                  size: 18,
+                  color: NewChatColors.accentGlow,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+
+/// The Updates page: automatic update opt-in, current version and a manual
+/// check. Reads the app's updater from [AppUpdateScope].
+class YappaUpdateSettings extends StatelessWidget {
+  const YappaUpdateSettings({super.key});
+
+  static final Uri releasesPage = Uri.parse(
+    'https://github.com/CtrlAltForgot/Yappa/releases',
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final updates = AppUpdateScope.maybeOf(context);
+    final canUpdate = updates?.canUpdate ?? false;
+
+    return ListView(
+      children: [
+        _SettingsCard(
+          title: 'Automatic updates',
+          child: SwitchListTile.adaptive(
+            key: const ValueKey('auto-update-switch'),
+            value: updates?.autoInstall ?? false,
+            onChanged: updates == null || !canUpdate
+                ? null
+                : (value) => updates.setAutoInstall(value),
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Install updates automatically',
+              style: TextStyle(fontWeight: FontWeight.w700),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Custom accent',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: customColor,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: NewChatColors.outline),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Text(
-                        'Drag the sliders to make your own accent. Yappa auto-generates the darker action shades from this color.',
-                        style: TextStyle(
-                          color: NewChatColors.textMuted,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                _LabeledSliderRow(
-                  label: 'Hue',
-                  value: _hue,
-                  min: 0,
-                  max: 360,
-                  onChanged: (value) => _updateCustomColor(hue: value),
-                ),
-                _LabeledSliderRow(
-                  label: 'Saturation',
-                  value: _saturation,
-                  min: 0,
-                  max: 1,
-                  onChanged: (value) => _updateCustomColor(saturation: value),
-                ),
-                _LabeledSliderRow(
-                  label: 'Lightness',
-                  value: _lightness,
-                  min: 0,
-                  max: 1,
-                  onChanged: (value) => _updateCustomColor(lightness: value),
-                ),
-              ],
+            subtitle: Text(
+              'When a new version is out, Yappa downloads it, checks it, and '
+              'restarts to finish. It waits until you leave a voice call.',
+              style: TextStyle(color: NewChatColors.textMuted, height: 1.35),
             ),
           ),
-        ],
-        const SizedBox(height: 28),
-        const Text(
-          'Font style',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
         ),
+        const SizedBox(height: 16),
+        _SettingsCard(
+          title: 'This version',
+          child: _UpdateStatus(updates: updates),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Yappa is in early testing. Updates come from the test releases '
+          'published on GitHub and are checked against their published '
+          'checksum before installing.',
+          style: TextStyle(
+            color: NewChatColors.textMuted,
+            fontSize: 12,
+            height: 1.45,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _UpdateStatus extends StatelessWidget {
+  final AppUpdateController? updates;
+
+  const _UpdateStatus({required this.updates});
+
+  @override
+  Widget build(BuildContext context) {
+    final updates = this.updates;
+    if (updates == null || !updates.platformSupported) {
+      return _statusRow(
+        icon: Icons.info_outline_rounded,
+        color: NewChatColors.textMuted,
+        title: 'Updates aren’t available here',
+        detail:
+            'Yappa can update itself on Linux and Windows. Get new versions '
+            'from the releases page.',
+        action: _releasesButton(),
+      );
+    }
+    if (!updates.started) {
+      return const LinearProgressIndicator();
+    }
+    final build = updates.build;
+    if (build == null) {
+      return _statusRow(
+        icon: Icons.construction_rounded,
+        color: NewChatColors.warning,
+        title: 'Development build',
+        detail:
+            'This copy of Yappa was built from source, so it can’t update '
+            'itself. Packaged releases from GitHub can.',
+        action: _releasesButton(),
+      );
+    }
+
+    final version = build.version.isNotEmpty
+        ? build.version
+        : build.commit.substring(0, 7);
+    final release = updates.release;
+    final checked = updates.lastCheckAt;
+    final checkedText = updates.checking
+        ? 'Checking…'
+        : checked == null
+        ? 'Not checked yet'
+        : updates.lastCheckFailed
+        ? 'Couldn’t reach GitHub ${_ago(checked)}'
+        : 'Checked ${_ago(checked)}';
+
+    final Widget status = switch (updates.stage) {
+      AppUpdateStage.available => _statusRow(
+        icon: Icons.new_releases_rounded,
+        color: NewChatColors.success,
+        title: 'A new version is ready',
+        detail: release?.tag ?? '',
+        action: FilledButton.icon(
+          key: const ValueKey('update-now'),
+          onPressed: updates.installNow,
+          icon: const Icon(Icons.download_rounded, size: 18),
+          label: const Text('Update now'),
+        ),
+      ),
+      AppUpdateStage.downloading => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _statusRow(
+            icon: Icons.downloading_rounded,
+            color: NewChatColors.info,
+            title: 'Downloading ${release?.tag ?? 'update'}',
+            detail: '${(updates.progress * 100).round()}%',
+          ),
+          const SizedBox(height: 10),
+          LinearProgressIndicator(value: updates.progress),
+        ],
+      ),
+      AppUpdateStage.installing => _statusRow(
+        icon: Icons.restart_alt_rounded,
+        color: NewChatColors.info,
+        title: 'Installing',
+        detail: 'Yappa will restart in a moment.',
+      ),
+      AppUpdateStage.failed => _statusRow(
+        icon: Icons.error_outline_rounded,
+        color: NewChatColors.warning,
+        title: 'The update didn’t install',
+        detail: updates.error ?? 'Try again, or download it manually.',
+        action: FilledButton(
+          onPressed: updates.installNow,
+          child: const Text('Try again'),
+        ),
+      ),
+      AppUpdateStage.hidden => _statusRow(
+        icon: Icons.check_circle_rounded,
+        color: NewChatColors.success,
+        title: 'You’re up to date',
+        detail: 'Running $version',
+      ),
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        status,
         const SizedBox(height: 14),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
+        Divider(height: 1, color: NewChatColors.outline),
+        const SizedBox(height: 10),
+        Row(
           children: [
-            _FontChoiceChip(
-              label: 'System',
-              selected: YappaAppearance.fontPreset == YappaFontPreset.system,
-              onTap: () => _setFont(YappaFontPreset.system),
+            Expanded(
+              child: Text(
+                'Version $version · $checkedText',
+                style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
+              ),
             ),
-            _FontChoiceChip(
-              label: 'Serif',
-              selected: YappaAppearance.fontPreset == YappaFontPreset.serif,
-              onTap: () => _setFont(YappaFontPreset.serif),
-            ),
-            _FontChoiceChip(
-              label: 'Monospace',
-              selected: YappaAppearance.fontPreset == YappaFontPreset.monospace,
-              onTap: () => _setFont(YappaFontPreset.monospace),
+            OutlinedButton.icon(
+              key: const ValueKey('check-for-updates'),
+              onPressed:
+                  updates.checking ||
+                      updates.stage == AppUpdateStage.downloading ||
+                      updates.stage == AppUpdateStage.installing
+                  ? null
+                  : updates.checkNowFromSettings,
+              icon: updates.checking
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Check now'),
             ),
           ],
         ),
+      ],
+    );
+  }
+
+  static String _ago(DateTime time) {
+    final diff = DateTime.now().difference(time);
+    if (diff.inSeconds < 45) return 'just now';
+    if (diff.inMinutes < 60) {
+      return '${diff.inMinutes.clamp(1, 59)} min ago';
+    }
+    if (diff.inHours < 24) return '${diff.inHours} h ago';
+    return '${diff.inDays} d ago';
+  }
+
+  static Widget _releasesButton() {
+    return OutlinedButton.icon(
+      onPressed: () => launchUrl(
+        YappaUpdateSettings.releasesPage,
+        mode: LaunchMode.externalApplication,
+      ),
+      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+      label: const Text('Releases'),
+    );
+  }
+
+  static Widget _statusRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String detail,
+    Widget? action,
+  }) {
+    return Row(
+      children: [
+        Icon(icon, color: color, size: 28),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              if (detail.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(detail, style: TextStyle(color: NewChatColors.textMuted)),
+              ],
+            ],
+          ),
+        ),
+        if (action != null) ...[const SizedBox(width: 12), action],
       ],
     );
   }
@@ -819,7 +1850,7 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
               backgroundColor: NewChatColors.panel,
               title: const Text('Set Push to Talk Key'),
               content: const Text(
-                'Press a keyboard key or mouse button for Push to Talk.\n\nThis stores the binding now. The actual live hotkey hook is being wired into the focused call UI.',
+                'Press a keyboard key or mouse button to use for push to talk.',
               ),
               actions: [
                 TextButton(
@@ -854,150 +1885,138 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
     final threshold = appState.micInputThreshold.clamp(0.0, 0.95);
     final automatic = YappaAudioPreferences.automaticSensitivity;
     final talking = appState.micCaptureActive && appState.micVoiceDetected;
-    final isVad =
-        YappaAudioPreferences.voiceInputMode ==
-        YappaVoiceInputMode.voiceActivityDetection;
     final isPtt =
         YappaAudioPreferences.voiceInputMode == YappaVoiceInputMode.pushToTalk;
 
     return ListView(
       children: [
-        Text('Audio', style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 10),
-        Text(
-          'Set your microphone up the way people expect: choose the device, watch live mic feedback at all times, and tune voice activity detection or Push to Talk.',
-          style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
-        ),
-        const SizedBox(height: 24),
         _SettingsCard(
           title: 'Devices',
-          subtitle:
-              'Input affects real live mic capture. Output is saved here now, but actual remote-audio sink routing still needs a later playback pass.',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (_loadingDevices)
                 const LinearProgressIndicator()
-              else ...[
-                DropdownButtonFormField<String?>(
-                  initialValue: _availableDeviceId(
-                    YappaAudioPreferences.preferredInputDeviceId,
-                    _inputDevices,
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('System default microphone'),
+              else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        isExpanded: true,
+                        initialValue: _availableDeviceId(
+                          YappaAudioPreferences.preferredInputDeviceId,
+                          _inputDevices,
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('System default microphone'),
+                          ),
+                          ...List.generate(_inputDevices.length, (index) {
+                            final device = _inputDevices[index];
+                            return DropdownMenuItem<String?>(
+                              value: device.deviceId,
+                              child: Text(
+                                _deviceLabel(device, index, 'Microphone'),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }),
+                        ],
+                        onChanged: (value) async {
+                          await _run(() async {
+                            await YappaAudioPreferences.setPreferredInputDeviceId(
+                              value,
+                            );
+                            await _restartMicMonitor();
+                          });
+                        },
+                        decoration: const InputDecoration(
+                          labelText: 'Microphone',
+                          prefixIcon: Icon(Icons.mic_rounded),
+                        ),
+                      ),
                     ),
-                    ...List.generate(_inputDevices.length, (index) {
-                      final device = _inputDevices[index];
-                      return DropdownMenuItem<String?>(
-                        value: device.deviceId,
-                        child: Text(_deviceLabel(device, index, 'Microphone')),
-                      );
-                    }),
-                  ],
-                  onChanged: (value) async {
-                    await _run(() async {
-                      await YappaAudioPreferences.setPreferredInputDeviceId(
-                        value,
-                      );
-                      await _restartMicMonitor();
-                    });
-                  },
-                  decoration: const InputDecoration(
-                    labelText: 'Input device',
-                    prefixIcon: Icon(Icons.mic_rounded),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String?>(
-                  initialValue: _availableDeviceId(
-                    YappaAudioPreferences.preferredOutputDeviceId,
-                    _outputDevices,
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('System default output'),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: DropdownButtonFormField<String?>(
+                        isExpanded: true,
+                        initialValue: _availableDeviceId(
+                          YappaAudioPreferences.preferredOutputDeviceId,
+                          _outputDevices,
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('System default output'),
+                          ),
+                          ...List.generate(_outputDevices.length, (index) {
+                            final device = _outputDevices[index];
+                            return DropdownMenuItem<String?>(
+                              value: device.deviceId,
+                              child: Text(
+                                _deviceLabel(device, index, 'Output'),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }),
+                        ],
+                        onChanged: (value) async {
+                          await _run(() async {
+                            await YappaAudioPreferences.setPreferredOutputDeviceId(
+                              value,
+                            );
+                          });
+                        },
+                        decoration: const InputDecoration(
+                          labelText: 'Speakers or headphones',
+                          prefixIcon: Icon(Icons.volume_up_rounded),
+                        ),
+                      ),
                     ),
-                    ...List.generate(_outputDevices.length, (index) {
-                      final device = _outputDevices[index];
-                      return DropdownMenuItem<String?>(
-                        value: device.deviceId,
-                        child: Text(_deviceLabel(device, index, 'Output')),
-                      );
-                    }),
                   ],
-                  onChanged: (value) async {
-                    await _run(() async {
-                      await YappaAudioPreferences.setPreferredOutputDeviceId(
-                        value,
-                      );
-                    });
-                  },
-                  decoration: const InputDecoration(
-                    labelText: 'Output device',
-                    prefixIcon: Icon(Icons.volume_up_rounded),
-                  ),
                 ),
-              ],
             ],
           ),
         ),
         const SizedBox(height: 18),
         _SettingsCard(
-          title: 'Voice transmission',
-          subtitle:
-              'Choose whether your voice is sent with Push to Talk, Always On, or Voice Activity Detection.',
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              ChoiceChip(
-                label: const Text('Push to Talk'),
-                selected: isPtt,
-                onSelected: (_) async {
-                  await _run(() async {
-                    await YappaAudioPreferences.setVoiceInputMode(
-                      YappaVoiceInputMode.pushToTalk,
-                    );
-                  });
-                },
+          title: 'How your voice is sent',
+          child: SegmentedButton<YappaVoiceInputMode>(
+            key: const ValueKey('voice-input-mode'),
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: YappaVoiceInputMode.voiceActivityDetection,
+                icon: Icon(Icons.graphic_eq_rounded, size: 18),
+                label: Text('When I talk'),
               ),
-              ChoiceChip(
-                label: const Text('Always On'),
-                selected:
-                    YappaAudioPreferences.voiceInputMode ==
-                    YappaVoiceInputMode.alwaysOn,
-                onSelected: (_) async {
-                  await _run(() async {
-                    await YappaAudioPreferences.setVoiceInputMode(
-                      YappaVoiceInputMode.alwaysOn,
-                    );
-                  });
-                },
+              ButtonSegment(
+                value: YappaVoiceInputMode.pushToTalk,
+                icon: Icon(Icons.keyboard_rounded, size: 18),
+                label: Text('Push to talk'),
               ),
-              ChoiceChip(
-                label: const Text('Voice Activity Detection'),
-                selected: isVad,
-                onSelected: (_) async {
-                  await _run(() async {
-                    await YappaAudioPreferences.setVoiceInputMode(
-                      YappaVoiceInputMode.voiceActivityDetection,
-                    );
-                  });
-                },
+              ButtonSegment(
+                value: YappaVoiceInputMode.alwaysOn,
+                icon: Icon(Icons.mic_rounded, size: 18),
+                label: Text('Always on'),
               ),
             ],
+            selected: {YappaAudioPreferences.voiceInputMode},
+            onSelectionChanged: (selection) async {
+              await _run(() async {
+                await YappaAudioPreferences.setVoiceInputMode(selection.first);
+              });
+            },
           ),
         ),
         if (isPtt) ...[
           const SizedBox(height: 18),
           _SettingsCard(
-            title: 'Push to Talk keybind',
+            title: 'Push to talk key',
             subtitle:
-                'Pick the button used for Push to Talk. This stores the binding now; the actual live hotkey hook is the next pass.',
+                'Hold this key or mouse button while Yappa is focused to talk.',
             child: Row(
               children: [
                 Expanded(
@@ -1141,7 +2160,8 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         const SizedBox(height: 18),
         _SettingsCard(
           title: 'Voice processing',
-          subtitle: 'Cleanup options for echo, noise, and automatic leveling.',
+          subtitle:
+              'Clean up echo and background noise, and keep your volume even.',
           child: Column(
             children: [
               SwitchListTile.adaptive(
@@ -1182,9 +2202,8 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         ),
         const SizedBox(height: 18),
         _SettingsCard(
-          title: 'Live voice state',
-          subtitle:
-              'This shows whether the active voice session is healthy right now.',
+          title: 'Call connection',
+          subtitle: 'Helpful when something sounds wrong during a call.',
           child: Wrap(
             spacing: 10,
             runSpacing: 10,
@@ -1287,13 +2306,6 @@ class _VideoSettingsTabState extends State<_VideoSettingsTab> {
 
     return ListView(
       children: [
-        Text('Video', style: Theme.of(context).textTheme.headlineMedium),
-        const SizedBox(height: 10),
-        Text(
-          'Linux screen sharing can behave differently depending on whether the desktop session is Wayland or X11. This setting does not change your desktop session; it only changes how Yappa responds.',
-          style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
-        ),
-        const SizedBox(height: 24),
         _SettingsCard(
           title: 'Screen share quality',
           subtitle:
@@ -1341,230 +2353,169 @@ class _VideoSettingsTabState extends State<_VideoSettingsTab> {
           ),
         ),
         const SizedBox(height: 18),
-        _SettingsCard(
-          title: 'Session detection',
-          subtitle:
-              'Yappa auto-detects the current Linux session every time screen share is started.',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  const _StatusPill(label: 'Linux build', active: true),
-                  _StatusPill(
-                    label: 'Detected: $detectedSession',
-                    active: detectedSession != 'Unknown',
-                  ),
-                  _StatusPill(
-                    label: effectivePath,
-                    active: blockMessage == null,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Text(
-                detectedSession == 'Wayland'
-                    ? 'Wayland uses the desktop portal chooser directly, so the system picker is expected to own the final share selection.'
-                    : detectedSession == 'X11'
-                    ? 'X11 now uses the native Linux share flow in Auto mode first, with a legacy X11 fallback only when Yappa needs it.'
-                    : 'Yappa could not confidently detect the desktop session, so Auto will fall back to the safest built-in path.',
-                style: TextStyle(
-                  color: NewChatColors.textMuted,
-                  fontSize: 12,
-                  height: 1.45,
-                ),
-              ),
-            ],
+        Material(
+          color: NewChatColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: NewChatColors.outline),
           ),
-        ),
-        const SizedBox(height: 18),
-        _SettingsCard(
-          title: 'Linux screen share backend',
-          subtitle:
-              'Pick how Yappa should behave before it attempts Linux screen capture.',
-          headerTrailing: _saving
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            key: const ValueKey('linux-share-advanced'),
+            initiallyExpanded: blockMessage != null,
+            shape: const Border(),
+            collapsedShape: const Border(),
+            tilePadding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 4,
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            title: const Text(
+              'Advanced Linux options',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+            subtitle: Text(
+              'Wayland and X11 capture. Auto works for most people. '
+              'This doesn’t change your desktop session.',
+              style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
+            ),
             children: [
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Auto'),
-                    selected: backend == YappaLinuxScreenShareBackend.auto,
-                    onSelected: _saving
-                        ? null
-                        : (_) => _setBackend(YappaLinuxScreenShareBackend.auto),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Native Linux capture'),
-                    selected:
-                        backend == YappaLinuxScreenShareBackend.nativePortal,
-                    onSelected: _saving
-                        ? null
-                        : (_) => _setBackend(
-                            YappaLinuxScreenShareBackend.nativePortal,
-                          ),
-                  ),
-                  ChoiceChip(
-                    label: const Text('X11 only'),
-                    selected: backend == YappaLinuxScreenShareBackend.x11Only,
-                    onSelected: _saving
-                        ? null
-                        : (_) =>
-                              _setBackend(YappaLinuxScreenShareBackend.x11Only),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Disable on Wayland'),
-                    selected:
-                        backend ==
-                        YappaLinuxScreenShareBackend.disableOnWayland,
-                    onSelected: _saving
-                        ? null
-                        : (_) => _setBackend(
-                            YappaLinuxScreenShareBackend.disableOnWayland,
-                          ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Text(
-                backendSummary(),
-                style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
-              ),
-              if (blockMessage != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0x221B2433),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0x55FFB4BF)),
-                  ),
-                  child: Text(
-                    blockMessage,
-                    style: const TextStyle(
-                      color: Color(0xFFFFC6CF),
-                      height: 1.4,
+              const SizedBox(height: 8),
+              _SettingsCard(
+                title: 'Session detection',
+                subtitle:
+                    'Yappa auto-detects the current Linux session every time screen share is started.',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        const _StatusPill(label: 'Linux build', active: true),
+                        _StatusPill(
+                          label: 'Detected: $detectedSession',
+                          active: detectedSession != 'Unknown',
+                        ),
+                        _StatusPill(
+                          label: effectivePath,
+                          active: blockMessage == null,
+                        ),
+                      ],
                     ),
-                  ),
+                    const SizedBox(height: 14),
+                    Text(
+                      detectedSession == 'Wayland'
+                          ? 'Wayland uses the desktop portal chooser directly, so the system picker is expected to own the final share selection.'
+                          : detectedSession == 'X11'
+                          ? 'X11 now uses the native Linux share flow in Auto mode first, with a legacy X11 fallback only when Yappa needs it.'
+                          : 'Yappa could not confidently detect the desktop session, so Auto will fall back to the safest built-in path.',
+                      style: TextStyle(
+                        color: NewChatColors.textMuted,
+                        fontSize: 12,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
-        _SettingsCard(
-          title: 'What this setting can and cannot do',
-          subtitle:
-              'This keeps the Linux behavior understandable instead of mysterious.',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '• It can auto-detect Wayland or X11 and choose the safest Linux screen share path.',
-                style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
               ),
               const SizedBox(height: 8),
-              Text(
-                '• It can keep Auto mode on the native Linux chooser while still leaving an X11 fallback available when the portal path fails.',
-                style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '• It cannot switch your KDE session between Wayland and X11 from inside Yappa.',
-                style: TextStyle(color: NewChatColors.textMuted, height: 1.45),
+              _SettingsCard(
+                title: 'Linux screen share backend',
+                subtitle:
+                    'Pick how Yappa should behave before it attempts Linux screen capture.',
+                headerTrailing: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Auto'),
+                          selected:
+                              backend == YappaLinuxScreenShareBackend.auto,
+                          onSelected: _saving
+                              ? null
+                              : (_) => _setBackend(
+                                  YappaLinuxScreenShareBackend.auto,
+                                ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Native Linux capture'),
+                          selected:
+                              backend ==
+                              YappaLinuxScreenShareBackend.nativePortal,
+                          onSelected: _saving
+                              ? null
+                              : (_) => _setBackend(
+                                  YappaLinuxScreenShareBackend.nativePortal,
+                                ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('X11 only'),
+                          selected:
+                              backend == YappaLinuxScreenShareBackend.x11Only,
+                          onSelected: _saving
+                              ? null
+                              : (_) => _setBackend(
+                                  YappaLinuxScreenShareBackend.x11Only,
+                                ),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Disable on Wayland'),
+                          selected:
+                              backend ==
+                              YappaLinuxScreenShareBackend.disableOnWayland,
+                          onSelected: _saving
+                              ? null
+                              : (_) => _setBackend(
+                                  YappaLinuxScreenShareBackend.disableOnWayland,
+                                ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      backendSummary(),
+                      style: TextStyle(
+                        color: NewChatColors.textMuted,
+                        height: 1.45,
+                      ),
+                    ),
+                    if (blockMessage != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0x221B2433),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0x55FFB4BF)),
+                        ),
+                        child: Text(
+                          blockMessage,
+                          style: const TextStyle(
+                            color: Color(0xFFFFC6CF),
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ],
           ),
         ),
       ],
-    );
-  }
-}
-
-class _AccentChoiceChip extends StatelessWidget {
-  final String label;
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _AccentChoiceChip({
-    required this.label,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: selected ? NewChatColors.surfaceSoft : NewChatColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected ? color : NewChatColors.outline,
-            width: selected ? 1.4 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 16,
-              height: 16,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(6),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Text(label),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FontChoiceChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _FontChoiceChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onTap(),
-      selectedColor: NewChatColors.surfaceSoft,
-      backgroundColor: NewChatColors.surface,
-      side: BorderSide(
-        color: selected ? NewChatColors.accentGlow : NewChatColors.outline,
-      ),
-      labelStyle: TextStyle(color: selected ? Colors.white : null),
     );
   }
 }
@@ -1586,44 +2537,46 @@ class _SettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: NewChatColors.surface,
+    return Material(
+      color: NewChatColors.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: NewChatColors.outline),
+        side: BorderSide(color: NewChatColors.outline),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                    ),
                   ),
                 ),
-              ),
-              if (headerTrailing != null) ...[
-                const SizedBox(width: 12),
-                headerTrailing!,
+                if (headerTrailing != null) ...[
+                  const SizedBox(width: 12),
+                  headerTrailing!,
+                ],
               ],
-            ],
-          ),
-          if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              subtitle,
-              style: TextStyle(color: NewChatColors.textMuted, height: 1.35),
             ),
-            const SizedBox(height: 14),
-          ] else
-            const SizedBox(height: 12),
-          if (expandChild) Expanded(child: child) else child,
-        ],
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                subtitle,
+                style: TextStyle(color: NewChatColors.textMuted, height: 1.35),
+              ),
+              const SizedBox(height: 14),
+            ] else
+              const SizedBox(height: 12),
+            if (expandChild) Expanded(child: child) else child,
+          ],
+        ),
       ),
     );
   }
@@ -1988,13 +2941,6 @@ class _InfoSettingsTabState extends State<_InfoSettingsTab> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Info',
-              style: Theme.of(
-                context,
-              ).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 12),
             Wrap(
               spacing: 10,
               runSpacing: 10,

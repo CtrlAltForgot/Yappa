@@ -13,7 +13,6 @@ a complete semantic-versioning policy.
   nearby months load ahead of time.
 - Denser layout: shorter channel list rows, a tighter calendar, and the
   calendar header now lines up with the member list heading.
-
 - Shared server files: the owner can turn on a "Files" area in Server
   Settings, Storage. It appears in the channel list, and members can browse
   folders, upload (button or drag and drop) and download files, and rename,
@@ -24,6 +23,18 @@ a complete semantic-versioning policy.
   backup first and puts the previous version back if the new one does not
   start. Needs the host updater installed once on the server
   (`server/backend-updater.sh install`) and this backend deployed by hand once.
+- App Settings is easier to get around: five clearly labelled pages, each
+  with a one-line hint in the sidebar, and it reopens on the last page used.
+- New Updates page with an opt-in "Install updates automatically" switch,
+  the running version, and a Check now button. Automatic installs wait until
+  you leave a voice call.
+- Custom accent colors use a color wheel, brightness slider and hex code
+  instead of hue, saturation and lightness sliders, with a live preview.
+- Choose any installed font (Linux and Windows) from a searchable list that
+  previews each font.
+- Appearance fits on one screen without scrolling.
+- Voice & audio and Screen share settings use plainer wording; Linux capture
+  options moved under "Advanced Linux options".
 - `/clear` slash command for server owners (count, today, week, all, optional
   `@name`), right-click Kick and Ban in the member list, and a working Bans
   page with Unban.
