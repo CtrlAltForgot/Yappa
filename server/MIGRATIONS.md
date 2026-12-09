@@ -225,6 +225,14 @@ changes. The DJ app placement is added by `ensureAppPlacements`. Song files
 live outside the database in `<server>/dj/cache` and can be deleted at any
 time. Not deployed to Unraid as of 2026-12-09.
 
+Schema 16 adds `channels.voice_settings` (TEXT, JSON; NULL means every
+setting at its default) for per-voice-deck quality settings. The column is
+added by a column check outside the version gate, so it arrives whichever
+parallel schema lands first. No existing row changes: every deck reads the
+defaults (96 kbps microphone, DTX off, 720p camera, no screen share ceiling,
+no member limit) until the owner edits it. Not deployed to Unraid as of
+2026-12-09.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

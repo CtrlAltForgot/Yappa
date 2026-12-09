@@ -1092,7 +1092,7 @@ migration designs, automated negative tests, real multi-client validation,
 production deployment verification, accurate user disclosures, and
 documentation before they can satisfy the full-public-release gate.
 
-Current text to speech state (schema 16, 2026-12-09; design in
+Current text to speech state (schema 17, 2026-12-09; design in
 `docs/internal/TTS.md`):
 
 - Plaintext exposure: voice channel chats are end-to-end encrypted, and the

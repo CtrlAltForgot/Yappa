@@ -424,12 +424,14 @@ class _ShellScreenState extends State<ShellScreen> {
                                     required channelId,
                                     required name,
                                     String? glyph,
+                                    voiceSettings,
                                   }) async {
                                     await widget.appState
                                         .updateChannelOnSelectedServer(
                                           channelId: channelId,
                                           name: name,
                                           glyph: glyph,
+                                          voiceSettings: voiceSettings,
                                         );
                                   },
                               onCreateChannel:

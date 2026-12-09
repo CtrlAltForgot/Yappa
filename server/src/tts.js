@@ -1,6 +1,6 @@
 'use strict';
 
-// Text to speech for voice channels (schema 16).
+// Text to speech for voice channels (schema 17).
 //
 // A member in a voice channel sends the text of a chat message here; the
 // backend turns it into speech with Piper and tells every device in that

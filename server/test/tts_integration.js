@@ -1,6 +1,6 @@
 'use strict';
 
-// Text to speech: schema 16, the Synopti text rules, the Piper worker
+// Text to speech: schema 17, the Synopti text rules, the Piper worker
 // protocol (against a stand-in worker, so it runs without Piper), and the
 // HTTP and realtime flow (speaking into a voice channel, voices, per-person
 // choices, catalogue downloads) with a fake speech engine.
@@ -30,18 +30,18 @@ function wav(seconds = 1, rate = 8000) {
 }
 
 function checkMigration() {
-  const dbPath = path.join(testDir, 'schema15.db');
-  const defaults = { serverName: 'TTS test', serverDescription: 'Schema 15' };
+  const dbPath = path.join(testDir, 'schema16.db');
+  const defaults = { serverName: 'TTS test', serverDescription: 'Schema 16' };
   let db = createDb(dbPath, defaults);
   db.exec(`
     DROP TABLE tts_settings; DROP TABLE tts_voices; DROP TABLE tts_user_prefs;
-    DELETE FROM schema_migrations WHERE version >= 16;
-    INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (15, '2026-12-09T00:00:00.000Z');
+    DELETE FROM schema_migrations WHERE version >= 17;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (16, '2026-12-09T00:00:00.000Z');
   `);
   db.close();
   db = createDb(dbPath, defaults);
   try {
-    assert.ok(CURRENT_SCHEMA_VERSION >= 16);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 17);
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v, CURRENT_SCHEMA_VERSION);
     const settings = tts.readSettings(db);
     assert.equal(settings.enabled, true);

@@ -102,6 +102,7 @@ RUNTIME_FILES=(
   "src/tts-piper-worker.py"
   "src/tts-text.js"
   "src/verify-server-identity.js"
+  "src/voice-settings.js"
   "start-yappa.sh"
   "upgrade-yappa.sh"
   "uninstall-yappa.sh"

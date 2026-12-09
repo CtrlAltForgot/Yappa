@@ -12,7 +12,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 16;
+const CURRENT_SCHEMA_VERSION = 17;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -204,7 +204,8 @@ function createBaseTables(db) {
     created_at TEXT,
     encryption_mode TEXT NOT NULL DEFAULT 'legacy',
     encryption_version INTEGER NOT NULL DEFAULT 0,
-    category_id INTEGER
+    category_id INTEGER,
+    voice_settings TEXT
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -394,7 +395,7 @@ function createBaseTables(db) {
   createFileLibraryTables(db);
   // Schema 15: the DJ app (dj.js).
   createDjTables(db);
-  // Schema 16: text to speech for voice channels (tts.js).
+  // Schema 17: text to speech for voice channels (tts.js).
   createTtsTables(db);
 }
 
@@ -861,6 +862,11 @@ function createDb(dbPath, defaults) {
           'ALTER TABLE server_settings ADD COLUMN display_name_min_length INTEGER NOT NULL DEFAULT 2',
         );
       }
+      // Schema 16: per-voice-channel quality settings (JSON, NULL = defaults).
+      // Also checked by structure.
+      if (!hasColumn(db, 'channels', 'voice_settings')) {
+        db.exec('ALTER TABLE channels ADD COLUMN voice_settings TEXT');
+      }
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`
@@ -942,7 +948,7 @@ function updateServerSettings(db, patch) {
 function getAllChannels(db) {
   return db.prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version, category_id
+         encryption_mode, encryption_version, category_id, voice_settings
   FROM channels
   ORDER BY position ASC, id ASC
   `).all();
