@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
+import 'package:yappa/features/channels/channel_emoji_catalog.dart';
 import 'package:yappa/features/channels/channel_sidebar.dart';
 import 'package:yappa/models/channel_layout_model.dart';
 import 'package:yappa/models/channel_model.dart';
@@ -173,6 +174,12 @@ void main() {
       expect(rebuilt.sections.map((s) => s.category?.id), [null, '20', '10']);
     });
 
+    test('the emoji catalog has no repeats and every entry has words', () {
+      final emojis = channelEmojiCatalog.map((e) => e.$1).toList();
+      expect(emojis.toSet().length, emojis.length);
+      expect(channelEmojiCatalog.every((e) => e.$2.trim().isNotEmpty), isTrue);
+    });
+
     test('parses the server payload and survives a round trip', () {
       final parsed = ChannelLayout.tryParse({
         'categories': [
@@ -216,9 +223,10 @@ void main() {
       required bool owner,
       String? selectedAppId,
       List<SidebarLayout>? saved,
+      double width = 400,
     }) async {
       final log = <String>[];
-      tester.view.physicalSize = const Size(400, 1000);
+      tester.view.physicalSize = Size(width, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
@@ -276,24 +284,99 @@ void main() {
       expect(find.text('Rename Category'), findsNothing);
     });
 
-    testWidgets('the owner renames and deletes categories', (tester) async {
-      final log = await pump(tester, owner: true);
+    testWidgets('the owner edits and deletes categories', (tester) async {
+      final log = await pump(tester, owner: true, width: 1100);
       await tester.tap(find.text('VOICE DECKS'), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Rename Category'));
+      await tester.tap(find.text('Edit Category'));
       await tester.pumpAndSettle();
+      expect(find.text('Overview'), findsWidgets);
+      expect(find.text('1 channel in this category.'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Hangouts');
-      await tester.tap(find.text('Save'));
+      await tester.pump();
+      await tester.tap(find.text('Save Changes'));
       await tester.pumpAndSettle();
       expect(log, ['rename:20:Hangouts']);
 
-      await tester.tap(find.text('VOICE DECKS'), buttons: kSecondaryButton);
+      // The permissions page is there, ready for roles.
+      await tester.tap(find.text('Permissions'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Roles and permissions'), findsOneWidget);
+
+      // Deleting from the settings asks for confirmation first.
+      await tester.tap(find.widgetWithText(TextButton, 'Delete Category'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete Category'));
+      await tester.pumpAndSettle();
+      expect(log, ['rename:20:Hangouts', 'delete:20']);
+
+      // The context menu still deletes directly.
+      await tester.tap(find.text('TEXT FEEDS'), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete Category'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Delete Category'));
       await tester.pumpAndSettle();
-      expect(log, ['rename:20:Hangouts', 'delete:20']);
+      expect(log.last, 'delete:10');
+    });
+
+    testWidgets('the channel icon picker searches emojis and icons', (
+      tester,
+    ) async {
+      final log = <String>[];
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildYappaTheme(),
+          home: Scaffold(
+            body: SizedBox(
+              width: 300,
+              child: ChannelSidebar(
+                server: server,
+                channels: _channels,
+                members: const [],
+                voiceDeckStates: const [],
+                selectedChannelId: '1',
+                onChannelSelected: (_) {},
+                canOpenAdminPanel: true,
+                onUpdateChannel:
+                    ({required channelId, required name, glyph}) async =>
+                        log.add('$channelId:$glyph'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('general'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit Channel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose Icon / Emoji'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Emojis'));
+      await tester.pumpAndSettle();
+      final search = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.prefixIcon != null,
+      );
+      await tester.enterText(search, 'cat');
+      await tester.pumpAndSettle();
+      expect(find.text('🐱'), findsOneWidget);
+      expect(find.text('🐶'), findsNothing);
+
+      await tester.enterText(search, 'zzzz nothing');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Nothing matches'), findsOneWidget);
+
+      await tester.tap(find.text('Icons'));
+      await tester.enterText(search, 'game');
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.sports_esports_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.code_rounded), findsNothing);
     });
 
     testWidgets('an open app replaces the channel highlight', (tester) async {
