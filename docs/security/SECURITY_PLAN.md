@@ -1474,6 +1474,26 @@ Before public DMs, Yappa must additionally define and verify:
 
 ## Priority 5: At-Rest, Supply-Chain, and Operational Security
 
+Native MLS dependency audit, 2026-12-08: `cargo audit` reported five new
+advisories against the pinned OpenMLS 0.8.1 / RustCrypto tree. The three
+`serde_json` advisories (RUSTSEC-2026-0649, -0650, -0659) are resolved by
+locking `serde_json` 1.0.157. Two remain and keep the audit gate failing; no
+exception has been recorded for either:
+
+- RUSTSEC-2026-0620 (`curve25519-dalek` 4.1.3, AVX-512 scalar multiplication).
+  The advisory states that 4.0.0-4.1.3 are affected only when compiled with a
+  nightly compiler; Yappa builds with the pinned stable toolchain in
+  `rust-toolchain.toml`.
+- RUSTSEC-2026-0387 (`crypto-bigint` 0.5.5, non-constant-time big-integer
+  operations). The crate is present through the RustCrypto provider's
+  NIST-curve support; Yappa pins
+  `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` and rejects key packages for
+  other ciphersuites.
+
+Neither has a patched release compatible with the pinned tree. Clearing the
+gate needs an OpenMLS and crypto-provider upgrade, or an owner-approved,
+documented `cargo audit` exception for each.
+
 In-app client updates were added on 2026-12-08. A packaged client reads its
 own build commit from `yappa-build.json`, asks
 `api.github.com/repos/CtrlAltForgot/Yappa/releases` for published releases at

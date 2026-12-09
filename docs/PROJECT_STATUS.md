@@ -40,8 +40,9 @@ breakage, unsigned binaries, and incomplete security/platform validation.
 - Independent security and cryptographic review.
 - A confirmed two-person Windows/Linux call on current builds, then the
   complete native two-client media, wrong/no-key, and traffic-inspection gates.
-- The native MLS dependency audit currently reports unresolved RustSec
-  advisories (crypto-bigint, curve25519-dalek, serde_json).
+- The native MLS dependency audit still fails on two RustSec advisories
+  (crypto-bigint timing, curve25519-dalek AVX-512) that need an
+  OpenMLS/RustCrypto upgrade.
 - Broad off-LAN, restrictive-network, TURN, NAT, and recovery testing.
 - Real Windows/macOS secure-storage and complete client behavior validation.
 - Code signing/notarization and supported upgrade/rollback releases.
