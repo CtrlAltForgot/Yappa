@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Fixed encrypted feeds (voice deck chats and new encrypted text feeds)
+  staying on "Preparing encrypted messaging…" forever: a freshly created
+  encrypted group acknowledged a delivery before the server had recorded one,
+  the server refused it, and setup stopped. Clicking a feed that never
+  finished preparing now also tries again. Client-only fix.
+- A voice deck's chat now takes the member list's place on the right instead
+  of a toggled panel, and can be dragged wider than the member list. The
+  calendar's selected day does the same.
 - DJ: a shared listening room for servers, like plug.dj. The owner turns it
   on in Server Admin > DJ and it appears in the channel list. Everyone with
   the server open hears the same song at the same time without joining

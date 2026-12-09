@@ -1415,10 +1415,12 @@ class AppState extends ChangeNotifier {
       _selectedApp = null;
       if (channelId == selectedChannelId) {
         notifyListeners();
+        _retryEncryptedChannelIfNotReady(channelId);
         return;
       }
     }
     if (channelId == selectedChannelId) {
+      _retryEncryptedChannelIfNotReady(channelId);
       return;
     }
 
@@ -1456,6 +1458,32 @@ class AppState extends ChangeNotifier {
     _selectedChannelId = channelId;
     notifyListeners();
     await _persist();
+  }
+
+  /// Clicking an already selected encrypted feed that never finished
+  /// preparing (for example after a failed attempt while the server was
+  /// restarting) tries again instead of leaving it waiting forever.
+  void _retryEncryptedChannelIfNotReady(String channelId) {
+    final channel = _channelById(channelId);
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (channel == null ||
+        server == null ||
+        token == null ||
+        !channel.hasTextFeed ||
+        channel.encryptionMode != ChannelEncryptionMode.e2ee ||
+        channel.encryptionVersion != 1 ||
+        _mlsStartupByChannelId[channelId]?.readiness ==
+            MlsChannelReadiness.ready) {
+      return;
+    }
+    unawaited(
+      _synchronizeEncryptedChannel(
+        server: server,
+        token: token,
+        channel: channel,
+      ).catchError((_) {}),
+    );
   }
 
   Future<void> joinVoiceDeck(

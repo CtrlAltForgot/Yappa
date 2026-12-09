@@ -34,6 +34,14 @@ class CalendarMonthPanel extends StatelessWidget {
   /// Shows a close button when set.
   final VoidCallback? onClose;
 
+  /// When set, the selected day's events fill a full-height column of this
+  /// width on the right, where the member list sits for text feeds.
+  /// Otherwise they sit beside the grid at a fixed width on wide windows.
+  final double? dayPanelWidth;
+
+  /// Called with the horizontal drag distance on the day column's left edge.
+  final ValueChanged<double>? onResizeDayPanel;
+
   const CalendarMonthPanel({
     super.key,
     required this.serverName,
@@ -54,6 +62,8 @@ class CalendarMonthPanel extends StatelessWidget {
     required this.onRetry,
     this.onClose,
     this.onDoubleTapDay,
+    this.dayPanelWidth,
+    this.onResizeDayPanel,
   });
 
   /// The Sunday on or before the first of [month]; the grid shows six weeks
@@ -83,6 +93,66 @@ class CalendarMonthPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selectedEvents = _eventsOn(selectedDay);
+    final sideWidth = dayPanelWidth;
+    if (sideWidth != null) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: _buildMonth(context, selectedEvents, inline: false)),
+          SizedBox(
+            key: const ValueKey('calendar-day-column'),
+            width: sideWidth,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: NewChatColors.background,
+                      border: Border(
+                        left: BorderSide(color: NewChatColors.outline),
+                      ),
+                    ),
+                    child: _DayPanel(
+                      day: selectedDay,
+                      events: selectedEvents,
+                      canEdit: canEdit,
+                      onOpenEvent: onOpenEvent,
+                      onNewEvent: onNewEvent,
+                      headerHeight: headerHeight,
+                    ),
+                  ),
+                ),
+                if (onResizeDayPanel != null)
+                  Positioned(
+                    top: 0,
+                    left: -6,
+                    bottom: 0,
+                    width: 12,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onHorizontalDragUpdate: (details) =>
+                            onResizeDayPanel!(details.delta.dx),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return _buildMonth(context, selectedEvents, inline: true);
+  }
+
+  Widget _buildMonth(
+    BuildContext context,
+    List<CalendarEvent> selectedEvents, {
+    required bool inline,
+  }) {
     return Column(
       children: [
         _buildHeader(context),
@@ -103,7 +173,7 @@ class CalendarMonthPanel extends StatelessWidget {
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final showDayPanel = constraints.maxWidth >= 720;
+              final showDayPanel = inline && constraints.maxWidth >= 720;
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -458,32 +528,49 @@ class _DayPanel extends StatelessWidget {
   final ValueChanged<CalendarEvent> onOpenEvent;
   final VoidCallback onNewEvent;
 
+  /// When set, the day's title sits in a heading this tall with a divider
+  /// under it, lining up with the calendar's own header.
+  final double? headerHeight;
+
   const _DayPanel({
     required this.day,
     required this.events,
     required this.canEdit,
     required this.onOpenEvent,
     required this.onNewEvent,
+    this.headerHeight,
   });
 
   @override
   Widget build(BuildContext context) {
+    final title = Text(
+      formatCalendarDay(day),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 16,
+        fontWeight: FontWeight.w800,
+      ),
+    );
+    final height = headerHeight;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-          child: Text(
-            formatCalendarDay(day),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-            ),
+        if (height != null) ...[
+          Container(
+            height: height,
+            alignment: Alignment.centerLeft,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: title,
           ),
-        ),
+          Divider(height: 1, color: NewChatColors.outline),
+          const SizedBox(height: 10),
+        ] else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            child: title,
+          ),
         Expanded(
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 160),
