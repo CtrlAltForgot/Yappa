@@ -650,6 +650,18 @@ procedure below. Added 2026-12-08 and exercised only against a simulated
 deployment with a stand-in Docker command (success, build failure, unhealthy
 rollback, already-current); it has not yet been run on the Unraid host.
 
+Since 2026-12-09 the owner can also trigger that update from the client
+(Server Admin > Server Updates) or turn on automatic updates, once the host
+helper is installed with
+`curl -fsSL https://raw.githubusercontent.com/CtrlAltForgot/Yappa/main/server/backend-updater.sh | bash -s -- install`.
+The backend container stays unprivileged: it writes a request file into
+`data/`, and the root helper run from cron resolves and verifies the newest
+GitHub release itself, runs `update-in-place.sh`, and reports progress through
+`data/backend-update-status.json`. Details and security notes:
+[BACKEND_UPDATES.md](../maintainers/BACKEND_UPDATES.md). Neither this backend
+version nor the helper has been deployed to Unraid yet; the first deployment
+of both is manual.
+
 1. Inspect container status and the current deployment.
 2. Back up material data before a risky migration:
 

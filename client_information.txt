@@ -23,6 +23,13 @@ independent review justify that claim.
   or by dropping files onto it, and click a file to download it. You can
   rename, move or delete what you uploaded. Shared files are stored on the
   server without end-to-end encryption.
+- Server owners can now update their server from Yappa: Server Admin >
+  Server Updates shows the version the server runs and the newest one, and
+  Update installs it with one click. The server backs up its data first,
+  restarts for a minute or two, and goes back to the previous version by
+  itself if the new one does not start. You can also let the server update
+  itself automatically. This needs a one-time setup command on the server,
+  which the page shows you.
 - Every voice deck now has its own text chat for sharing links and notes
   during a call. Press Chat in the call view to open it beside the call; a
   number on the button shows messages you have not seen yet. Voice chat is

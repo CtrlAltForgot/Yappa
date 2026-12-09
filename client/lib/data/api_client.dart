@@ -11,6 +11,7 @@ import 'package:http/io_client.dart';
 
 import 'attachment_secretstream.dart';
 import 'mls_delivery_models.dart';
+import '../models/backend_update_model.dart';
 import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
 import '../models/channel_layout_model.dart';
@@ -1239,6 +1240,62 @@ class ApiClient {
         code: 'invalid_storage_response',
       );
     }
+  }
+
+  BackendUpdateStatus _parseBackendUpdate(Map<String, dynamic> json) {
+    try {
+      return BackendUpdateStatus.fromJson(
+        Map<String, dynamic>.from(json['update'] as Map),
+      );
+    } on Object {
+      throw ApiException(
+        'The server returned incomplete update data.',
+        code: 'invalid_backend_update_response',
+      );
+    }
+  }
+
+  Future<BackendUpdateStatus> fetchBackendUpdate({
+    required String baseUrl,
+    required String token,
+    bool refresh = false,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'GET',
+      '$normalized/api/server/backend-update${refresh ? '?refresh=1' : ''}',
+      token: token,
+    );
+    return _parseBackendUpdate(json);
+  }
+
+  Future<BackendUpdateStatus> requestBackendUpdate({
+    required String baseUrl,
+    required String token,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'POST',
+      '$normalized/api/server/backend-update',
+      token: token,
+      body: const <String, dynamic>{},
+    );
+    return _parseBackendUpdate(json);
+  }
+
+  Future<BackendUpdateStatus> setBackendAutoUpdate({
+    required String baseUrl,
+    required String token,
+    required bool enabled,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final json = await _requestJson(
+      'PATCH',
+      '$normalized/api/server/backend-update/settings',
+      token: token,
+      body: {'autoUpdate': enabled},
+    );
+    return _parseBackendUpdate(json);
   }
 
   T _parseCalendarResponse<T>(T Function() parse) {
