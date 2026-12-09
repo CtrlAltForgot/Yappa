@@ -31,8 +31,9 @@ GitHub attestations replace platform signing or independent security review.
 
 1. Run the manual `Build Yappa Linux` and `Build Yappa Windows` workflows on
    the exact commit and wait for both to succeed.
-2. Push a pretest tag for that same commit, for example
-   `v0.1.0-dev.20261208`.
+2. Either push a pretest tag for that same commit (for example
+   `v0.1.0-dev.20261208`), or run `Publish Pretest Release` manually with a
+   new tag name and that commit; the manual run creates the tag.
 3. The `Publish Pretest Release` workflow downloads those two runs' artifacts,
    verifies their recorded SHA-256 checksums, and creates a GitHub prerelease
    with the packages and their evidence files. It never rebuilds and never
