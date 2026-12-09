@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Updates: Yappa now looks for a new release every 5 minutes while it runs,
+  focused or not, instead of every 20 minutes, so a build in the background
+  no longer waits for you to click back into the window. With automatic
+  updates on, an install postponed by a voice call now happens within half a
+  minute of the call ending.
 - DJ: the small player above the voice controls now has media controls.
   Everyone gets like, dislike and voteskip plus their own volume; people who
   run the room also get back, play/pause, next and a timeline they can drag
