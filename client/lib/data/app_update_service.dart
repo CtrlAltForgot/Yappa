@@ -384,8 +384,9 @@ class AppUpdateService {
   }
 
   /// Starts the helper that swaps [update] in once process [processId] has
-  /// exited. The caller must exit promptly afterwards.
-  Future<void> startInstall({
+  /// exited, and returns the helper process. The caller must exit promptly
+  /// afterwards.
+  Future<Process> startInstall({
     required PreparedAppUpdate update,
     required AppUpdatePlatform platform,
     int? processId,
@@ -397,7 +398,7 @@ class AppUpdateService {
       case AppUpdatePlatform.linuxX64:
         final script = File(_join(update.stagingRoot.path, 'apply-update.sh'));
         await script.writeAsString(linuxInstallScript);
-        await Process.start(
+        return Process.start(
           '/bin/bash',
           [
             script.path,
@@ -413,7 +414,10 @@ class AppUpdateService {
       case AppUpdatePlatform.windowsX64:
         final script = File(_join(update.stagingRoot.path, 'apply-update.ps1'));
         await script.writeAsString(windowsInstallScript);
-        await Process.start(
+        // Windows PowerShell does not start without a console, which a
+        // detached process lacks. An ordinary child gets a hidden console and
+        // keeps running after Yappa exits.
+        return Process.start(
           _windowsSystemTool(r'WindowsPowerShell\v1.0\powershell.exe'),
           [
             '-NoProfile',
@@ -438,7 +442,7 @@ class AppUpdateService {
             launchFlag,
           ],
           workingDirectory: update.stagingRoot.parent.path,
-          mode: ProcessStartMode.detached,
+          mode: ProcessStartMode.normal,
         );
     }
   }

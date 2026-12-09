@@ -505,12 +505,22 @@ void main() {
               ])
             : await Process.start('sleep', ['2']);
 
-        await updates.startInstall(
+        final helper = await updates.startInstall(
           update: prepared,
           platform: platform,
           processId: running.pid,
           relaunch: false,
         );
+        Future<String>? helperOutput;
+        if (platform == AppUpdatePlatform.windowsX64) {
+          final stdoutText = helper.stdout.transform(utf8.decoder).join();
+          final stderrText = helper.stderr.transform(utf8.decoder).join();
+          helperOutput = () async {
+            final code = await helper.exitCode;
+            return 'exit=$code stdout=${await stdoutText} '
+                'stderr=${await stderrText}';
+          }();
+        }
 
         final swapped = await _eventually(() async {
           return await File(_path(install.path, 'marker.txt')).exists() &&
@@ -529,7 +539,8 @@ void main() {
           isTrue,
           reason:
               'install=${install.listSync()} leftovers=${await leftovers()} '
-              'helper log: $helperLog',
+              'helper log: $helperLog '
+              'helper: ${helperOutput == null ? '' : await helperOutput.timeout(const Duration(seconds: 20), onTimeout: () => 'still running')}',
         );
         final installed = await YappaBuildInfo.readFromDirectory(install);
         expect(installed!.commit, _newCommit);
