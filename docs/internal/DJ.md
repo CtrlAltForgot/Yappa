@@ -88,6 +88,29 @@ playing the DJ. Nothing to switch on; the owner asked for no buttons.
   jitter buffer target (the WebRTC plugin exposes none), no lining up of
   two singers for a listener, no measured calibration of device delay.
 
+## Ducking (talk over music)
+
+Added 2026-12-09, client only. `DjController` keeps a map of duck requests
+(`setDuck(source, level)`, lowest wins) and fades its player volume toward
+it in 30 ms steps: 150 ms down, 600 ms up. The level multiplies the
+person's own DJ volume, so nothing is sent anywhere and other devices are
+unaffected.
+
+- Voices: `SingAlongCoordinator` (so only while in a voice deck and playing
+  the DJ) requests `YappaAudioPreferences.duckLevel` (default 0.35) whenever
+  anyone but this device has LiveKit's speaking flag set, and withdraws it
+  700 ms after the last one clears. When the only voice is the tracked
+  singer the request is halfway between that level and full, so singing
+  is not buried and the song is not lost. A long monologue is also treated
+  as singing after three seconds (the tracker cannot tell them apart), so
+  the music comes halfway back under it.
+- Text to speech: call `appState.dj.setSpeechPlaying('tts', true)` when
+  speech starts on this device and `false` when it ends. It applies the
+  same level if "When text to speech plays" is on, in or out of a call.
+- Settings > Audio > Talk over music: two switches and the level (5-90%).
+- Not checked with real audio. Volume steps go through
+  `audioplayers.setVolume`; listen for zipper noise during fades.
+
 ## Matching tiers
 
 `matchCandidates` returns every acceptable upload, best first, and the room

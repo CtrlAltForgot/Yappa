@@ -11,6 +11,7 @@ import 'dart:convert';
 
 import '../models/dj_model.dart';
 import 'api_client.dart';
+import 'audio_preferences.dart';
 import 'sing_along.dart';
 
 /// The DJ app on the client: what the selected server's DJ room is doing,
@@ -61,6 +62,11 @@ class DjController extends ChangeNotifier {
   // singing along are on the same beat (see sing_along.dart).
   final PlaybackAligner _aligner = PlaybackAligner();
   int _musicDelayMs = 0;
+  // Ducking: what is asking for quieter music (a voice in the call, text to
+  // speech) and the level each wants, as a share of this device's volume.
+  final Map<String, double> _duckRequests = {};
+  double _duckGain = 1;
+  Timer? _duckTimer;
   bool _calibrating = false;
   bool _syncing = false;
   bool _syncAgain = false;
@@ -208,6 +214,10 @@ class DjController extends ChangeNotifier {
     _calibrateTimer = null;
     _startTimer?.cancel();
     _startTimer = null;
+    _duckTimer?.cancel();
+    _duckTimer = null;
+    _duckRequests.clear();
+    _duckGain = 1;
     unawaited(_stopPlayer());
     notifyListeners();
   }
@@ -357,7 +367,68 @@ class DjController extends ChangeNotifier {
   }
 
   // A squared curve feels more even than a linear one.
-  double get _playerVolume => _volume * _volume;
+  double get _playerVolume {
+    final level = _volume * _duckGain;
+    return level * level;
+  }
+
+  // ---- Ducking ----
+
+  /// The music's level right now as a share of this device's volume: 1
+  /// normally, lower while speech is being kept clear of it.
+  double get duckGain => _duckGain;
+
+  /// Text to speech (or anything else that speaks on this device) calls
+  /// this when it starts and stops, and the music drops out of its way if
+  /// the person has that switched on. [source] names the caller, so two
+  /// kinds of speech do not cancel each other's request.
+  void setSpeechPlaying(String source, bool playing) => setDuck(
+    'speech:$source',
+    playing && YappaAudioPreferences.duckForSpeech
+        ? YappaAudioPreferences.duckLevel
+        : null,
+  );
+
+  /// Asks for the music at [level] (0 to 1) on this device only, or
+  /// withdraws the request with null. The lowest level asked for wins.
+  /// The change is a short fade, quick down and slower back up.
+  void setDuck(String source, double? level) {
+    if (level == null) {
+      if (_duckRequests.remove(source) == null) return;
+    } else {
+      final safe = level.clamp(0.0, 1.0);
+      if (_duckRequests[source] == safe) return;
+      _duckRequests[source] = safe;
+    }
+    _duckTimer ??= Timer.periodic(
+      const Duration(milliseconds: _duckStepMs),
+      (_) => _stepDuck(),
+    );
+  }
+
+  static const _duckStepMs = 30;
+  static const _duckDownMs = 150;
+  static const _duckUpMs = 600;
+
+  double get _duckTarget =>
+      _duckRequests.values.fold(1.0, (lowest, level) => min(lowest, level));
+
+  void _stepDuck() {
+    final target = _duckTarget;
+    if (target < _duckGain) {
+      _duckGain = max(target, _duckGain - _duckStepMs / _duckDownMs);
+    } else {
+      _duckGain = min(target, _duckGain + _duckStepMs / _duckUpMs);
+    }
+    if (_duckGain == target) {
+      _duckTimer?.cancel();
+      _duckTimer = null;
+    }
+    final player = _player;
+    if (player != null && _playing) {
+      unawaited(player.setVolume(_playerVolume).catchError((_) {}));
+    }
+  }
 
   Future<Directory> _cacheDirectory() async {
     final existing = _cacheDir;
@@ -862,6 +933,7 @@ class DjController extends ChangeNotifier {
     _syncTimer?.cancel();
     _calibrateTimer?.cancel();
     _startTimer?.cancel();
+    _duckTimer?.cancel();
     final player = _player;
     _player = null;
     if (player != null) unawaited(player.dispose());

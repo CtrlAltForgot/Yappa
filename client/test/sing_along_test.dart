@@ -1,3 +1,4 @@
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/data/dj_controller.dart';
 import 'package:yappa/data/api_client.dart';
@@ -262,5 +263,107 @@ void main() {
     expect(controller.tightSync, isFalse);
     expect(controller.musicDelayMs, 0);
     controller.dispose();
+  });
+
+  test(
+    'music ducks for talk, half as far for the singer, not for me',
+    () async {
+      final voice = _FakeVoice();
+      final ducks = <double?>[];
+      var now = 100000;
+      double? level = 0.3;
+      final coordinator = SingAlongCoordinator(
+        voice: voice,
+        apply: ({required tight, required musicDelayMs}) {},
+        fineTuneMs: () => 0,
+        followSinger: () => true,
+        duck: ducks.add,
+        duckLevel: () => level,
+        now: () => now,
+      );
+      Future<void> run(int ticks) async {
+        for (var i = 0; i < ticks; i += 1) {
+          now += 125;
+          await coordinator.tick();
+        }
+      }
+
+      coordinator.setActive(true);
+      await run(4);
+      expect(ducks, isEmpty);
+
+      // My own voice leaves my music alone.
+      voice.voicingIds = {'me'};
+      await run(4);
+      expect(ducks, isEmpty);
+
+      // Bo says something: down at once.
+      voice.voicingIds = {'bo'};
+      await run(1);
+      expect(ducks, [0.3]);
+      // A gap between words does not bring it back...
+      voice.voicingIds = {};
+      await run(4);
+      expect(ducks, [0.3]);
+      // ...but a real pause does.
+      await run(3);
+      expect(ducks, [0.3, null]);
+
+      // Ana holds a note long enough to be the singer: the music comes
+      // halfway back so the song is still there under her.
+      voice.voicingIds = {'ana'};
+      await run(40);
+      expect(coordinator.singerId, 'ana');
+      expect(ducks.last, closeTo(0.65, 0.0001));
+      // Bo talks over her: all the way down again.
+      voice.voicingIds = {'ana', 'bo'};
+      await run(1);
+      expect(ducks.last, 0.3);
+
+      // Switched off in Settings.
+      level = null;
+      await run(1);
+      expect(ducks.last, isNull);
+      final count = ducks.length;
+      await run(8);
+      expect(ducks, hasLength(count));
+
+      // Leaving the call always lets the music back up.
+      level = 0.3;
+      await run(1);
+      expect(ducks.last, 0.3);
+      coordinator.setActive(false);
+      expect(ducks.last, isNull);
+      coordinator.dispose();
+    },
+  );
+
+  test('the DJ player fades down fast and back up slowly', () {
+    fakeAsync((async) {
+      final controller = DjController(api: ApiClient());
+      expect(controller.duckGain, 1);
+      controller.setDuck('voice', 0.4);
+      async.elapse(const Duration(milliseconds: 60));
+      expect(controller.duckGain, inExclusiveRange(0.4, 1));
+      async.elapse(const Duration(milliseconds: 120));
+      expect(controller.duckGain, 0.4);
+
+      // The lowest request wins, and one source leaving keeps the other.
+      controller.setDuck('speech:tts', 0.2);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(controller.duckGain, 0.2);
+      controller.setDuck('speech:tts', null);
+      async.elapse(const Duration(milliseconds: 400));
+      expect(controller.duckGain, 0.4);
+
+      controller.setDuck('voice', null);
+      async.elapse(const Duration(milliseconds: 200));
+      expect(controller.duckGain, inExclusiveRange(0.4, 1));
+      async.elapse(const Duration(milliseconds: 400));
+      expect(controller.duckGain, 1);
+      // Nothing left running.
+      expect(async.periodicTimerCount, 0);
+      controller.dispose();
+    });
   });
 }

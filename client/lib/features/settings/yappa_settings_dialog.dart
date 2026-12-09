@@ -1814,6 +1814,54 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         ),
         const SizedBox(height: 18),
         SettingsCard(
+          title: 'Talk over music',
+          subtitle:
+              'Turns the DJ music down on this device while someone speaks, '
+              'and brings it back when they stop. Only you hear the change.',
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                value: YappaAudioPreferences.duckForVoice,
+                onChanged: (value) async {
+                  await _run(() async {
+                    await YappaAudioPreferences.setDuckForVoice(value);
+                  });
+                },
+                contentPadding: EdgeInsets.zero,
+                title: const Text('When someone in my voice deck talks'),
+              ),
+              SwitchListTile.adaptive(
+                value: YappaAudioPreferences.duckForSpeech,
+                onChanged: (value) async {
+                  await _run(() async {
+                    await YappaAudioPreferences.setDuckForSpeech(value);
+                  });
+                },
+                contentPadding: EdgeInsets.zero,
+                title: const Text('When text to speech plays'),
+              ),
+              if (YappaAudioPreferences.duckForVoice ||
+                  YappaAudioPreferences.duckForSpeech)
+                _LabeledSliderRow(
+                  label: 'Music level',
+                  value: YappaAudioPreferences.duckLevel,
+                  min: YappaAudioPreferences.duckLevelMin,
+                  max: YappaAudioPreferences.duckLevelMax,
+                  displayText:
+                      '${(YappaAudioPreferences.duckLevel * 100).round()}%',
+                  onChanged: (value) async {
+                    await _run(() async {
+                      await YappaAudioPreferences.setDuckLevel(
+                        (value * 20).round() / 20,
+                      );
+                    });
+                  },
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        SettingsCard(
           title: 'Sing along',
           subtitle:
               'In a voice deck with the DJ playing, Yappa keeps everyone\'s '

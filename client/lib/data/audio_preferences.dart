@@ -15,6 +15,9 @@ class YappaAudioPreferences {
   static const _echoCancellationKey = 'yappa_audio_echo_cancellation';
   static const _noiseSuppressionKey = 'yappa_audio_noise_suppression';
   static const _autoGainControlKey = 'yappa_audio_auto_gain_control';
+  static const _duckForVoiceKey = 'yappa_audio_duck_for_voice';
+  static const _duckForSpeechKey = 'yappa_audio_duck_for_speech';
+  static const _duckLevelKey = 'yappa_audio_duck_level';
   static const _singAlongFollowKey = 'yappa_audio_sing_along_follow';
   static const _singAlongFineTuneKey = 'yappa_audio_sing_along_fine_tune_ms';
 
@@ -38,6 +41,15 @@ class YappaAudioPreferences {
   static bool singAlongFollow = true;
   static int singAlongFineTuneMs = 0;
   static const int singAlongFineTuneLimitMs = 250;
+
+  /// Ducking: lower the DJ music on this device while someone in the call
+  /// talks ([duckForVoice]) or text to speech plays ([duckForSpeech]), to
+  /// [duckLevel] of its normal volume.
+  static bool duckForVoice = true;
+  static bool duckForSpeech = true;
+  static double duckLevel = 0.35;
+  static const double duckLevelMin = 0.05;
+  static const double duckLevelMax = 0.9;
 
   static Future<void> load() async {
     if (_loaded) return;
@@ -68,6 +80,12 @@ class YappaAudioPreferences {
     noiseSuppression = prefs.getBool(_noiseSuppressionKey) ?? true;
     autoGainControl = prefs.getBool(_autoGainControlKey) ?? true;
     singAlongFollow = prefs.getBool(_singAlongFollowKey) ?? true;
+    duckForVoice = prefs.getBool(_duckForVoiceKey) ?? true;
+    duckForSpeech = prefs.getBool(_duckForSpeechKey) ?? true;
+    duckLevel = (prefs.getDouble(_duckLevelKey) ?? 0.35).clamp(
+      duckLevelMin,
+      duckLevelMax,
+    );
     singAlongFineTuneMs = (prefs.getInt(_singAlongFineTuneKey) ?? 0).clamp(
       -singAlongFineTuneLimitMs,
       singAlongFineTuneLimitMs,
@@ -169,6 +187,27 @@ class YappaAudioPreferences {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_noiseSuppressionKey, value);
+  }
+
+  static Future<void> setDuckForVoice(bool value) async {
+    await load();
+    duckForVoice = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_duckForVoiceKey, value);
+  }
+
+  static Future<void> setDuckForSpeech(bool value) async {
+    await load();
+    duckForSpeech = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_duckForSpeechKey, value);
+  }
+
+  static Future<void> setDuckLevel(double value) async {
+    await load();
+    duckLevel = value.clamp(duckLevelMin, duckLevelMax);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_duckLevelKey, duckLevel);
   }
 
   static Future<void> setSingAlongFollow(bool value) async {

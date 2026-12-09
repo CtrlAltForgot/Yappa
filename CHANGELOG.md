@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Talk over music (client only): the DJ music on a device fades to 35% (a
+  setting) while someone else in its voice deck is speaking and back up
+  0.7 s after they stop. Local to each device. Half as deep for the person
+  the room is singing along with. `DjController.setSpeechPlaying` gives
+  text to speech the same dip. Settings > Audio > Talk over music.
 - Sing along (client only): while in a voice deck with the DJ playing, the
   music is held within about 35 ms of the server clock instead of 600 ms,
   and when one person holds a voice for a few seconds every other device

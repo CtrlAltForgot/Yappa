@@ -300,6 +300,14 @@ class SingAlongCoordinator {
   /// tight to the clock but never shifts.
   final bool Function() followSinger;
 
+  /// Called with the level the music should drop to while someone in the
+  /// call is talking, or null when it should come back.
+  final void Function(double? level)? duck;
+
+  /// The level to duck to (0 to 1), or null when the person switched
+  /// ducking for voices off.
+  final double? Function()? duckLevel;
+
   final int Function() _now;
 
   SingAlongCoordinator({
@@ -307,10 +315,16 @@ class SingAlongCoordinator {
     required this.apply,
     required this.fineTuneMs,
     required this.followSinger,
+    this.duck,
+    this.duckLevel,
     int Function()? now,
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
 
-  static const _tick = Duration(milliseconds: 250);
+  static const _tick = Duration(milliseconds: 125);
+
+  /// How long the music stays down after the last word, so it does not
+  /// pump up and down between words.
+  static const _duckHoldMs = 700;
   static const _measureEveryMs = 2000;
   static const _publishEveryMs = 5000;
 
@@ -323,6 +337,8 @@ class SingAlongCoordinator {
   int _lastPublishedAt = 0;
   String? _singer;
   int _musicDelayMs = 0;
+  int _lastTalkAt = 0;
+  double? _ducked;
 
   /// Who the music is lined up to, or null. This device's own id when it
   /// is the singer.
@@ -342,6 +358,8 @@ class SingAlongCoordinator {
     _musicDelayMs = 0;
     _lastPublishedAt = 0;
     _lastMeasuredAt = 0;
+    _lastTalkAt = 0;
+    _setDuck(null);
     if (active) {
       _timer = Timer.periodic(_tick, (_) => unawaited(tick()));
     }
@@ -355,11 +373,13 @@ class SingAlongCoordinator {
     if (localId == null) return;
     final now = _now();
     final remotes = voice.remoteIds;
+    final voicing = voice.voicingIds;
     final singer = _tracker.update(
       nowMs: now,
-      voicing: voice.voicingIds,
+      voicing: voicing,
       present: {localId, ...remotes},
     );
+    _updateDuck(now, voicing, localId, singer);
 
     if (now - _lastPublishedAt >= _publishEveryMs) {
       _lastPublishedAt = now;
@@ -400,6 +420,39 @@ class SingAlongCoordinator {
       // messages are not kept for them.
       await voice.publishSendDelayMs(sendDelayMs(roundTripMs: rtt).round());
     } catch (_) {}
+  }
+
+  /// Lowers the music while someone else in the call is making sound. A
+  /// person's own voice does not duck their own music. For someone the room
+  /// is singing along with, the music only drops halfway, so a singer is
+  /// clear without the song disappearing under them.
+  void _updateDuck(
+    int now,
+    Set<String> voicing,
+    String localId,
+    String? singer,
+  ) {
+    final level = duckLevel?.call();
+    if (level == null) {
+      _setDuck(null);
+      return;
+    }
+    final others = voicing.where((id) => id != localId).toSet();
+    if (others.isNotEmpty) _lastTalkAt = now;
+    if (now - _lastTalkAt >= _duckHoldMs) {
+      _setDuck(null);
+      return;
+    }
+    // While holding after the last word, keep the level as it was.
+    if (others.isEmpty) return;
+    final onlySinger = singer != null && others.every((id) => id == singer);
+    _setDuck(onlySinger ? (1 + level) / 2 : level);
+  }
+
+  void _setDuck(double? level) {
+    if (level == _ducked) return;
+    _ducked = level;
+    duck?.call(level);
   }
 
   void _set(int musicDelayMs) {

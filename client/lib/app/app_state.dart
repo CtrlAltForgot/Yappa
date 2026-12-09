@@ -80,6 +80,10 @@ class AppState extends ChangeNotifier {
     apply: dj.setVoiceSync,
     fineTuneMs: () => YappaAudioPreferences.singAlongFineTuneMs,
     followSinger: () => YappaAudioPreferences.singAlongFollow,
+    duck: (level) => dj.setDuck('voice', level),
+    duckLevel: () => YappaAudioPreferences.duckForVoice
+        ? YappaAudioPreferences.duckLevel
+        : null,
   );
 
   /// Who the DJ music is lined up to right now (this account's own id when
