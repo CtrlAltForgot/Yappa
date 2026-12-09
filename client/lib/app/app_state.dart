@@ -54,7 +54,9 @@ class AppState extends ChangeNotifier {
   static const _globalYuidKey = 'yappa_global_yuid';
   static const _voiceMemberVolumesKey = 'yappa_voice_member_volumes';
   static const int _persistedMessagesPerChannel = 200;
-  static const int _activeMessagesPerChannel = 1000;
+  // The message viewport measures this bounded page exactly so mixed-height
+  // previews do not make the scrollbar resize while it is being used.
+  static const int _activeMessagesPerChannel = 200;
 
   final ApiClient _api = ApiClient();
   final SecretStorage _secretStorage;
@@ -984,6 +986,24 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Finish native media capture before Flutter destroys its Linux GL view.
+  Future<void> prepareForAppExit() async {
+    _voiceJoinGeneration += 1;
+    _mediaE2ee.end();
+    try {
+      await _voiceTransport.leaveVoiceChannel();
+    } catch (_) {}
+    try {
+      await stopMicInputCapture();
+    } catch (_) {}
+    final realtime = _realtime;
+    if (realtime != null && isInVoiceDeckOnSelectedServer) {
+      try {
+        await realtime.leaveVoiceDeck().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+  }
+
   void _ensureVoiceJoinCurrent(
     int generation, {
     required String serverId,
@@ -1609,7 +1629,16 @@ class AppState extends ChangeNotifier {
         token: token,
       );
     } on ApiException catch (error) {
+      if (error.statusCode == 404) {
+        throw ApiException(
+          'This server needs the current Yappa backend before storage usage can be shown.',
+          statusCode: 404,
+          code: 'server_update_required',
+        );
+      }
       throw Exception(error.message);
+    } catch (_) {
+      throw Exception('Could not reach this server to check storage usage.');
     }
   }
 

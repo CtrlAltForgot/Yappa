@@ -30,6 +30,7 @@ void main() {
               'usage': {
                 'databaseBytes': 100,
                 'ordinaryAttachmentBytes': 200,
+                'imageAttachmentBytes': 75,
                 'encryptedAttachmentBytes': 300,
                 'backupBytes': null,
                 'backupMonitoringEnabled': false,
@@ -53,8 +54,48 @@ void main() {
     expect(storage.acceptsDurableWrites, true);
     expect(storage.availableBytes, 1500);
     expect(storage.databaseBytes, 100);
+    expect(storage.imageAttachmentBytes, 75);
     expect(storage.encryptedAttachmentBytes, 300);
     expect(storage.backupMonitoringEnabled, false);
     expect(storage.backupBytes, isNull);
+  });
+
+  test('rejects incomplete usage instead of showing a false zero', () async {
+    final api = ApiClient(
+      clientFactory: (_) => MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'storage': {
+              'status': 'healthy',
+              'acceptsDurableWrites': true,
+              'filesystem': {'availableBytes': 1, 'totalBytes': 2},
+              'thresholds': {'warningFreeBytes': 1, 'criticalFreeBytes': 1},
+              'usage': {
+                'databaseBytes': 1,
+                'ordinaryAttachmentBytes': 1,
+                'encryptedAttachmentBytes': 1,
+                'backupBytes': null,
+                'backupMonitoringEnabled': false,
+              },
+            },
+          }),
+          200,
+        ),
+      ),
+    );
+
+    await expectLater(
+      api.fetchServerStorage(
+        baseUrl: 'http://127.0.0.1:4100',
+        token: 'owner-token',
+      ),
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.code,
+          'code',
+          'invalid_storage_response',
+        ),
+      ),
+    );
   });
 }

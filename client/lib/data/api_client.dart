@@ -533,6 +533,7 @@ class ServerStorageStatus {
   final int criticalFreeBytes;
   final int databaseBytes;
   final int ordinaryAttachmentBytes;
+  final int imageAttachmentBytes;
   final int encryptedAttachmentBytes;
   final int? backupBytes;
   final bool backupMonitoringEnabled;
@@ -546,31 +547,50 @@ class ServerStorageStatus {
     required this.criticalFreeBytes,
     required this.databaseBytes,
     required this.ordinaryAttachmentBytes,
+    required this.imageAttachmentBytes,
     required this.encryptedAttachmentBytes,
     required this.backupBytes,
     required this.backupMonitoringEnabled,
   });
 
   factory ServerStorageStatus.fromJson(Map<String, dynamic> json) {
+    int readBytes(Map<String, dynamic> source, String key) {
+      final value = source[key];
+      if (value is! num || value < 0 || !value.isFinite) {
+        throw const FormatException('Incomplete server storage data.');
+      }
+      return value.toInt();
+    }
+
     final filesystem = Map<String, dynamic>.from(json['filesystem'] as Map);
     final thresholds = Map<String, dynamic>.from(json['thresholds'] as Map);
     final usage = Map<String, dynamic>.from(json['usage'] as Map);
+    final status = json['status'];
+    final acceptsDurableWrites = json['acceptsDurableWrites'];
+    final backupMonitoringEnabled = usage['backupMonitoringEnabled'];
+    if (status is! String ||
+        !const {'healthy', 'warning', 'critical'}.contains(status) ||
+        acceptsDurableWrites is! bool ||
+        backupMonitoringEnabled is! bool) {
+      throw const FormatException('Incomplete server storage data.');
+    }
+    final rawBackupBytes = usage['backupBytes'];
+    final backupBytes = rawBackupBytes == null
+        ? null
+        : readBytes(usage, 'backupBytes');
     return ServerStorageStatus(
-      status: json['status']?.toString() ?? 'unavailable',
-      acceptsDurableWrites: json['acceptsDurableWrites'] as bool? ?? false,
-      availableBytes: (filesystem['availableBytes'] as num?)?.toInt() ?? 0,
-      totalBytes: (filesystem['totalBytes'] as num?)?.toInt() ?? 0,
-      warningFreeBytes: (thresholds['warningFreeBytes'] as num?)?.toInt() ?? 0,
-      criticalFreeBytes:
-          (thresholds['criticalFreeBytes'] as num?)?.toInt() ?? 0,
-      databaseBytes: (usage['databaseBytes'] as num?)?.toInt() ?? 0,
-      ordinaryAttachmentBytes:
-          (usage['ordinaryAttachmentBytes'] as num?)?.toInt() ?? 0,
-      encryptedAttachmentBytes:
-          (usage['encryptedAttachmentBytes'] as num?)?.toInt() ?? 0,
-      backupBytes: (usage['backupBytes'] as num?)?.toInt(),
-      backupMonitoringEnabled:
-          usage['backupMonitoringEnabled'] as bool? ?? false,
+      status: status,
+      acceptsDurableWrites: acceptsDurableWrites,
+      availableBytes: readBytes(filesystem, 'availableBytes'),
+      totalBytes: readBytes(filesystem, 'totalBytes'),
+      warningFreeBytes: readBytes(thresholds, 'warningFreeBytes'),
+      criticalFreeBytes: readBytes(thresholds, 'criticalFreeBytes'),
+      databaseBytes: readBytes(usage, 'databaseBytes'),
+      ordinaryAttachmentBytes: readBytes(usage, 'ordinaryAttachmentBytes'),
+      imageAttachmentBytes: readBytes(usage, 'imageAttachmentBytes'),
+      encryptedAttachmentBytes: readBytes(usage, 'encryptedAttachmentBytes'),
+      backupBytes: backupBytes,
+      backupMonitoringEnabled: backupMonitoringEnabled,
     );
   }
 }
@@ -1185,9 +1205,16 @@ class ApiClient {
       '$normalized/api/server/storage',
       token: token,
     );
-    return ServerStorageStatus.fromJson(
-      Map<String, dynamic>.from(json['storage'] as Map),
-    );
+    try {
+      return ServerStorageStatus.fromJson(
+        Map<String, dynamic>.from(json['storage'] as Map),
+      );
+    } on Object {
+      throw ApiException(
+        'The server returned incomplete storage data.',
+        code: 'invalid_storage_response',
+      );
+    }
   }
 
   Future<ServerSettings> updateServerSettings({

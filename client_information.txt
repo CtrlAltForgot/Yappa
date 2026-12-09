@@ -1,4 +1,4 @@
-📝 Yappa Update — August 2, 2026 📝
+📝 Yappa Update — September 29, 2026 📝
 
 This release brings Yappa’s client and self-hosted server back into sync and
 makes major progress toward a dependable first public release.
@@ -46,12 +46,34 @@ independent review justify that claim.
   avoiding unnecessary signing setup when you are alone in a voice deck.
   Encryption errors now identify the setup stage that failed instead of only
   showing a generic stack-overflow message.
+- Fixed a separate Linux call-join stack overflow in the secure local network
+  connection. A real Nobara call stayed connected through the trusted HTTPS
+  route without falling out of the deck during signaling.
+- Closing Yappa during a screen share now stops the local capture before the
+  window shuts down. The Linux launcher now gives Yappa its own entry in app
+  monitors while keeping existing saved nodes and sessions.
+- A temporary Linux wallet error during startup is retried briefly. If the
+  wallet stays unavailable, Yappa asks you to unlock it instead of showing a
+  broken technical error.
+- Ordinary chat now keeps its scrollbar steady while scrolling through large
+  images, link previews, and short messages. Older and newer pages remain
+  available at the ends of the conversation.
+- The Linux Wayland build can now draw above 60 frames per second on faster
+  displays. Actual smoothness still depends on graphics load and the display
+  where the window is shown.
+- Deleting a message with an image also removes its
+  file without a server error. An expired attachment stays visible in the
+  conversation as unavailable instead of disappearing without explanation.
+- Server owners can inspect storage usage and set chat-file retention in
+  Server Admin → Storage. “Keep forever” is the default; an optional time
+  limit applies to future uploads only. Older servers show that a server
+  update is needed for storage usage.
 - After reconnecting, ordinary text feeds now resume from an authenticated
   history checkpoint and retrieve every missed page in order instead of merely
   replacing the screen with the latest batch.
-- New and upgraded servers now keep chat attachments indefinitely unless an
-  authorized person explicitly deletes them. Yappa no longer schedules
-  ordinary or encrypted chat files to disappear after 30 days.
+- New and upgraded servers keep chat attachments indefinitely by default.
+  Yappa no longer schedules ordinary or encrypted chat files to disappear
+  after 30 days unless the server owner selects a new time limit.
 - Encrypted feeds can now offer older history directly from one of your
   existing Yappa devices to another. You choose the exact destination and
   confirm before sharing; the receiving device verifies the complete encrypted

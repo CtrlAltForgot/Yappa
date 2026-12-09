@@ -119,7 +119,7 @@ backfill. Rollback to schema 2 requires the normal complete pre-upgrade
 restore.
 
 Schema version `4` establishes indefinite chat-attachment retention as the
-only public-release policy. It changes fresh-server retention to `0`, resets
+default public-release policy. It changes fresh-server retention to `0`, resets
 existing server settings to `0`, and clears `expires_at` from every active
 ordinary and encrypted attachment so previously scheduled cleanup cannot
 silently remove chat history after upgrade. Explicitly deleted rows remain
@@ -127,6 +127,14 @@ deleted and are not resurrected. A version-3 fixture proves the setting and
 active attachment are preserved while their implicit expiry is removed.
 Rollback to schema 3 requires the normal complete pre-upgrade restore; opening
 the migrated database with a schema-3 binary is forbidden.
+
+The 2026-09-29 owner Storage control uses the existing retention column and
+does not require another schema migration. A nonzero 1-3650 day setting applies
+only to new ordinary and encrypted uploads. Setting retention back to `0`
+clears pending expiry from still-active attachments in the same transaction as
+the policy update; it never revives deleted rows. A tested message-deletion
+path first tombstones and detaches every linked attachment, including expired
+ones, so its parent message can be removed without a foreign-key failure.
 
 Schema 5 adds `history_recovery_device_keys`, a dedicated, YUID-authorized
 X25519 public-key directory for explicit same-account encrypted-history
@@ -157,11 +165,19 @@ and preservation of one user, ten legacy messages, and zero MLS deliveries.
 The backend health check passed and the container remained UID/GID 1000 with
 `no-new-privileges`.
 
-Schema version 4 has not been deployed to production because approved Unraid
-access is unavailable. Deployment requires the normal encrypted, verified
-pre-upgrade backup and post-migration checks for schema version, zero active
-attachment expiries, preserved attachment rows/files, SQLite integrity, and
-backend health.
+Schema version 4 had not been deployed as of the 2026-07-28 record. On
+2026-09-29, the live server was confirmed at schema 3 and lacked
+`/api/server/storage`. An encrypted pre-upgrade backup was created and
+independently restore-tested (schema 3, two users, 18 messages). A separate
+restored copy migrated to schema 6 with two users, 18 messages, four attachment
+records, no active attachment expiries, no foreign-key violations, and SQLite
+integrity `ok`. The live server then migrated to schema 6 with those same
+counts and integrity results, and passed installation verification for HTTPS,
+realtime, and guarded LiveKit routes. The encrypted backup and previous runtime
+are retained for recovery. An unauthenticated Storage request now returns 401
+instead of 404. The owner confirmed Storage figures load in the rebuilt Linux
+client. The message-deletion repair passed synthetic authenticated tests, but
+no production message was deleted during acceptance.
 
 On 2026-07-24, the production schema-3 installation completed a real
 passphrase-encrypted backup with checksum-verified `age` v1.3.1 and the bundled

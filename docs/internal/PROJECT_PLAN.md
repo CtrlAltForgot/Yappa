@@ -127,6 +127,14 @@ sharing retain the public LiveKit hostname and trusted certificate while
 dialing the discovered LAN IP. Branding, legacy attachment, and encrypted
 attachment multipart uploads now use the same scoped client transport rather
 than opening a separate connection that bypasses the verified LAN route.
+The 2026-09-29 Nobara voice retest exposed a recursion in the LiveKit LAN
+override: its HTTP-client factory called `HttpClient` through that same
+override. It now constructs a fresh direct client through the base override
+implementation for each request, preserving the public TLS hostname and
+certificate check. A focused regression test passes, and a local Linux call
+stayed connected through signaling and the frame-encryption-ready event.
+The KDE screen chooser and local share preview also worked. Remote media and
+off-LAN routing remain unverified.
 Automated client coverage proves encrypted uploads use the configured
 transport and reject substituted server metadata. On the production LAN,
 accessing the public hostname through the router failed, confirming that this
@@ -1004,6 +1012,70 @@ that the repository is ahead of the deployed server.
 
 ## Current Release Priorities
 
+Linux high-refresh scrolling has an isolated Flutter 3.44.7 engine patch for
+the pinned engine revision `69c8c61792f04cc809dfef0c910414fb9afc06cd`.
+The stock Linux embedder used its 60 Hz fallback VSync path, and KDE's GTK/X11
+route also ticked at 60 Hz. The patch adds display-rate VSync and promptly
+processes GTK draw requests; Yappa's launcher selects native Wayland on
+Wayland sessions. On 2026-09-30 an isolated 164.8 Hz probe moved from
+16.667 ms to about 6.067 ms framework frame intervals. Native Wayland surface
+frame requests moved from a 16.612 ms to a 6.047 ms median with the prompt
+draw, while a minimal GTK window ticked at about 165 Hz. Four focused engine
+tests passed, covering 60 Hz fallback, 144 Hz timing, and a display-rate
+change. The patched local Yappa bundle was launched with the existing profile;
+owner scroll and media retests remain open. The standard GitHub Actions Linux
+artifact still bundles the stock engine until this pinned patch is included
+in that workflow. Recheck the patch and physical presentation when updating
+Flutter; see `client/packaging/linux/README-high-refresh.md` and
+`flutter/flutter#183703`.
+
+The Linux GTK application ID remains `com.example.Yappa` because it names
+the existing preferences and Secret Service profile. The packaged desktop
+entry now uses that same ID, with the older `chat.yappa.client` launcher kept
+as a hidden compatibility alias. A 2026-09-29 KDE retest showed a
+standalone Yappa application row when launched as a named user service, with
+the saved server and sign-in intact. The ordinary desktop-menu launch has not
+been checked separately. At the default 1080p/60 screen-share tier, the
+Nobara process group used about 470 MiB and multiple CPU cores in software
+capture/encoding. The 8.6 GiB
+application in the user's monitor screenshot was Vinegar, not Yappa.
+
+The 2026-09-29 ordinary-chat scroll retest found a second, app-level problem
+separate from Linux's 60 Hz presentation limit: a lazy mixed-height message
+list changed its estimated scroll extent as images and link previews entered
+view. A synthetic 80-message widget test moved the estimate from 75,326 to
+38,982 pixels without changing the data. Ordinary chat now lays out its
+bounded 200-message active window exactly and continues to page at either
+edge; the same test holds the extent at 38,435 pixels throughout the scroll,
+and the existing older/newer viewport-anchor test passes. Encrypted channels
+with more than 200 projected messages retain the lazy list for memory safety
+and still need a separate large-history scroll solution. The owner confirmed
+steady scrolling in the rebuilt ordinary-chat client on 2026-09-29.
+
+The same pass found that deleting a message with an ordinary attachment could
+violate SQLite's attachment-to-message foreign key, including when the file
+had already expired. The server now tombstones and detaches all linked
+attachment records in the same transaction as message deletion, then removes
+their files. A disposable authenticated integration test covers live and
+already-expired images and preserves the owner/author deletion boundary.
+The owner Storage tab now exposes chat-file retention and truthful image,
+attachment, backup, and disk-headroom reporting. A missing backup folder is
+shown as unavailable rather than zero. The live server initially returned
+HTTP 404 for `/api/server/storage`. On 2026-09-29, the existing development
+SSH key allowed deployment after an encrypted backup was independently
+restore-tested. A schema-3 backup copy migrated cleanly to schema 6 with two
+users, 18 messages, four attachment records, no foreign-key violations, and
+SQLite integrity `ok`. The live upgrade passed installation verification,
+including HTTPS, realtime, and guarded LiveKit routes; the same row counts and
+integrity results held after the upgrade. An unauthenticated Storage request
+now returns HTTP 401, confirming the protected route is deployed. The owner
+confirmed that Storage figures load and ordinary-chat scrolling is steady in
+the rebuilt Linux client. The old-image deletion path remains synthetic-test
+verified; no production message was deleted during acceptance.
+The complete backend test command passed;
+Flutter analysis found no issues, and the full Flutter suite passed 92 tests
+with one skip when the packaged native MLS library was on the lookup path.
+
 Chat timestamps remain stored and transported as UTC. The desktop message
 surface now converts them to the operating system's local timezone before
 formatting times, grouping consecutive messages by day, or choosing
@@ -1288,7 +1360,7 @@ Current implementation slice:
   `(channel_id, id)` index with an asserted SQLite query plan. The client
   validates page metadata, deduplicates chronological pages, offers older and
   newer edge navigation, persists only the newest 200 plaintext messages per
-  channel, and slides a 1,000-message active window using authenticated return
+  channel, and originally slid a 1,000-message active window using authenticated return
   boundaries. Focused backend and client tests, Flutter analysis, the complete
   63-test Flutter
   suite, and the complete backend/security/deployment-policy suite pass
@@ -1312,7 +1384,8 @@ Current implementation slice:
   backward recovery boundary. Multi-page forward ordering/no-overlap, empty
   catch-up, cursor integrity, and both indexed query directions are tested.
   The client now slides backward or forward at the corresponding scroll edge,
-  evicts the opposite side at 1,000 rows, and mints an authenticated exact
+  originally evicted the opposite side at 1,000 rows (200 after the
+  2026-09-29 exact-layout scroll fix), and mints an authenticated exact
   return cursor instead of constructing one locally. New realtime rows do not
   silently disrupt an older visible window. Bidirectional 100-row replacement
   widget coverage holds the retained visible item within one logical pixel,

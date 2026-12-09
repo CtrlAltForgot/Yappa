@@ -46,4 +46,5 @@ build paths, smoke-test packages, generate checksums/SPDX evidence, and request
 GitHub provenance attestations. Builds remain unsigned pre-alpha artifacts.
 
 [Project home](../README.md) · [Development guide](../docs/development/DEVELOPMENT.md) ·
-[Testing](../docs/development/TESTING.md) · [Screen sharing](../docs/platform/SCREEN_SHARING.md)
+[Testing](../docs/development/TESTING.md) · [Screen sharing](../docs/platform/SCREEN_SHARING.md) ·
+[Linux high refresh build](packaging/linux/README-high-refresh.md)

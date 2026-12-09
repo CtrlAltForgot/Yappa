@@ -1,6 +1,6 @@
 # Yappa Persistent Chat
 
-Last verified: 2026-07-28
+Last source-verified: 2026-09-29. Live server deployment remains pending.
 
 ## Product Contract
 
@@ -45,7 +45,7 @@ client must not make the conversation look complete when it is not.
 - The desktop client exposes explicit older/newer history navigation, validates
   cursor response consistency, deduplicates pages, and preserves chronological
   ordering. Its ordinary plaintext cache persists only the newest 200 messages
-  per channel and its active window remains capped at 1,000 messages. Reaching
+  per channel and its active window is capped at 200 messages. Reaching
   either scroll edge can shift that bounded window while retaining an
   authenticated cursor back toward the evicted side; evicted rows remain
   authoritative and recoverable from the server.
@@ -58,10 +58,11 @@ client must not make the conversation look complete when it is not.
   cursor-bearing rejection. Full durable paging still requires the current
   backend contract.
 - Before shifting either edge, the client records a visible retained message
-  boundary. It restores that boundary after the lazy list is rebuilt, including
-  when the retained item must first be materialized from its new approximate
-  list position. A widget test replaces 100-row windows backward and forward
-  and holds the retained item within one logical pixel in both directions.
+  boundary. It restores that boundary after the list is rebuilt. Ordinary chat
+  now lays out its bounded active window exactly, avoiding a scrollbar that
+  changes size as mixed-height messages pass through the viewport. A widget
+  test replaces 100-row windows backward and forward and holds the retained
+  item within one logical pixel in both directions.
 - Authenticated clients can mint an opaque before/after cursor for an exact
   retained message boundary. The server resolves that message inside the
   requested plaintext channel and binds the cursor to server, channel,
@@ -69,7 +70,7 @@ client must not make the conversation look complete when it is not.
   numeric cursors locally.
 - The client persists viewer-bound forward and backward cursors alongside its
   bounded cache. Reconnect follows every forward continuation with cursor-loop
-  detection, deduplicates missed realtime rows, retains the newest 1,000
+  detection, deduplicates missed realtime rows, retains the newest 200
   messages, and preserves a backward recovery boundary. A cursor invalidated
   by account/server-secret change fails closed and refreshes from a new
   authenticated newest page.
@@ -90,8 +91,12 @@ client must not make the conversation look complete when it is not.
 - Fresh servers now use indefinite (`0`) retention for ordinary and encrypted
   chat attachments. Schema version 4 clears scheduled expiry from every active
   attachment and resets the server policy to indefinite without resurrecting
-  explicitly deleted rows. The API rejects timed-retention settings until a
-  visible, prospective, authorized policy is designed and tested.
+  explicitly deleted rows. The owner Storage tab now offers a visible 1-3650
+  day policy for future uploads, while Keep forever remains the default.
+  Returning to forever clears pending expiry from active files only. Expired
+  ordinary attachments remain visible as unavailable records without download
+  grants; explicit message deletion tombstones and detaches every linked
+  attachment before deleting the message.
 - The backend measures filesystem headroom before accepting plaintext
   messages, MLS deliveries, and ordinary/encrypted attachment uploads.
   Defaults reserve 512 MiB as critical headroom and warn below 2 GiB; both are
@@ -101,13 +106,21 @@ client must not make the conversation look complete when it is not.
   and an attachment file is removed if its metadata transaction cannot commit.
 - An owner-only storage endpoint reports healthy/warning/critical state,
   filesystem free/total bytes, thresholds, database/WAL/SHM bytes, and separate
-  ordinary/encrypted attachment bytes without exposing message content or
-  filesystem paths. Backup bytes are reported only when an explicit protected
-  backup root is mounted and configured.
+  ordinary/encrypted attachment bytes and an ordinary-image subset without
+  exposing message content or filesystem paths. Backup bytes are reported only
+  when an explicit protected backup root is mounted and readable. A failed
+  optional backup scan is marked unknown rather than zero.
 - Server Admin now includes a Storage surface with clear healthy/warning/
   critical state, free space, reserves, database and attachment sizes, backup
   monitoring state, and manual refresh. It never displays server paths or chat
   content.
+
+The 2026-09-29 local tests cover scroll extent, attachment-deletion foreign
+keys, prospective timed uploads, policy reversal, tombstones, and incomplete
+storage responses. The deployed server returned HTTP 404 for the Storage API
+through its LAN HTTPS route. Source changes need a verified backup and Unraid
+deployment before the owner panel can show live usage or the delete fix can be
+accepted in production.
 
 These facts prove a useful persistence foundation, not the complete product
 contract.
@@ -148,8 +161,8 @@ contract.
 - Retain encrypted payloads as opaque ciphertext. The server must never need
   message plaintext to paginate, replicate, back up, or restore history.
 - Store large attachment bytes outside hot message rows, addressed by durable
-  metadata and integrity hashes. Default chat attachment expiry must be
-  disabled; any future retention policy must be explicit, prospective,
+  metadata and integrity hashes. Default chat attachment expiry stays disabled;
+  an owner-selected time limit is explicit, prospective for new uploads,
   visible, authorized, and tested.
 - Enforce transactional message/attachment linking and idempotent client
   operation IDs so retries cannot create duplicates or unattached permanent

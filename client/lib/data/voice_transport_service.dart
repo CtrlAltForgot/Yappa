@@ -9,6 +9,7 @@ import 'package:flutter_webrtc/yappa_portal_capture.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
 
 import 'audio_preferences.dart';
+import 'secure_lan_http_overrides.dart';
 import 'video_preferences.dart';
 
 enum VoiceTransportQualityPreset { lowLatency, balanced, highQuality }
@@ -401,10 +402,9 @@ class VoiceTransportService extends ChangeNotifier {
       }
 
       if (useSecureLanRoute) {
-        await HttpOverrides.runZoned<Future<void>>(
+        await HttpOverrides.runWithHttpOverrides<Future<void>>(
           connectRoom,
-          createHttpClient: (context) => _secureLanHttpClient(
-            context: context,
+          SecureLanHttpOverrides(
             expectedHost: serverUri.host,
             lanHost: lanHost!,
             lanPort: lanTlsPort,
@@ -454,30 +454,6 @@ class VoiceTransportService extends ChangeNotifier {
       );
       rethrow;
     }
-  }
-
-  HttpClient _secureLanHttpClient({
-    required SecurityContext? context,
-    required String expectedHost,
-    required String lanHost,
-    required int lanPort,
-  }) {
-    final client = HttpClient(context: context);
-    client.findProxy = (_) => 'DIRECT';
-    client.connectionTimeout = const Duration(seconds: 6);
-    client.connectionFactory = (requestUri, proxyHost, proxyPort) async {
-      if (proxyHost != null ||
-          proxyPort != null ||
-          requestUri.host.toLowerCase() != expectedHost.toLowerCase()) {
-        throw const SocketException('Invalid secure LAN media route.');
-      }
-      final rawTask = await Socket.startConnect(lanHost, lanPort);
-      final secureSocket = rawTask.socket.then(
-        (socket) => SecureSocket.secure(socket, host: requestUri.host),
-      );
-      return ConnectionTask.fromSocket(secureSocket, rawTask.cancel);
-    };
-    return client;
   }
 
   Future<void> leaveVoiceChannel() async {

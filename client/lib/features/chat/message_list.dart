@@ -77,64 +77,87 @@ class MessageList extends StatelessWidget {
     final keys = messageItemKeys;
     final sourceIndexByKey = <Key, int>{};
     if (keys != null) {
-      for (var index = 0; index < messages.length; index += 1) {
-        final message = messages[index];
-        final key = keys.putIfAbsent(message.id, GlobalKey.new);
-        sourceIndexByKey[key] = index;
+      final visibleIds = messages.map((message) => message.id).toSet();
+      keys.removeWhere((id, _) => !visibleIds.contains(id));
+      if (messages.length > 200) {
+        for (var index = 0; index < messages.length; index += 1) {
+          final key = keys.putIfAbsent(messages[index].id, GlobalKey.new);
+          sourceIndexByKey[key] = index;
+        }
       }
     }
 
-    return ListView.builder(
+    Widget buildMessage(int sourceIndex) {
+      final message = messages[sourceIndex];
+      final previous = sourceIndex == 0 ? null : messages[sourceIndex - 1];
+      final startsDay =
+          previous == null || !_isSameDay(previous.sentAt, message.sentAt);
+      final showHeader =
+          previous == null ||
+          startsDay ||
+          !_isSameAuthor(previous, message) ||
+          message.sentAt.difference(previous.sentAt).abs() >
+              const Duration(minutes: 7);
+
+      return Column(
+        key:
+            keys?.putIfAbsent(message.id, GlobalKey.new) ??
+            ValueKey<String>('message-${message.id}'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (startsDay) _MessageDayDivider(date: message.sentAt),
+          _MessageTile(
+            key: ValueKey<String>('message-item-${message.id}'),
+            message: message,
+            member: _resolveMemberForMessage(message),
+            showHeader: showHeader,
+            previewLoader: previewLoader,
+            currentUserId: currentUserId,
+            canDeleteAnyMessage: canDeleteAnyMessage,
+            onEditMessage: onEditMessage,
+            onDeleteMessage: onDeleteMessage,
+            onDownloadEncryptedAttachment: onDownloadEncryptedAttachment,
+            onPreviewEncryptedAttachment: onPreviewEncryptedAttachment,
+            onToggleReaction: onToggleReaction,
+          ),
+        ],
+      );
+    }
+
+    if (messages.length > 200) {
+      // Encrypted history can currently exceed the plaintext working window.
+      // Keep that exceptional case lazy to avoid eagerly loading every asset.
+      return ListView.builder(
+        key: const ValueKey<String>('message-list-scroll'),
+        controller: controller,
+        reverse: true,
+        padding: const EdgeInsets.fromLTRB(8, 16, 12, 10),
+        findChildIndexCallback: keys == null
+            ? null
+            : (key) {
+                final sourceIndex = sourceIndexByKey[key];
+                return sourceIndex == null
+                    ? null
+                    : messages.length - 1 - sourceIndex;
+              },
+        itemCount: messages.length,
+        itemBuilder: (context, index) =>
+            buildMessage(messages.length - 1 - index),
+      );
+    }
+
+    // Plaintext history is a bounded 200-message window. Laying out this
+    // window gives Flutter an exact scroll extent even with large previews.
+    return SingleChildScrollView(
       key: const ValueKey<String>('message-list-scroll'),
       controller: controller,
       reverse: true,
       padding: const EdgeInsets.fromLTRB(8, 16, 12, 10),
-      findChildIndexCallback: keys == null
-          ? null
-          : (key) {
-              final sourceIndex = sourceIndexByKey[key];
-              return sourceIndex == null
-                  ? null
-                  : messages.length - 1 - sourceIndex;
-            },
-      itemBuilder: (context, index) {
-        final sourceIndex = messages.length - 1 - index;
-        final message = messages[sourceIndex];
-        final previous = sourceIndex == 0 ? null : messages[sourceIndex - 1];
-        final startsDay =
-            previous == null || !_isSameDay(previous.sentAt, message.sentAt);
-        final showHeader =
-            previous == null ||
-            startsDay ||
-            !_isSameAuthor(previous, message) ||
-            message.sentAt.difference(previous.sentAt).abs() >
-                const Duration(minutes: 7);
-
-        return Column(
-          key:
-              keys?.putIfAbsent(message.id, GlobalKey.new) ??
-              ValueKey<String>('message-${message.id}'),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (startsDay) _MessageDayDivider(date: message.sentAt),
-            _MessageTile(
-              key: ValueKey<String>('message-item-${message.id}'),
-              message: message,
-              member: _resolveMemberForMessage(message),
-              showHeader: showHeader,
-              previewLoader: previewLoader,
-              currentUserId: currentUserId,
-              canDeleteAnyMessage: canDeleteAnyMessage,
-              onEditMessage: onEditMessage,
-              onDeleteMessage: onDeleteMessage,
-              onDownloadEncryptedAttachment: onDownloadEncryptedAttachment,
-              onPreviewEncryptedAttachment: onPreviewEncryptedAttachment,
-              onToggleReaction: onToggleReaction,
-            ),
-          ],
-        );
-      },
-      itemCount: messages.length,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(messages.length, buildMessage),
+      ),
     );
   }
 
@@ -456,7 +479,11 @@ class _MessageTileState extends State<_MessageTile> {
                           ...message.attachments.map(
                             (attachment) => Padding(
                               padding: const EdgeInsets.only(bottom: 8),
-                              child: attachment.url.isEmpty
+                              child: attachment.deletedAt != null
+                                  ? _UnavailableAttachmentTile(
+                                      attachment: attachment,
+                                    )
+                                  : attachment.url.isEmpty
                                   ? _EncryptedAttachmentTile(
                                       attachment: attachment,
                                       onDownload:
@@ -1548,6 +1575,38 @@ class _DecryptedImagePreview extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _UnavailableAttachmentTile extends StatelessWidget {
+  final ChatAttachment attachment;
+
+  const _UnavailableAttachmentTile({required this.attachment});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: NewChatColors.panelAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: NewChatColors.outline),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.hide_image_outlined, color: NewChatColors.textMuted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '${attachment.name} · No longer available',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: NewChatColors.textMuted),
+            ),
+          ),
+        ],
       ),
     );
   }

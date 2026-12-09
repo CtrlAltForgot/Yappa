@@ -12,6 +12,8 @@ add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-include>" "$<$<COMPILE_LANGUAGE:
 set(BINARY_NAME "Yappa")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
+# This legacy ID is also the Linux preferences and secret-storage namespace.
+# Keep it stable so updates retain saved nodes and sessions.
 set(APPLICATION_ID "com.example.Yappa")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent

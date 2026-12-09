@@ -24,13 +24,7 @@ function directoryBytes(fsModule, rootPath) {
   const pending = [rootPath];
   while (pending.length > 0) {
     const current = pending.pop();
-    let entries;
-    try {
-      entries = fsModule.readdirSync(current, { withFileTypes: true });
-    } catch (error) {
-      if (error?.code === 'ENOENT') return 0;
-      throw error;
-    }
+    const entries = fsModule.readdirSync(current, { withFileTypes: true });
     for (const entry of entries) {
       const entryPath = path.join(current, entry.name);
       if (entry.isDirectory()) {
@@ -79,6 +73,10 @@ function readStorageCapacity({
         (SELECT COALESCE(SUM(size_bytes), 0)
          FROM attachments
          WHERE deleted_at IS NULL) AS ordinary_bytes,
+        (SELECT COALESCE(SUM(size_bytes), 0)
+         FROM attachments
+         WHERE deleted_at IS NULL
+           AND (kind = 'image' OR mime_type LIKE 'image/%')) AS image_bytes,
         (SELECT COALESCE(SUM(ciphertext_size_bytes), 0)
          FROM encrypted_attachments
          WHERE deleted_at IS NULL) AS encrypted_bytes
@@ -86,12 +84,20 @@ function readStorageCapacity({
     const ordinaryAttachmentBytes = safeByteNumber(
       attachmentSizes.ordinary_bytes,
     );
+    const imageAttachmentBytes = safeByteNumber(attachmentSizes.image_bytes);
     const encryptedAttachmentBytes = safeByteNumber(
       attachmentSizes.encrypted_bytes,
     );
-    const backupBytes = includeBackupSize
-      ? directoryBytes(fsModule, backupRoot)
-      : null;
+    // Backup monitoring is optional. A missing or unreadable backup mount
+    // must be reported as unknown, without hiding verified disk headroom.
+    let backupBytes = null;
+    if (includeBackupSize && backupRoot) {
+      try {
+        backupBytes = directoryBytes(fsModule, backupRoot);
+      } catch (_) {
+        backupBytes = null;
+      }
+    }
 
     let status = 'healthy';
     if (availableAfterWriteBytes < criticalFreeBytes) {
@@ -116,6 +122,7 @@ function readStorageCapacity({
       usage: {
         databaseBytes,
         ordinaryAttachmentBytes,
+        imageAttachmentBytes,
         encryptedAttachmentBytes,
         backupBytes,
         backupMonitoringEnabled: Boolean(backupRoot),
