@@ -72,9 +72,36 @@ function writeJsonAtomically(filePath, value) {
   fs.renameSync(temp, filePath);
 }
 
+// Orders release tags by version. GitHub's release list is not in release
+// order (it sorts ".9" before ".10"), so the newest release is chosen by tag.
+function tagSortKey(tag) {
+  const match = TAG_PATTERN.exec(tag);
+  if (!match) return null;
+  const numbers = tag.slice(1).split(/[.-]/).filter((part) => /^\d+$/.test(part));
+  const [major, minor, patch, date = null, build = '0'] = numbers;
+  // A release without "-dev" is newer than every dev build of that version.
+  return [
+    Number(major),
+    Number(minor),
+    Number(patch),
+    date === null ? Number.MAX_SAFE_INTEGER : Number(date),
+    Number(build),
+  ];
+}
+
+function compareTags(left, right) {
+  const a = tagSortKey(left);
+  const b = tagSortKey(right);
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index];
+  }
+  return 0;
+}
+
 function parseLatestRelease(releases, repository) {
   if (!Array.isArray(releases)) return null;
   const pagePrefix = `https://github.com/${repository}/releases/`;
+  let newest = null;
   for (const entry of releases) {
     if (!entry || typeof entry !== 'object' || entry.draft === true) continue;
     const tag = String(entry.tag_name || '');
@@ -85,15 +112,16 @@ function parseLatestRelease(releases, repository) {
       if (!match) continue;
       commit = match[1];
     }
+    if (newest && compareTags(tag, newest.tag) <= 0) continue;
     const pageUrl = String(entry.html_url || '');
-    return {
+    newest = {
       tag,
       commit,
       publishedAt: isoOrNull(entry.published_at),
       url: pageUrl.startsWith(pagePrefix) ? pageUrl : null,
     };
   }
-  return null;
+  return newest;
 }
 
 function createBackendUpdater({
@@ -109,7 +137,7 @@ function createBackendUpdater({
   const settingsPath = path.join(dataDir, SETTINGS_FILE);
   const latestUrl =
     releasesUrl ||
-    `https://api.github.com/repos/${repository}/releases?per_page=1`;
+    `https://api.github.com/repos/${repository}/releases?per_page=100`;
 
   let releaseCache = null;
   let releaseCheckedAt = 0;
@@ -425,6 +453,7 @@ function registerBackendUpdateRoutes({
 }
 
 module.exports = {
+  compareTags,
   createBackendUpdater,
   parseLatestRelease,
   registerBackendUpdateRoutes,
