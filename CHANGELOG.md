@@ -14,6 +14,11 @@ a complete semantic-versioning policy.
 - Denser layout: shorter channel list rows, a tighter calendar, and the
   calendar header now lines up with the member list heading.
 
+- Shared server files: the owner can turn on a "Files" area in Server
+  Settings, Storage. It appears in the channel list, and members can browse
+  folders, upload (button or drag and drop) and download files, and rename,
+  move or delete their own. The owner sets who can see and upload, the total
+  space and the largest file. Requires backend schema 12.
 - `/clear` slash command for server owners (count, today, week, all, optional
   `@name`), right-click Kick and Ban in the member list, and a working Bans
   page with Unban.

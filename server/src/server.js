@@ -24,6 +24,12 @@ const {
   registerCalendarRoutes,
 } = require('./calendar');
 const {
+  accessFor: fileLibraryAccessFor,
+  readSettings: readFileLibrarySettings,
+  registerFileLibraryRoutes,
+  usedBytes: fileLibraryUsedBytes,
+} = require('./file-library');
+const {
   describeLayout: describeChannelLayout,
   maxItemPosition,
   registerChannelLayoutRoutes,
@@ -3314,6 +3320,7 @@ app.get('/api/server/storage', authRequired, ownerOnly, (_req, res) => {
       { retryable: true },
     );
   }
+  storage.usage.sharedFileBytes = fileLibraryUsedBytes(db);
   return res.json({ ok: true, storage });
 });
 
@@ -7547,6 +7554,39 @@ registerChannelLayoutRoutes({
     channels: currentChannels(),
     layout: currentLayout(),
   }),
+});
+
+// Tells connected clients to refetch the shared file area, like
+// notifyCalendarChanged: content changes reach only accounts that may view it,
+// settings changes reach everyone.
+function notifyFilesChanged({ everyone }) {
+  const settings = readFileLibrarySettings(db);
+  const roleLookup = db.prepare('SELECT role FROM users WHERE id = ?');
+  for (const liveSocket of io.sockets.sockets.values()) {
+    if (!liveSocket.user) continue;
+    if (!everyone) {
+      const account = roleLookup.get(liveSocket.user.id);
+      if (!account || !fileLibraryAccessFor(account, settings).canView) continue;
+    }
+    liveSocket.emit('files:changed', {});
+  }
+}
+
+registerFileLibraryRoutes({
+  app,
+  db,
+  multer,
+  storageRoot: sharedStorageRoot,
+  incomingRoot: path.join(serverRoot, 'storage', 'incoming'),
+  authRequired,
+  ownerOnly,
+  settingsRateLimit: accountMutationRateLimit,
+  contentRateLimit: contentMutationRateLimit,
+  uploadRateLimit,
+  downloadRateLimit: attachmentDownloadRateLimit,
+  requireDurableStorage,
+  apiError,
+  notifyFilesChanged,
 });
 
 registerCalendarRoutes({

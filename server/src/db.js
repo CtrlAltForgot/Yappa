@@ -3,13 +3,14 @@ const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
+const { createFileLibraryTables } = require('./file-library');
 const {
   createChannelLayoutTables,
   ensureAppPlacements,
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 11;
+const CURRENT_SCHEMA_VERSION = 12;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -383,6 +384,9 @@ function createBaseTables(db) {
 
   // Schema 9: channel categories and app placement in the channel sidebar.
   createChannelLayoutTables(db);
+
+  // Schema 12: shared server files (the file area switched on in Storage).
+  createFileLibraryTables(db);
 }
 
 function runMigrations(db) {

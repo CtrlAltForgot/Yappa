@@ -1507,6 +1507,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
 
   static IconData _appIcon(String appId) => switch (appId) {
     ServerAppIds.calendar => Icons.calendar_month_rounded,
+    ServerAppIds.files => Icons.folder_shared_rounded,
     _ => Icons.apps_rounded,
   };
 

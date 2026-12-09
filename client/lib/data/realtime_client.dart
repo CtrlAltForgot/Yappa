@@ -140,6 +140,9 @@ class RealtimeClient {
   /// The server calendar or this account's access to it changed.
   final RealtimeLifecycleCallback? onCalendarChanged;
 
+  /// The shared files or this account's access to them changed.
+  final RealtimeLifecycleCallback? onFilesChanged;
+
   /// The channel categories and app placement, sent with every channel list.
   /// Null when the server is too old to have categories. Called just before
   /// [onHello] and [onServerUpdated].
@@ -177,6 +180,7 @@ class RealtimeClient {
     this.onMlsDelivery,
     this.onHistoryRecoveryReady,
     this.onCalendarChanged,
+    this.onFilesChanged,
     this.onChannelLayout,
     this.onMessagesCleared,
     this.onSessionEnded,
@@ -435,6 +439,10 @@ class RealtimeClient {
 
     socket.on('calendar:changed', (_) {
       onCalendarChanged?.call();
+    });
+
+    socket.on('files:changed', (_) {
+      onFilesChanged?.call();
     });
 
     socket.on('message:bulk-delete', (payload) {
