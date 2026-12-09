@@ -24,6 +24,7 @@ import '../data/mls_channel_runtime.dart';
 import '../data/mls_delivery_models.dart';
 import '../data/realtime_client.dart';
 import '../data/secret_storage.dart';
+import '../data/sing_along.dart';
 import '../data/voice_transport_service.dart';
 import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
@@ -72,6 +73,25 @@ class AppState extends ChangeNotifier {
   late final DjController dj = DjController(api: _api)
     ..addListener(_handleDjChanged);
   bool _djVisible = false;
+
+  /// Keeps DJ music and voice together while in a call (sing_along.dart).
+  late final SingAlongCoordinator _singAlong = SingAlongCoordinator(
+    voice: _voiceTransport,
+    apply: dj.setVoiceSync,
+    fineTuneMs: () => YappaAudioPreferences.singAlongFineTuneMs,
+    followSinger: () => YappaAudioPreferences.singAlongFollow,
+    duck: (level) => dj.setDuck('voice', level),
+    duckLevel: () => YappaAudioPreferences.duckForVoice
+        ? YappaAudioPreferences.duckLevel
+        : null,
+  );
+
+  /// Who the DJ music is lined up to right now (this account's own id when
+  /// it is the one singing), or null.
+  String? get singAlongSingerId => _singAlong.singerId;
+
+  void _syncSingAlong() =>
+      _singAlong.setActive(_voiceTransport.joined && dj.audible);
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -999,6 +1019,7 @@ class AppState extends ChangeNotifier {
   // The sidebar only needs rebuilding when the DJ app appears or disappears;
   // the DJ widgets listen to [dj] themselves.
   void _handleDjChanged() {
+    _syncSingAlong();
     final visible = dj.info.canView;
     if (visible == _djVisible) return;
     _djVisible = visible;
@@ -2960,6 +2981,7 @@ class AppState extends ChangeNotifier {
     _voiceTransport.removeListener(_handleVoiceTransportChanged);
     _micInput.dispose();
     _voiceTransport.dispose();
+    _singAlong.dispose();
     dj.removeListener(_handleDjChanged);
     dj.dispose();
     for (final runtime in _mlsRuntimesByServerId.values) {
@@ -4610,6 +4632,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _handleVoiceTransportChanged() {
+    _syncSingAlong();
     _syncVoiceActivityFromMic();
     _syncScreenShareStateFromTransport();
     notifyListeners();

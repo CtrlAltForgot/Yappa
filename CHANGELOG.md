@@ -11,6 +11,17 @@ a complete semantic-versioning policy.
   and ban members, use /clear, and run the calendar, files and DJ. Changing
   roles, server updates, and kicking or banning admins stay with the owner.
   The member list shows who is an admin. Needs the latest Yappa backend.
+- Talk over music (client only): the DJ music on a device fades to 35% (a
+  setting) while someone else in its voice deck is speaking and back up
+  0.7 s after they stop. Local to each device. Half as deep for the person
+  the room is singing along with. `DjController.setSpeechPlaying` gives
+  text to speech the same dip. Settings > Audio > Talk over music.
+- Sing along (client only): while in a voice deck with the DJ playing, the
+  music is held within about 35 ms of the server clock instead of 600 ms,
+  and when one person holds a voice for a few seconds every other device
+  plays its music later by that person's measured voice delay, so they are
+  heard on the beat. Automatic; Settings > Audio > Sing along has an off
+  switch and a fine-tune slider. The singer still hears others late.
 - Server Admin uses the same layout as App Settings: one sidebar with a
   hint under each page, grouped into Server (Branding, Storage, Server
   Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ). The

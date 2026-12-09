@@ -1814,6 +1814,109 @@ class _AudioSettingsTabState extends State<_AudioSettingsTab> {
         ),
         const SizedBox(height: 18),
         SettingsCard(
+          title: 'Talk over music',
+          subtitle:
+              'Turns the DJ music down on this device while someone speaks, '
+              'and brings it back when they stop. Only you hear the change.',
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                value: YappaAudioPreferences.duckForVoice,
+                onChanged: (value) async {
+                  await _run(() async {
+                    await YappaAudioPreferences.setDuckForVoice(value);
+                  });
+                },
+                contentPadding: EdgeInsets.zero,
+                title: const Text('When someone in my voice deck talks'),
+              ),
+              SwitchListTile.adaptive(
+                value: YappaAudioPreferences.duckForSpeech,
+                onChanged: (value) async {
+                  await _run(() async {
+                    await YappaAudioPreferences.setDuckForSpeech(value);
+                  });
+                },
+                contentPadding: EdgeInsets.zero,
+                title: const Text('When text to speech plays'),
+              ),
+              if (YappaAudioPreferences.duckForVoice ||
+                  YappaAudioPreferences.duckForSpeech)
+                _LabeledSliderRow(
+                  label: 'Music level',
+                  value: YappaAudioPreferences.duckLevel,
+                  min: YappaAudioPreferences.duckLevelMin,
+                  max: YappaAudioPreferences.duckLevelMax,
+                  displayText:
+                      '${(YappaAudioPreferences.duckLevel * 100).round()}%',
+                  onChanged: (value) async {
+                    await _run(() async {
+                      await YappaAudioPreferences.setDuckLevel(
+                        (value * 20).round() / 20,
+                      );
+                    });
+                  },
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        SettingsCard(
+          title: 'Sing along',
+          subtitle:
+              'In a voice deck with the DJ playing, Yappa keeps everyone\'s '
+              'music on the same beat. When one person sings, it plays your '
+              'music a touch later so their voice lands in time. Whoever is '
+              'singing hears the others slightly late; that part cannot be '
+              'removed. Headphones help a lot.',
+          child: Column(
+            children: [
+              SwitchListTile.adaptive(
+                value: YappaAudioPreferences.singAlongFollow,
+                onChanged: (value) async {
+                  await _run(() async {
+                    await YappaAudioPreferences.setSingAlongFollow(value);
+                  });
+                },
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Line my music up with whoever is singing'),
+              ),
+              if (YappaAudioPreferences.singAlongFollow)
+                _LabeledSliderRow(
+                  label: 'Fine-tune',
+                  value: YappaAudioPreferences.singAlongFineTuneMs.toDouble(),
+                  min: -YappaAudioPreferences.singAlongFineTuneLimitMs
+                      .toDouble(),
+                  max: YappaAudioPreferences.singAlongFineTuneLimitMs
+                      .toDouble(),
+                  displayText: _singFineTuneLabel(
+                    YappaAudioPreferences.singAlongFineTuneMs,
+                  ),
+                  onChanged: (value) async {
+                    await _run(() async {
+                      await YappaAudioPreferences.setSingAlongFineTuneMs(
+                        (value / 5).round() * 5,
+                      );
+                    });
+                  },
+                ),
+              if (YappaAudioPreferences.singAlongFollow)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'If a singer sounds ahead of the beat, move this right. '
+                    'If they sound behind, move it left.',
+                    style: TextStyle(
+                      color: NewChatColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        SettingsCard(
           title: 'Call connection',
           subtitle: 'Helpful when something sounds wrong during a call.',
           child: Wrap(
@@ -2258,6 +2361,9 @@ class _LevelBar extends StatelessWidget {
     );
   }
 }
+
+String _singFineTuneLabel(int ms) =>
+    ms == 0 ? 'Off' : '${ms > 0 ? '+' : ''}$ms ms';
 
 class _LabeledSliderRow extends StatelessWidget {
   final String label;
