@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Roles: the server owner can make members admins under Server Admin >
+  Roles. Admins can open Server Admin, manage channels and categories, kick
+  and ban members, use /clear, and run the calendar, files and DJ. Changing
+  roles, server updates, and kicking or banning admins stay with the owner.
+  The member list shows who is an admin. Needs the latest Yappa backend.
 - Server Admin uses the same layout as App Settings: one sidebar with a
   hint under each page, grouped into Server (Branding, Storage, Server
   Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ). The

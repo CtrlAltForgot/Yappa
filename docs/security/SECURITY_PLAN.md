@@ -339,6 +339,19 @@ attempts per key. This is a behaviour change in a security boundary that has
 automated truth-table coverage but no native two-client, wrong-key, or
 packet-level validation yet.
 
+Roles, 2026-12-09: authorization is by permission, not role name
+(`server/src/roles.js`). Roles are `owner`, `admin` and `member`; admins hold
+the management permissions (server settings, channels, members, messages,
+calendar, DJ, files) and the owner alone can change roles, install backend
+updates, revoke other accounts' media devices, initialize MLS channel state and
+delete others' encrypted messages. Only `admin` and `member` can be assigned,
+the owner's role cannot be changed, and kick/ban require a strictly higher
+role than the target. HTTP requests read the role from the database on every
+request; a role change also updates that account's live sockets, so promotion
+and demotion take effect without a new session. A kicked or banned account
+drops to `member`. Unknown role names get no permissions. Covered by
+`server/test/roles_integration.js`.
+
 Owner moderation, 2026-12-09: bulk message clearing and member kick are
 owner-only, checked from the account's current role on every request, and use
 the existing content and account mutation rate limits. Bulk clearing is
