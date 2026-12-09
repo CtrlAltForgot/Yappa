@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
+import '../settings/settings_shell.dart';
 
 /// Server Admin page for member rules. For now it holds the shortest display
 /// name this server accepts (1 to 32 characters, 2 by default).
@@ -86,36 +87,16 @@ class _MembersAdminSectionState extends State<MembersAdminSection> {
   Widget build(BuildContext context) {
     final maxLength = widget.appState.selectedServer.displayNameMaxLength;
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.only(bottom: 8),
       children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: NewChatColors.surface,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: NewChatColors.outline),
-          ),
+        SettingsCard(
+          title: 'Display names',
+          subtitle:
+              'Choose the shortest name members can use on this server. '
+              'Names that are already set stay as they are.',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Display names',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Choose the shortest name members can use on this server. '
-                'Names that are already set stay as they are.',
-                style: TextStyle(
-                  color: NewChatColors.textMuted,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 18),
               if (_loading)
                 const LinearProgressIndicator()
               else if (_settings != null &&

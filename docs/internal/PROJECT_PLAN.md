@@ -213,7 +213,14 @@ App Settings was reorganized on 2026-12-09 into five pages (Appearance, Voice
 & audio, Screen share, Updates, About) with one sidebar entry each; the
 placeholder Plugins page was removed. User Settings uses the same frame
 (`SettingsShell` in `client/lib/features/settings/settings_shell.dart`) with
-Profile, Fonts, Identity and Devices pages. The Updates page exposes an opt-in
+Profile, Fonts, Identity and Devices pages. Server Admin
+(`client/lib/features/admin/server_admin_dialog.dart`) uses that frame too
+since 2026-12-09: `ServerAdminPage` lists its pages under three sidebar
+groups, Server (Branding, Storage, Server Updates), People (Members, Roles,
+Bans) and Apps (Calendar, DJ); a new page is one enum value plus one case in
+`_buildPage`. The scaffold-only pages (Emojis, Stickers, Soundboard, Invites,
+Access) were removed, and Roles (`roles_admin_section.dart`) is a reserved
+slot for the roles and permissions work. The Updates page exposes an opt-in
 "Install updates automatically" switch (local `SharedPreferences` key
 `yappa_auto_update`, default off). When it is on, `AppUpdateController`
 installs a found release by itself unless `isBusy` reports a joined voice

@@ -17,6 +17,12 @@ a complete semantic-versioning policy.
   plays its music later by that person's measured voice delay, so they are
   heard on the beat. Automatic; Settings > Audio > Sing along has an off
   switch and a fine-tune slider. The singer still hears others late.
+- Server Admin uses the same layout as App Settings: one sidebar with a
+  hint under each page, grouped into Server (Branding, Storage, Server
+  Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ). The
+  empty placeholder pages (Emojis, Stickers, Soundboard, Invites, Access)
+  were removed, Roles is kept as the place for roles and permissions, and
+  the dialog reopens on the last page used. No setting changed behaviour.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

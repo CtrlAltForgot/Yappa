@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../models/file_library_model.dart';
+import '../settings/settings_shell.dart';
 
 /// The "Shared files" card in Server Settings, Storage: switches the file
 /// area on or off, sets who can see it and who can upload, and sets its
@@ -310,35 +311,12 @@ class _FileLibraryAdminCardState extends State<FileLibraryAdminCard> {
         ],
       );
     }
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: NewChatColors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: NewChatColors.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Shared files',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'A server file area where members browse, upload and download '
-            'files, separate from chat attachments.',
-            style: TextStyle(color: NewChatColors.textMuted),
-          ),
-          const SizedBox(height: 14),
-          child,
-        ],
-      ),
+    return SettingsCard(
+      title: 'Shared files',
+      subtitle:
+          'A server file area where members browse, upload and download '
+          'files, separate from chat attachments.',
+      child: child,
     );
   }
 }

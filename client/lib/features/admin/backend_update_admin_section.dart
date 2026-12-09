@@ -7,6 +7,7 @@ import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../data/api_client.dart';
 import '../../models/backend_update_model.dart';
+import '../settings/settings_shell.dart';
 
 /// The one-time command that installs the host updater on a Compose
 /// deployment such as the project's Unraid server.
@@ -214,30 +215,7 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
   }
 
   Widget _card({required String title, required Widget child}) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: NewChatColors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: NewChatColors.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 14),
-          child,
-        ],
-      ),
-    );
+    return SettingsCard(title: title, child: child);
   }
 
   Widget _row(String label, String value) {
@@ -411,7 +389,7 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
     final error = _error;
     if (status == null) {
       return SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -458,7 +436,7 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
         !_working;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

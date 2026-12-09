@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../models/calendar_model.dart';
+import '../settings/settings_shell.dart';
 
 /// Server Admin controls for the server calendar: on or off, its time zone,
 /// and which roles can view and edit it.
@@ -96,30 +97,7 @@ class _CalendarAdminSectionState extends State<CalendarAdminSection> {
   }
 
   Widget _card({required String title, required Widget child}) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: NewChatColors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: NewChatColors.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 14),
-          child,
-        ],
-      ),
-    );
+    return SettingsCard(title: title, child: child);
   }
 
   Widget _roleChips({
@@ -178,7 +156,7 @@ class _CalendarAdminSectionState extends State<CalendarAdminSection> {
     final error = _error;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
