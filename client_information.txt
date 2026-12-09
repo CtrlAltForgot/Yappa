@@ -14,7 +14,7 @@ independent review justify that claim.
   same song at the same moment, no voice channel needed, and you set your
   own volume (or stop listening on your device) without affecting anyone
   else. Search for a song or paste a YouTube, Spotify or SoundCloud link to
-  queue it, give songs a thumbs up or down, vote to skip, and save songs to
+  queue it, give songs a thumbs up or down (also later, from the History tab, if you forgot while it played), vote to skip, and save songs to
   shared server playlists. While you read other channels, a small player
   above the voice controls shows what is on, with like, dislike, voteskip
   and your volume right there, and long song titles scroll so you can read

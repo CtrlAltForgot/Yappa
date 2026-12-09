@@ -121,6 +121,19 @@ function createDjTables(db) {
   if (!columns.includes('spotify_client_id')) {
     db.exec('ALTER TABLE dj_settings ADD COLUMN spotify_client_id TEXT');
   }
+  // Added within schema 15 on 2026-12-09: who rated each played song, so a
+  // rating can be given or changed from History afterwards. Older schema-15
+  // code ignores the table, so it is added by structure without a bump.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dj_history_votes (
+      history_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      vote TEXT NOT NULL CHECK (vote IN ('like', 'dislike')),
+      PRIMARY KEY (history_id, user_id),
+      FOREIGN KEY (history_id) REFERENCES dj_history(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
 }
 
 function nowIso() {
@@ -593,6 +606,44 @@ class DjRuntime {
       UPDATE dj_history SET ended_at = ?, likes = ?, dislikes = ?, end_reason = ?
       WHERE id = ?
     `).run(nowIso(), current.likes.size, current.dislikes.size, reason, current.historyId);
+    this.saveVotes(current);
+  }
+
+  // Keeps who voted next to the totals, so History can show each person
+  // their own rating and let them change it later.
+  saveVotes(current) {
+    const remember = this.db.prepare(`
+      INSERT OR REPLACE INTO dj_history_votes (history_id, user_id, vote)
+      SELECT ?, id, ? FROM users WHERE id = ?
+    `);
+    for (const id of current.likes) remember.run(current.historyId, 'like', Number(id));
+    for (const id of current.dislikes) remember.run(current.historyId, 'dislike', Number(id));
+  }
+
+  // A rating given from History. The playing song takes it as a live vote.
+  // Totals move by the change in this person's vote, which also keeps the
+  // totals of songs played before votes were remembered per person.
+  rateHistory(userId, historyId, vote) {
+    const current = this.current;
+    if (current && Number(current.historyId) === historyId) return this.vote(userId, vote);
+    const row = this.db.prepare('SELECT id FROM dj_history WHERE id = ?').get(historyId);
+    if (!row) throw djError(404, 'dj_history_not_found', 'That song could not be found.');
+    const previous = this.db.prepare(
+      'SELECT vote FROM dj_history_votes WHERE history_id = ? AND user_id = ?',
+    ).get(historyId, userId)?.vote || 'none';
+    if (previous === vote) return undefined;
+    if (vote === 'none') {
+      this.db.prepare('DELETE FROM dj_history_votes WHERE history_id = ? AND user_id = ?').run(historyId, userId);
+    } else {
+      this.db.prepare(
+        'INSERT OR REPLACE INTO dj_history_votes (history_id, user_id, vote) VALUES (?, ?, ?)',
+      ).run(historyId, userId, vote);
+    }
+    const change = (kind) => (vote === kind ? 1 : 0) - (previous === kind ? 1 : 0);
+    this.db.prepare(`
+      UPDATE dj_history SET likes = MAX(0, likes + ?), dislikes = MAX(0, dislikes + ?) WHERE id = ?
+    `).run(change('like'), change('dislike'), historyId);
+    return undefined;
   }
 
   takeNext(settings) {
@@ -781,6 +832,13 @@ class DjRuntime {
       this.status = 'idle';
       this.broadcast();
     });
+  }
+
+  liveVotes() {
+    const current = this.current;
+    return current
+      ? { historyId: Number(current.historyId), likes: current.likes, dislikes: current.dislikes }
+      : null;
   }
 
   vote(userId, vote) {
@@ -1194,6 +1252,14 @@ function registerDjRoutes({
     runtime.vote(req.auth.user.id, vote);
   }));
 
+  app.post('/api/dj/history/:id/vote', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
+    const vote = String(req.body?.vote || 'none');
+    if (!['like', 'dislike', 'none'].includes(vote)) throw djError(400, 'invalid_dj_vote', 'Vote like, dislike or none.');
+    const historyId = /^\d{1,15}$/.test(req.params.id) ? Number(req.params.id) : null;
+    if (historyId == null) throw djError(404, 'dj_history_not_found', 'That song could not be found.');
+    runtime.rateHistory(req.auth.user.id, historyId, vote);
+  }));
+
   app.post('/api/dj/skip-vote', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
     runtime.skipVote(req.auth.user.id, req.body?.skip !== false);
   }));
@@ -1268,10 +1334,12 @@ function registerDjRoutes({
 
   app.get('/api/dj/history', authRequired, requireAccess('view'), (req, res) => {
     const rows = db.prepare(`
-      SELECT h.*, u.username, u.display_name
+      SELECT h.*, u.username, u.display_name, v.vote AS my_vote
       FROM dj_history h LEFT JOIN users u ON u.id = h.queued_by_user_id
+      LEFT JOIN dj_history_votes v ON v.history_id = h.id AND v.user_id = ?
       ORDER BY h.id DESC LIMIT 50
-    `).all();
+    `).all(req.auth.user.id);
+    const live = runtime.liveVotes();
     res.json({
       ok: true,
       history: rows.map((row) => {
@@ -1281,8 +1349,13 @@ function registerDjRoutes({
           ...publicTrack(track),
           queuedBy: person(row.queued_by_user_id, row.username, row.display_name),
           startedAt: row.started_at,
-          likes: Number(row.likes),
-          dislikes: Number(row.dislikes),
+          // The playing song's votes are still in memory, not in the row.
+          likes: live?.historyId === row.id ? live.likes.size : Number(row.likes),
+          dislikes: live?.historyId === row.id ? live.dislikes.size : Number(row.dislikes),
+          myVote: live?.historyId === row.id
+            ? (live.likes.has(String(req.auth.user.id)) ? 'like'
+              : live.dislikes.has(String(req.auth.user.id)) ? 'dislike' : 'none')
+            : row.my_vote || 'none',
           endReason: row.end_reason,
         } : null;
       }).filter(Boolean),

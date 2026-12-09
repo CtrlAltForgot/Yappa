@@ -11,6 +11,10 @@ a complete semantic-versioning policy.
   no longer waits for you to click back into the window. With automatic
   updates on, an install postponed by a voice call now happens within half a
   minute of the call ending.
+- DJ: like or dislike songs in the History tab, so a song you forgot to rate
+  while it played can still get a rating. Your own rating is highlighted and
+  pressing it again takes it back. Needs the backend update (Server Admin >
+  Server Updates).
 - DJ: the now-playing card is more compact. Back, play/pause and next sit on
   the same line as like, dislike, voteskip, add to playlist, stop and
   volume. The idle list of the server's favourite songs shows five.
