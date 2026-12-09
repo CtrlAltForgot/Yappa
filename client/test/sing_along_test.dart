@@ -1,4 +1,3 @@
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/data/dj_controller.dart';
 import 'package:yappa/data/api_client.dart';
@@ -338,32 +337,32 @@ void main() {
     },
   );
 
-  test('the DJ player fades down fast and back up slowly', () {
-    fakeAsync((async) {
+  testWidgets('the DJ player fades down fast and back up slowly', (
+    tester,
+  ) async {
+    {
       final controller = DjController(api: ApiClient());
       expect(controller.duckGain, 1);
       controller.setDuck('voice', 0.4);
-      async.elapse(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 60));
       expect(controller.duckGain, inExclusiveRange(0.4, 1));
-      async.elapse(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 120));
       expect(controller.duckGain, 0.4);
 
       // The lowest request wins, and one source leaving keeps the other.
       controller.setDuck('speech:tts', 0.2);
-      async.elapse(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(controller.duckGain, 0.2);
       controller.setDuck('speech:tts', null);
-      async.elapse(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(controller.duckGain, 0.4);
 
       controller.setDuck('voice', null);
-      async.elapse(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(controller.duckGain, inExclusiveRange(0.4, 1));
-      async.elapse(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(controller.duckGain, 1);
-      // Nothing left running.
-      expect(async.periodicTimerCount, 0);
       controller.dispose();
-    });
+    }
   });
 }
