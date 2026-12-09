@@ -24,6 +24,11 @@ a complete semantic-versioning policy.
 - Media key slots now wrap inside the native 16-slot key ring.
 - Redesigned call view: an even grid of participant tiles, with a spotlight
   plus strip when someone shares a screen or is clicked.
+- Screen share and camera viewing: the spotlighted stream can be zoomed
+  (wheel, pinch, buttons; 100–800%) and panned, the strip of other people
+  can be hidden, and a full-screen view (button or double-click, Esc to
+  leave) covers the window and puts it in OS full screen on Linux and
+  Windows.
 - Microphone voice gate with automatic (noise-following) and manual
   sensitivity, an unprocessed level meter, and a longer release.
 - Slash command helper above the message box: lists available commands, shows

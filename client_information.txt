@@ -78,6 +78,12 @@ independent review justify that claim.
   talk. When someone shares their screen, or you click a person, they fill
   the view and everyone else moves to a strip underneath; click them again
   to go back.
+- Watching a screen share or camera is now more like other chat apps. Point
+  at the big view for its controls: zoom in with the mouse wheel, a pinch or
+  the + and - buttons (up to 800%) and drag to look around; click the
+  percentage to reset. Hide the other people to give the stream the whole
+  call area, or go full screen with the button or a double-click. Full
+  screen fills your monitor on Windows and Linux; press Esc to leave.
 - Microphone sensitivity now has Automatic and Manual. Automatic follows the
   background noise in your room and only sends your voice; Manual lets you
   set the level yourself. The meter shows what your microphone is really

@@ -12,12 +12,14 @@ import '../../data/audio_preferences.dart';
 import '../../data/media_e2ee_coordinator.dart';
 import '../../data/mls_channel_runtime.dart';
 import '../../data/voice_transport_service.dart';
+import '../../data/window_fullscreen.dart';
 import '../../models/channel_model.dart';
 import '../../models/member_model.dart';
 import '../../models/link_preview_model.dart';
 import '../../models/message_model.dart';
 import '../../models/voice_models.dart';
 import '../../shared/avatar_image.dart';
+import '../voice/video_stage.dart';
 import 'message_input.dart';
 import 'message_list.dart';
 import 'slash_commands.dart';
@@ -261,6 +263,16 @@ class _ChatAreaState extends State<ChatArea> {
 
   /// The person this viewer clicked to see large, if any.
   String? _pinnedVoiceMemberId;
+
+  /// Shows the full-screen stream above the whole window.
+  final OverlayPortalController _voiceFullscreenPortal =
+      OverlayPortalController(debugLabel: 'yappa_voice_fullscreen');
+
+  /// The person whose stream fills the screen, if any.
+  String? _fullscreenVoiceMemberId;
+
+  /// Whether the strip of other people under a large stream is hidden.
+  bool _voiceStripHidden = false;
   bool _pttPressed = false;
   bool _pttKeyboardDown = false;
   bool _pttMouseDown = false;
@@ -292,6 +304,7 @@ class _ChatAreaState extends State<ChatArea> {
     _syncTicker();
     _syncFocusedParticipant();
     _syncKeyboardFocus();
+    _syncVoiceFullscreen();
 
     if ((!widget.isInSelectedVoiceDeck || !_isVoiceDeck) && _pttPressed) {
       _pttPressed = false;
@@ -343,6 +356,9 @@ class _ChatAreaState extends State<ChatArea> {
   @override
   void dispose() {
     _ticker?.cancel();
+    if (_fullscreenVoiceMemberId != null) {
+      unawaited(WindowFullscreen.set(false));
+    }
     _messageScrollController
       ..removeListener(_handleMessageScroll)
       ..dispose();
@@ -841,6 +857,51 @@ class _ChatAreaState extends State<ChatArea> {
     });
   }
 
+  bool _memberHasLiveVideo(Member member) {
+    if (_memberHasLiveScreenShare(member)) return true;
+    if (member.id == widget.currentUserId) {
+      return widget.localCameraTrack != null;
+    }
+    return widget.remoteCameraTracks.containsKey(member.id);
+  }
+
+  void _enterVoiceFullscreen(Member member) {
+    setState(() => _fullscreenVoiceMemberId = member.id);
+    _voiceFullscreenPortal.show();
+    unawaited(WindowFullscreen.set(true));
+  }
+
+  void _exitVoiceFullscreen() {
+    if (_fullscreenVoiceMemberId == null) return;
+    if (mounted) {
+      setState(() => _fullscreenVoiceMemberId = null);
+    }
+    _voiceFullscreenPortal.hide();
+    unawaited(WindowFullscreen.set(false));
+    if (_isVoiceDeck && mounted) {
+      _voiceKeyboardFocusNode.requestFocus();
+    }
+  }
+
+  /// Leaves full screen once its stream ends, its person leaves, or the
+  /// viewer moves to another channel.
+  void _syncVoiceFullscreen() {
+    final memberId = _fullscreenVoiceMemberId;
+    if (memberId == null) return;
+    final member = widget.voiceMembers.cast<Member?>().firstWhere(
+      (member) => member?.id == memberId,
+      orElse: () => null,
+    );
+    if (_isVoiceDeck && member != null && _memberHasLiveVideo(member)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_fullscreenVoiceMemberId == memberId) _exitVoiceFullscreen();
+    });
+  }
+
+  void _toggleVoiceStrip() {
+    setState(() => _voiceStripHidden = !_voiceStripHidden);
+  }
+
   void _syncFocusedParticipant() {
     if (!_isVoiceDeck) {
       _focusedVoiceMemberId = null;
@@ -1195,6 +1256,14 @@ class _ChatAreaState extends State<ChatArea> {
                     onPttChanged: _isVoiceDeck ? _setSpeakingPressed : null,
                     spotlight: _voiceSpotlight,
                     onFocusMember: _toggleVoicePin,
+                    fullscreenPortal: _voiceFullscreenPortal,
+                    fullscreenMemberId: _fullscreenVoiceMemberId,
+                    onEnterFullscreen: _enterVoiceFullscreen,
+                    onExitFullscreen: _exitVoiceFullscreen,
+                    stripHidden: _voiceStripHidden,
+                    onToggleStrip: _toggleVoiceStrip,
+                    onPointerDown: _handleVoicePointerDown,
+                    onPointerUp: _handleVoicePointerUp,
                   ),
                 )
               else ...[
@@ -1607,6 +1676,23 @@ class _VoiceDeckRoom extends StatelessWidget {
   final Future<void> Function(bool value)? onPttChanged;
   final ValueChanged<Member> onFocusMember;
 
+  /// Shows the full-screen stream above the whole window.
+  final OverlayPortalController fullscreenPortal;
+
+  /// The person whose stream fills the screen, if any.
+  final String? fullscreenMemberId;
+  final ValueChanged<Member> onEnterFullscreen;
+  final VoidCallback onExitFullscreen;
+
+  /// Whether the strip of other people under a large stream is hidden.
+  final bool stripHidden;
+  final VoidCallback onToggleStrip;
+
+  /// Push-to-talk mouse handling, repeated inside the full-screen view
+  /// because it sits outside the call view's own pointer listener.
+  final PointerDownEventListener onPointerDown;
+  final ValueChanged<PointerEvent> onPointerUp;
+
   const _VoiceDeckRoom({
     required this.channel,
     required this.isInSelectedVoiceDeck,
@@ -1647,6 +1733,14 @@ class _VoiceDeckRoom extends StatelessWidget {
     required this.remoteScreenShareTracks,
     required this.onPttChanged,
     required this.onFocusMember,
+    required this.fullscreenPortal,
+    required this.fullscreenMemberId,
+    required this.onEnterFullscreen,
+    required this.onExitFullscreen,
+    required this.stripHidden,
+    required this.onToggleStrip,
+    required this.onPointerDown,
+    required this.onPointerUp,
   });
 
   double _volumeFor(Member member) {
@@ -1769,6 +1863,113 @@ class _VoiceDeckRoom extends StatelessWidget {
       );
     }
 
+    bool speakingFor(Member member) {
+      if (member.id == currentUserId) return speaking && !micMuted;
+      return member.voiceState.speaking && !member.voiceState.micMuted;
+    }
+
+    /// The person's screen share, or else their camera, at full size.
+    Widget? videoFor(Member member) {
+      final screenShare = screenShareTrackFor(member);
+      final track = screenShare ?? cameraTrackFor(member);
+      if (track == null) return null;
+      return livekit.VideoTrackRenderer(
+        track,
+        fit: screenShare != null
+            ? livekit.VideoViewFit.contain
+            : livekit.VideoViewFit.cover,
+        mirrorMode: member.id == currentUserId && screenShare == null
+            ? livekit.VideoViewMirrorMode.mirror
+            : livekit.VideoViewMirrorMode.auto,
+      );
+    }
+
+    Widget namePillFor(Member member) {
+      final isLocal = member.id == currentUserId;
+      return Positioned(
+        left: 12,
+        bottom: 12,
+        right: 12,
+        child: Align(
+          alignment: Alignment.bottomLeft,
+          child: _StageIdentityPill(
+            label: member.name,
+            micMuted: isLocal ? micMuted : member.voiceState.micMuted,
+            audioMuted: isLocal ? audioMuted : member.voiceState.audioMuted,
+          ),
+        ),
+      );
+    }
+
+    /// A large, zoomable view of [member]'s video, or null when they have
+    /// none and their ordinary tile should be used.
+    Widget? stageFor(Member member) {
+      final video = videoFor(member);
+      if (video == null) return null;
+      final isLocal = member.id == currentUserId;
+      final watchingFullscreen = fullscreenMemberId == member.id;
+      return AnimatedContainer(
+        key: ValueKey('voice-stage-${member.id}'),
+        duration: const Duration(milliseconds: 160),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: Colors.black,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: speakingFor(member)
+                ? const Color(0xFF54D17A)
+                : Colors.transparent,
+            width: 2.5,
+          ),
+        ),
+        child: VideoStage(
+          // While it is full screen, only that view renders the stream.
+          video: watchingFullscreen
+              ? const Center(
+                  child: Text(
+                    'Watching in full screen',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                )
+              : video,
+          overlay: namePillFor(member),
+          onToggleFullscreen: () => onEnterFullscreen(member),
+          onToggleParticipants: otherMembers.isEmpty ? null : onToggleStrip,
+          participantsHidden: stripHidden,
+          onTap: voiceMembers.length > 1 ? () => onFocusMember(member) : null,
+          onSecondaryTapDown: isLocal
+              ? null
+              : (details) => _showVolumeMenu(context, member, details),
+        ),
+      );
+    }
+
+    Widget fullscreenView(BuildContext context) {
+      Member? member;
+      for (final candidate in voiceMembers) {
+        if (candidate.id == fullscreenMemberId) member = candidate;
+      }
+      final video = member == null ? null : videoFor(member);
+      if (member == null || video == null) return const SizedBox.shrink();
+      return Positioned.fill(
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: onPointerDown,
+          onPointerUp: onPointerUp,
+          onPointerCancel: onPointerUp,
+          child: VideoStageFullscreen(
+            key: ValueKey('voice-fullscreen-${member.id}'),
+            video: video,
+            overlay: namePillFor(member),
+            onExit: onExitFullscreen,
+          ),
+        ),
+      );
+    }
+
     final spotlightMember = spotlight ? focusedMember : null;
     final Widget stage;
     if (voiceMembers.isEmpty) {
@@ -1778,11 +1979,13 @@ class _VoiceDeckRoom extends StatelessWidget {
         isInSelectedVoiceDeck: isInSelectedVoiceDeck,
       );
     } else if (spotlightMember != null) {
+      final videoStage = stageFor(spotlightMember);
       stage = Column(
         key: const ValueKey('voice-spotlight'),
         children: [
-          Expanded(child: tileFor(spotlightMember)),
-          if (otherMembers.isNotEmpty) ...[
+          Expanded(child: videoStage ?? tileFor(spotlightMember)),
+          if (otherMembers.isNotEmpty &&
+              !(stripHidden && videoStage != null)) ...[
             const SizedBox(height: 12),
             SizedBox(
               height: 104,
@@ -1793,10 +1996,8 @@ class _VoiceDeckRoom extends StatelessWidget {
                   itemCount: otherMembers.length,
                   separatorBuilder: (context, index) =>
                       const SizedBox(width: 12),
-                  itemBuilder: (context, index) => SizedBox(
-                    width: 168,
-                    child: tileFor(otherMembers[index]),
-                  ),
+                  itemBuilder: (context, index) =>
+                      SizedBox(width: 168, child: tileFor(otherMembers[index])),
                 ),
               ),
             ),
@@ -1810,33 +2011,37 @@ class _VoiceDeckRoom extends StatelessWidget {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              layoutBuilder: (currentChild, previousChildren) => Stack(
-                fit: StackFit.expand,
-                children: [...previousChildren, ?currentChild],
-              ),
-              child: stage,
-            ),
-          ),
-          if (isInSelectedVoiceDeck)
-            Positioned(
-              top: 10,
-              right: 10,
-              child: _MediaEncryptionBadge(
-                status: mediaE2eeStatus,
-                failureReason: mediaE2eeFailureReason,
-                onRejoin: onRejoinVoiceDeck,
+    return OverlayPortal(
+      controller: fullscreenPortal,
+      overlayChildBuilder: fullscreenView,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  fit: StackFit.expand,
+                  children: [...previousChildren, ?currentChild],
+                ),
+                child: stage,
               ),
             ),
-        ],
+            if (isInSelectedVoiceDeck)
+              Positioned(
+                top: 10,
+                right: 10,
+                child: _MediaEncryptionBadge(
+                  status: mediaE2eeStatus,
+                  failureReason: mediaE2eeFailureReason,
+                  onRejoin: onRejoinVoiceDeck,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
