@@ -445,8 +445,6 @@ void main() {
         saveAutoInstall: (_) async {},
         exitApp: () async {},
       );
-      addTearDown(controller.dispose);
-
       await controller.start();
       expect(service.checks, 1);
       expect(controller.stage, AppUpdateStage.hidden);
@@ -464,6 +462,9 @@ void main() {
       await tester.pump(AppUpdateController.busyRetryInterval);
       expect(service.checks, 2);
       expect(service.prepares, 1);
+
+      // The periodic timer must be gone before the test binding checks.
+      controller.dispose();
     });
 
     test('turning automatic updates on saves it and installs', () async {
