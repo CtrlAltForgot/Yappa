@@ -11,6 +11,11 @@ a complete semantic-versioning policy.
   and ban members, use /clear, and run the calendar, files and DJ. Changing
   roles, server updates, and kicking or banning admins stay with the owner.
   The member list shows who is an admin. Needs the latest Yappa backend.
+- Right-clicking a picture or file in chat now offers Edit and Delete next to
+  Download File, for your own messages and wherever your role allows it.
+  Before, the picture's own menu only had Download.
+- The message box placeholder now reads "Message" plus the channel name in
+  text feeds and voice deck chats.
 - Talk over music (client only): the DJ music on a device fades to 35% (a
   setting) while someone else in its voice deck is speaking and back up
   0.7 s after they stop. Local to each device. Half as deep for the person
@@ -28,6 +33,12 @@ a complete semantic-versioning policy.
   empty placeholder pages (Emojis, Stickers, Soundboard, Invites, Access)
   were removed, Roles is kept as the place for roles and permissions, and
   the dialog reopens on the last page used. No setting changed behaviour.
+- Linux: Yappa comes back the way you left it. It remembers its window size
+  and whether it was maximized (and its position on X11; Wayland desktops
+  place windows themselves), and after an update restart it stays minimized
+  if it was minimized and does not take focus if you were in another app. It
+  also reopens the app tab you were on (DJ, Calendar, Files), not just the
+  server and channel. Windows does not restore its window yet.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

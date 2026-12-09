@@ -8,19 +8,38 @@
 #include <cstring>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "window_state.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
-  // Answers Yappa's own window requests (full screen for streams).
+  // Answers Yappa's own window requests (full screen for streams, and
+  // remembering how the window looked before a restart).
   FlMethodChannel* window_channel;
+  // Saved size, position and state of the window. Owned by the window.
+  YappaWindowState* window_state;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  if (self->window_state != nullptr) {
+    // Shows the window, minimized when Yappa was minimized before a restart.
+    yappa_window_state_show(self->window_state);
+  } else {
+    gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  }
+}
+
+// Answers "prepareRestart" once the window state has been written.
+static void restart_note_written_cb(gpointer user_data) {
+  g_autoptr(FlMethodCall) method_call = FL_METHOD_CALL(user_data);
+  g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond_success(method_call, result, &error)) {
+    g_warning("Failed to answer window request: %s", error->message);
+  }
 }
 
 static void apply_compact_header_bar_style(GtkWidget* header_bar) {
@@ -42,14 +61,27 @@ static void apply_compact_header_bar_style(GtkWidget* header_bar) {
   g_object_unref(provider);
 }
 
-// Handles the "yappa/window" channel: setFullScreen({enabled: bool}).
+// Handles the "yappa/window" channel: setFullScreen({enabled: bool}) and
+// prepareRestart().
 static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* method_call,
                                   gpointer user_data) {
   GtkWindow* window = GTK_WINDOW(user_data);
   g_autoptr(FlMethodResponse) response = nullptr;
 
-  if (strcmp(fl_method_call_get_name(method_call), "setFullScreen") == 0) {
+  if (strcmp(fl_method_call_get_name(method_call), "prepareRestart") == 0) {
+    YappaWindowState* window_state = static_cast<YappaWindowState*>(
+        g_object_get_data(G_OBJECT(window), "yappa-window-state"));
+    if (window_state != nullptr) {
+      // Answered later: finding out whether the window is on screen can
+      // take a moment.
+      yappa_window_state_prepare_restart(window_state, restart_note_written_cb,
+                                         g_object_ref(method_call));
+      return;
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(FALSE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(fl_method_call_get_name(method_call), "setFullScreen") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);
     FlValue* enabled = nullptr;
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
@@ -132,6 +164,9 @@ static void my_application_activate(GApplication* application) {
       GTK_WIDGET(window),
       &geometry,
       static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE));
+
+  // Bring back the size, position and maximized state from the last run.
+  self->window_state = yappa_window_state_attach(window, nullptr);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
