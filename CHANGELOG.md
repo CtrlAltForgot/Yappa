@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Yappa has a new app icon: a white "Y" with a speech bubble on a black
+  circle. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
+  app launcher, and is the icon for the Windows app and installer, the macOS
+  app and the web build. The wordmark in the app's header is unchanged.
 - DJ: the now-playing card is more compact. Back, play/pause and next sit on
   the same line as like, dislike, voteskip, add to playlist, stop and
   volume. The idle list of the server's favourite songs shows five.
