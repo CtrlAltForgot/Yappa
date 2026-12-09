@@ -2829,6 +2829,11 @@ async function sha256File(filePath) {
   return digest.digest('hex');
 }
 
+// Text channels and voice channels (their side chat) both carry a text feed.
+function channelHasTextFeed(channel) {
+  return channel?.type === 'text' || channel?.type === 'voice';
+}
+
 function rejectPlaintextForEncryptedChannel(res, channel) {
   if (
     String(channel?.encryption_mode || 'legacy') === 'legacy' &&
@@ -3115,7 +3120,7 @@ app.get(
     FROM channels
     WHERE id = ?
   `).get(channelId);
-  if (!channel || channel.type !== 'text') {
+  if (!channel || !channelHasTextFeed(channel)) {
     return apiError(
       res,
       404,
@@ -4318,7 +4323,7 @@ app.post(
       return apiError(res, 404, 'channel_not_found', 'Channel not found.');
     }
     if (
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       channel.encryption_version !== 1
     ) {
@@ -5288,7 +5293,7 @@ app.post(
     `).get(channelId);
     if (
       !channel ||
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       Number(channel.encryption_version) !== 1
     ) {
@@ -5512,7 +5517,7 @@ app.get(
         encrypted_attachments.expires_at IS NULL
         OR encrypted_attachments.expires_at > ?
       )
-      AND channels.type = 'text'
+      AND channels.type IN ('text', 'voice')
       AND channels.encryption_mode = 'e2ee'
       AND channels.encryption_version = 1
     `).get(attachmentId, channelId, nowIso());
@@ -5579,7 +5584,7 @@ app.post(
     `).get(channelId);
     if (
       !channel ||
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       Number(channel.encryption_version) !== 1
     ) {
@@ -5683,7 +5688,7 @@ app.post(
     `).get(channelId);
     if (
       !channel ||
-      channel.type !== 'text' ||
+      !channelHasTextFeed(channel) ||
       channel.encryption_mode !== 'e2ee' ||
       Number(channel.encryption_version) !== 1
     ) {
@@ -6120,7 +6125,7 @@ app.get(
       FROM mls_channel_state
       JOIN channels ON channels.id = mls_channel_state.channel_id
       WHERE mls_channel_state.channel_id = ?
-      AND channels.type = 'text'
+      AND channels.type IN ('text', 'voice')
       AND channels.encryption_mode = 'e2ee'
       AND channels.encryption_version = 1
     `).get(channelId);
@@ -6464,7 +6469,7 @@ app.get('/api/channels/:channelId/messages', authRequired, (req, res) => {
   if (!channel) {
     return apiError(res, 404, 'channel_not_found', 'Channel not found.');
   }
-  if (channel.type !== 'text') {
+  if (!channelHasTextFeed(channel)) {
     return apiError(
       res,
       400,
@@ -6631,7 +6636,7 @@ app.get(
     if (!channel) {
       return apiError(res, 404, 'channel_not_found', 'Channel not found.');
     }
-    if (channel.type !== 'text') {
+    if (!channelHasTextFeed(channel)) {
       return apiError(
         res,
         400,
@@ -6699,7 +6704,7 @@ app.post(
              FROM channels
              WHERE id = ?
            `).get(channelId);
-           if (!channel || channel.type !== 'text') {
+           if (!channel || !channelHasTextFeed(channel)) {
              fs.unlink(uploadedFile.path, () => {});
              return apiError(
                res,
@@ -6801,7 +6806,7 @@ app.post(
   if (!channel) {
     return apiError(res, 404, 'channel_not_found', 'Channel not found.');
   }
-  if (channel.type !== 'text') {
+  if (!channelHasTextFeed(channel)) {
     return apiError(
       res,
       400,
@@ -7200,8 +7205,10 @@ app.post(
   .get().value;
   const nextPosition = Number(maxPosition) + 1;
   const createdAt = nowIso();
-  const encryptionMode = type === 'text' ? 'e2ee' : 'legacy';
-  const encryptionVersion = type === 'text' ? 1 : 0;
+  // Text and voice channels both carry an MLS text feed, so both enter the
+  // encrypted boundary in the same insert that creates them.
+  const encryptionMode = 'e2ee';
+  const encryptionVersion = 1;
 
   const result = db.prepare(`
   INSERT INTO channels (

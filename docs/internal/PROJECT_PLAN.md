@@ -2396,6 +2396,36 @@ playback, and `yt-dlp`-style extraction is not a release architecture. These
 policies must be rechecked during detailed adapter design because provider
 terms can change.
 
+## Voice Channel Side Chat
+
+Added 2026-12-09, not yet deployed to Unraid.
+
+- Every voice channel carries its own text feed, the same machinery as an
+  encrypted text feed: MLS group per channel id, encrypted events and
+  attachments, history recovery. Like Discord, the chat belongs to the channel
+  rather than to the current call, and every member who can see the channel
+  can read it.
+- Backend: `channelHasTextFeed()` in `server/src/server.js` replaces the old
+  `type === 'text'` guards on message, MLS, attachment, history and preview
+  endpoints. Voice channels are created at `e2ee`/`1`; schema 10 migrates
+  existing voice channels (see `server/MIGRATIONS.md`). Plaintext is still
+  rejected by the encrypted-channel checks, so there is no legacy voice chat.
+  The owner's `/clear` endpoint stays text-only (it cannot clear encrypted
+  history anyway).
+- Client: `ChatChannel.hasTextFeed` (text, or voice at `e2ee`) replaces the text-only checks in AppState's
+  sync/send/edit/delete/upload paths. The owner client initializes each voice
+  channel's MLS group when it first opens it, exactly like a new text feed.
+  `ChatArea` shows the feed in a toggleable side panel next to the call view
+  (`_VoiceDeckWithSideChat`), hidden by default with an unseen-message count.
+  Push-to-talk key presses are ignored while a text field has focus, and taps
+  in the panel do not hand keyboard focus back to the call.
+- Deployment: the backend change needs schema 10 on the Unraid server. Until
+  it is deployed, voice channels there stay legacy; `hasTextFeed` is false for
+  a legacy voice channel, so the client simply shows no Chat button.
+- Verification: server authorization, schema, moderation, manifest and restore
+  tests; `client/test/voice_side_chat_test.dart` widget tests. Not yet tested
+  between two real clients.
+
 ## Future Hosted File Sharing
 
 Yappa should eventually let a server host durable files independently of chat

@@ -48,6 +48,10 @@ native two-client, inspection, vector, and independent-review gates below pass.
   labeled version `0`. Version `1` E2EE channels use MLS application events;
   the server stores opaque wire messages and routing metadata while clients
   authenticate, decrypt, and materialize history locally.
+- Voice channels carry a side text feed that is version `1` MLS only. Schema
+  10 moved existing voice channels (which never held messages) to `e2ee`/`1`
+  and new voice channels are created there, so voice chat has no plaintext
+  path. Its readers are the same server members as any other encrypted feed.
 - Legacy attachments remain plaintext at rest behind authenticated,
   short-lived, account-bound HMAC download grants. Version `1` encrypted
   attachments are secretstream ciphertext whose key and display metadata live

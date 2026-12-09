@@ -32,6 +32,10 @@ a complete semantic-versioning policy.
 - Kick now removes the member from the member list until they sign in again,
   and a kicked or banned client returns to sign-in with the reason instead of
   showing the server as unreachable. Requires backend schema 8.
+- Every voice deck now has its own text chat. Open it with the Chat button in
+  the call view; it sits beside the call, counts new messages while hidden,
+  and is end-to-end encrypted like encrypted text feeds. Requires backend
+  schema 10 (existing voice decks move into the encrypted boundary).
 
 ## Current pre-alpha prerelease
 

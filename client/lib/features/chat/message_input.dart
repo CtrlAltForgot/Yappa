@@ -204,7 +204,7 @@ class MessageInputState extends State<MessageInput> {
   }
 
   bool get _canAttach =>
-      widget.channel.type == ChannelType.text &&
+      widget.channel.hasTextFeed &&
       (widget.onUploadAttachment != null ||
           widget.onSendEncryptedAttachment != null);
   bool get _isEditing =>
@@ -464,7 +464,7 @@ class MessageInputState extends State<MessageInput> {
   Widget _buildComposer() {
     final hintText = widget.channel.type == ChannelType.text
         ? 'Drop a message into ${widget.channel.name}'
-        : 'Leave a note in ${widget.channel.name}';
+        : 'Chat with everyone in ${widget.channel.name}';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
