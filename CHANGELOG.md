@@ -12,6 +12,9 @@ a complete semantic-versioning policy.
 - Fixed new encrypted text feeds never initializing, and encrypted feeds that
   could not be deleted.
 - Fixed `/clear` being sent as a message in ordinary feeds instead of running.
+- Slash command helper above the message box: lists available commands, shows
+  the command's syntax with the current part highlighted, and completes
+  commands, amounts and `@name` with Tab or Enter.
 - Kick now removes the member from the member list until they sign in again,
   and a kicked or banned client returns to sign-in with the reason instead of
   showing the server as unreachable. Requires backend schema 8.

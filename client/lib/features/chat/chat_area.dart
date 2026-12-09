@@ -1241,6 +1241,11 @@ class _ChatAreaState extends State<ChatArea> {
                             ChannelEncryptionMode.e2ee
                         ? widget.onSendEncryptedAttachment
                         : null,
+                    slashAssist: (text) => slashAssistFor(
+                      text,
+                      members: widget.members,
+                      canClear: widget.onClearMessages != null,
+                    ),
                     editingMessageId: _editingMessage?.id,
                     editingContent: _editingMessage?.content,
                     editingAuthorName: _editingMessage?.author,

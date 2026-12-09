@@ -11,6 +11,8 @@ import '../../data/encrypted_attachment_failure.dart';
 import '../../models/channel_model.dart';
 import '../../models/message_model.dart';
 import '../../shared/network_asset_scope.dart';
+import 'slash_command_panel.dart';
+import 'slash_commands.dart';
 
 class MessageInput extends StatefulWidget {
   final ChatChannel channel;
@@ -27,6 +29,10 @@ class MessageInput extends StatefulWidget {
   final VoidCallback? onCancelEdit;
   final bool dragHandlingEnabled;
 
+  /// Works out the slash command helper for the text typed so far. Null when
+  /// this message box offers no commands.
+  final SlashAssist? Function(String text)? slashAssist;
+
   const MessageInput({
     super.key,
     required this.channel,
@@ -40,6 +46,7 @@ class MessageInput extends StatefulWidget {
     this.onEdit,
     this.onCancelEdit,
     this.dragHandlingEnabled = true,
+    this.slashAssist,
   });
 
   @override
@@ -54,6 +61,20 @@ class _PasteMessageIntent extends Intent {
   const _PasteMessageIntent();
 }
 
+class _SlashMoveIntent extends Intent {
+  final int step;
+
+  const _SlashMoveIntent(this.step);
+}
+
+class _SlashAcceptIntent extends Intent {
+  const _SlashAcceptIntent();
+}
+
+class _SlashDismissIntent extends Intent {
+  const _SlashDismissIntent();
+}
+
 class MessageInputState extends State<MessageInput> {
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
@@ -63,11 +84,85 @@ class MessageInputState extends State<MessageInput> {
   bool _isDragActive = false;
   String? _uploadError;
 
+  SlashAssist? _slashAssist;
+  int _slashIndex = 0;
+
+  /// The arrow keys were used, so Enter takes the highlighted choice.
+  bool _slashChosenByHand = false;
+
+  /// The text the helper was closed on with Escape; it stays closed until
+  /// the text changes.
+  String? _slashDismissedText;
+  String _slashLastText = '';
+
+  bool _updatingWidget = false;
+
+  bool get _slashOpen => _slashAssist != null;
+
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController();
+    _controller.addListener(_refreshSlashAssist);
     _focusNode = FocusNode();
+  }
+
+  void _refreshSlashAssist() {
+    final text = _controller.text;
+    if (text == _slashLastText) return;
+    _slashLastText = text;
+    if (text != _slashDismissedText) _slashDismissedText = null;
+
+    final next = _isEditing || _slashDismissedText != null
+        ? null
+        : widget.slashAssist?.call(text);
+    if (next == null && _slashAssist == null) return;
+    void apply() {
+      _slashAssist = next;
+      _slashIndex = 0;
+      _slashChosenByHand = false;
+    }
+
+    // While the widget itself is being updated a rebuild is already on the
+    // way, and asking for another one is not allowed.
+    if (_updatingWidget) {
+      apply();
+    } else {
+      setState(apply);
+    }
+  }
+
+  void _moveSlashSelection(int step) {
+    final count = _slashAssist?.suggestions.length ?? 0;
+    if (count == 0) return;
+    setState(() {
+      _slashIndex = (_slashIndex + step) % count;
+      _slashChosenByHand = true;
+    });
+  }
+
+  /// Fills the message box with the highlighted choice. Returns false when
+  /// there is nothing to take.
+  bool _acceptSlashSuggestion([SlashSuggestion? chosen]) {
+    final suggestions = _slashAssist?.suggestions ?? const [];
+    if (suggestions.isEmpty) return false;
+    final suggestion =
+        chosen ??
+        suggestions[_slashIndex < suggestions.length ? _slashIndex : 0];
+    _controller.value = TextEditingValue(
+      text: suggestion.completion,
+      selection: TextSelection.collapsed(offset: suggestion.completion.length),
+    );
+    _focusNode.requestFocus();
+    return true;
+  }
+
+  void _dismissSlashAssist() {
+    if (!_slashOpen) return;
+    setState(() {
+      _slashDismissedText = _controller.text;
+      _slashAssist = null;
+    });
   }
 
   @override
@@ -75,28 +170,34 @@ class MessageInputState extends State<MessageInput> {
     super.didUpdateWidget(oldWidget);
 
     if (oldWidget.editingMessageId != widget.editingMessageId) {
-      if (widget.editingMessageId == null) {
-        _controller.clear();
-      } else {
-        _pendingAttachments.clear();
-        final nextText = widget.editingContent ?? '';
-        _controller.value = TextEditingValue(
-          text: nextText,
-          selection: TextSelection(
-            baseOffset: 0,
-            extentOffset: nextText.length,
-          ),
-        );
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _focusNode.requestFocus();
-        });
+      _updatingWidget = true;
+      try {
+        if (widget.editingMessageId == null) {
+          _controller.clear();
+        } else {
+          _pendingAttachments.clear();
+          final nextText = widget.editingContent ?? '';
+          _controller.value = TextEditingValue(
+            text: nextText,
+            selection: TextSelection(
+              baseOffset: 0,
+              extentOffset: nextText.length,
+            ),
+          );
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _focusNode.requestFocus();
+          });
+        }
+      } finally {
+        _updatingWidget = false;
       }
     }
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_refreshSlashAssist);
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -143,6 +244,14 @@ class MessageInputState extends State<MessageInput> {
     }
 
     if (text.isEmpty && _pendingAttachments.isEmpty) return;
+
+    // A half-typed command is finished by Enter instead of being sent.
+    final assist = _slashAssist;
+    if (assist != null &&
+        (assist.acceptOnEnter || _slashChosenByHand) &&
+        _acceptSlashSuggestion()) {
+      return;
+    }
 
     if (widget.onSendWithAttachments != null) {
       setState(() {
@@ -484,6 +593,22 @@ class MessageInputState extends State<MessageInput> {
                   style: const TextStyle(color: Color(0xFFFFB4BF)),
                 ),
               ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.bottomCenter,
+              child: _slashAssist == null
+                  ? const SizedBox(width: double.infinity)
+                  : SlashCommandPanel(
+                      assist: _slashAssist!,
+                      selectedIndex: _slashIndex,
+                      onHover: (index) {
+                        if (index == _slashIndex) return;
+                        setState(() => _slashIndex = index);
+                      },
+                      onAccept: _acceptSlashSuggestion,
+                    ),
+            ),
             Row(
               children: [
                 _ComposerTool(
@@ -503,6 +628,16 @@ class MessageInputState extends State<MessageInput> {
                           const _PasteMessageIntent(),
                       SingleActivator(LogicalKeyboardKey.keyV, meta: true):
                           const _PasteMessageIntent(),
+                      if (_slashOpen) ...<ShortcutActivator, Intent>{
+                        SingleActivator(LogicalKeyboardKey.arrowUp):
+                            const _SlashMoveIntent(-1),
+                        SingleActivator(LogicalKeyboardKey.arrowDown):
+                            const _SlashMoveIntent(1),
+                        SingleActivator(LogicalKeyboardKey.tab):
+                            const _SlashAcceptIntent(),
+                        SingleActivator(LogicalKeyboardKey.escape):
+                            const _SlashDismissIntent(),
+                      },
                     },
                     child: Actions(
                       actions: <Type, Action<Intent>>{
@@ -517,6 +652,25 @@ class MessageInputState extends State<MessageInput> {
                             CallbackAction<_PasteMessageIntent>(
                               onInvoke: (intent) {
                                 _pasteFromClipboard();
+                                return null;
+                              },
+                            ),
+                        _SlashMoveIntent: CallbackAction<_SlashMoveIntent>(
+                          onInvoke: (intent) {
+                            _moveSlashSelection(intent.step);
+                            return null;
+                          },
+                        ),
+                        _SlashAcceptIntent: CallbackAction<_SlashAcceptIntent>(
+                          onInvoke: (intent) {
+                            _acceptSlashSuggestion();
+                            return null;
+                          },
+                        ),
+                        _SlashDismissIntent:
+                            CallbackAction<_SlashDismissIntent>(
+                              onInvoke: (intent) {
+                                _dismissSlashAssist();
                                 return null;
                               },
                             ),
