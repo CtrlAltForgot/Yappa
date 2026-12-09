@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { accessRole, hasPermission } = require('./roles');
 
 const FILE_LIBRARY_ROLES = Object.freeze(['owner', 'member']);
 const DEFAULT_VIEW_ROLES = Object.freeze(['owner', 'member']);
@@ -129,8 +130,9 @@ function readSettings(db) {
 }
 
 function accessFor(user, settings) {
-  const role = String(user?.role || '');
-  const owner = role === 'owner';
+  const role = accessRole(user);
+  // Managers of this area see and use all of it whatever the lists say.
+  const owner = hasPermission(user, 'manageFiles');
   const canView =
     settings.enabled && (owner || settings.viewRoles.includes(role));
   const canUpload = canView && (owner || settings.uploadRoles.includes(role));
@@ -328,7 +330,7 @@ function serializeFolder(row, user) {
     ),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    canChange: user.role === 'owner' || mine,
+    canChange: hasPermission(user, 'manageFiles') || mine,
   };
 }
 
@@ -349,7 +351,7 @@ function serializeFile(row, user) {
     ),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    canChange: user.role === 'owner' || mine,
+    canChange: hasPermission(user, 'manageFiles') || mine,
   };
 }
 
@@ -441,7 +443,7 @@ function listFolder(db, { folderId, user }) {
 
 function canChange(user, ownerUserId) {
   return (
-    user.role === 'owner' ||
+    hasPermission(user, 'manageFiles') ||
     (ownerUserId != null && Number(ownerUserId) === Number(user.id))
   );
 }
@@ -537,7 +539,7 @@ function deleteFolder(db, { id, user }) {
   const files = db
     .prepare(`SELECT stored_name FROM file_library_files WHERE folder_id IN (${placeholders})`)
     .all(...ids);
-  if ((ids.length > 1 || files.length > 0) && user.role !== 'owner') {
+  if ((ids.length > 1 || files.length > 0) && !hasPermission(user, 'manageFiles')) {
     throw libraryError(
       409,
       'folder_not_empty',
@@ -615,7 +617,7 @@ function registerFileLibraryRoutes({
   storageRoot,
   incomingRoot,
   authRequired,
-  ownerOnly,
+  managerOnly,
   settingsRateLimit,
   contentRateLimit,
   uploadRateLimit,
@@ -704,7 +706,7 @@ function registerFileLibraryRoutes({
   app.patch(
     '/api/files/settings',
     authRequired,
-    ownerOnly,
+    managerOnly,
     settingsRateLimit,
     (req, res) => {
       let settings;

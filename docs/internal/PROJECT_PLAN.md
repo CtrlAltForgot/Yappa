@@ -2333,7 +2333,65 @@ Added 2026-12-09 (backend schema 9, `server/src/channel-layout.js`):
   drag). Not yet tried in a real client against a real server and not
   deployed to Unraid.
 
+### Roles and Permissions
+
+Added 2026-12-09 (`server/src/roles.js`, no schema change; the role lives in
+the existing `users.role` text column):
+
+- Three built-in roles: `owner` (one account, set when the server is first
+  claimed, never changes), `admin` and `member`. Each role has a permission
+  set. Route handlers call `hasPermission(user, permission)` or the
+  `requirePermission(permission)` guard in `server.js`; they no longer compare
+  role names. Unknown role names are treated as `member`.
+- Permissions an admin has: `manageServer` (name, branding, storage and
+  retention settings, member rules), `manageChannels` (channels, categories,
+  layout), `manageMembers` (kick, ban, unban, see bans), `manageMessages`
+  (`/clear`, deleting others' plaintext messages), `manageCalendar`,
+  `manageDj` (settings, playback controls, no per-person queue limit),
+  `manageFiles`. In the calendar, files and DJ areas a manager sees and uses
+  everything regardless of the view/add role lists; those lists still name
+  only `owner` and `member`, and an admin counts as `member` in them.
+- Owner only, not grantable: changing roles (`manageRoles`), backend updates
+  (`manageUpdates`), revoking another account's media device, initializing an
+  encrypted channel's MLS group, and deleting another person's message in an
+  encrypted channel. The last two stay with the owner because clients verify
+  them against the owner flag in the MLS credential directory; an encrypted
+  channel an admin creates becomes usable when an owner device is next
+  online to initialize it.
+- Rank: owner > admin > member. Kick and ban only work on a strictly lower
+  role, so admins cannot remove each other or the owner
+  (`cannot_kick_equal_role`, `cannot_ban_equal_role`). Kicking or banning an
+  account resets it to `member`.
+- `GET /api/roles` (any signed-in account) lists roles and permissions.
+  `PATCH /api/admin/members/:userId/role` (owner only) accepts `admin` or
+  `member`. It updates the member's live sockets, sends them
+  `permissions:update` (`role`, `permissions`, `bans`) and broadcasts
+  `presence:update` so every member list shows the new role. HTTP requests
+  already read the role from the database each time.
+- The `permissions` block in sign-in, `/api/auth/me` now comes from
+  `permissionsFor(user)`: the six older flags plus `role`,
+  `canManageMembers`, `canManageMessages`, `canManageCalendar`,
+  `canManageDj`, `canManageFiles`, `canManageRoles`, `canManageUpdates`.
+  A client on an older server treats missing new flags as "owner only".
+- Routes a role may not use answer 403 `permission_required`; owner-only
+  routes still answer `owner_required`.
+- Client: Server Admin opens for admins (Server Updates hidden), Server Admin
+  > Roles lists members with a Member/Admin picker for the owner
+  (`roles_admin_section.dart`), the member list shows a shield and "Admin",
+  and kick/ban/`/clear` follow the permission flags.
+- Room to grow: custom roles need a roles table keyed by the same
+  `users.role` value with stored permission sets, then per-category and
+  per-channel overrides resolved inside `hasPermission`; the DJ per-person
+  queue limit can become a per-role value read where `manageDj` is checked.
+- Verified by `server/test/roles_integration.js` (role model, every route
+  group before and after promotion, owner-only routes, rank rules, realtime
+  update, demotion) and `client/test/roles_test.dart`. Not yet tried in a
+  real client against a real server.
+
 ### Owner Moderation Tools
+
+Since the roles work above, "owner only" in this section means the
+`manageMessages` permission for clearing and `manageMembers` for kick and ban.
 
 Added 2026-12-09 (`server/src/moderation.js`, no schema change):
 

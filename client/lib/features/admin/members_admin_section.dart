@@ -182,8 +182,7 @@ class _MembersAdminSectionState extends State<MembersAdminSection> {
         ),
         const SizedBox(height: 16),
         Text(
-          'A member list with roles and moderation shortcuts will live here '
-          'later.',
+          'To see everyone\'s role or make someone an admin, open Roles.',
           style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
         ),
       ],

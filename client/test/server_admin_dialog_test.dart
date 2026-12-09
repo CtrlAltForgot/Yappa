@@ -10,6 +10,9 @@ import 'package:yappa/data/api_client.dart';
 import 'package:yappa/features/admin/server_admin_dialog.dart';
 import 'package:yappa/features/settings/settings_shell.dart';
 import 'package:yappa/models/file_library_model.dart';
+import 'package:yappa/models/member_model.dart';
+import 'package:yappa/models/server_permissions.dart';
+import 'package:yappa/models/voice_models.dart';
 import 'package:yappa/models/server_model.dart';
 
 const _settings = ServerSettings(
@@ -86,7 +89,53 @@ class _FakeAppState extends Fake implements AppState {
 
   @override
   Future<void> refreshSelectedServerFileLibrary() async {}
+
+  _FakeAppState({this.owner = true});
+
+  final bool owner;
+  final roleChanges = <String>[];
+
+  @override
+  ServerPermissions get selectedServerPermissions => ServerPermissions(
+    role: owner ? 'owner' : 'admin',
+    isOwner: owner,
+    canManageServer: true,
+    canManageMembers: true,
+    canManageRoles: owner,
+    canManageUpdates: owner,
+  );
+
+  @override
+  List<Member> selectedMembers = [
+    _member('1', 'Mishka', 'owner'),
+    _member('2', 'Lexi', 'member'),
+    _member('3', 'Ajax', 'admin'),
+  ];
+
+  @override
+  Future<void> setMemberRoleOnSelectedServer(Member member, String role) async {
+    roleChanges.add('${member.id}:$role');
+    selectedMembers = [
+      for (final item in selectedMembers)
+        item.id == member.id ? item.copyWith(role: role) : item,
+    ];
+  }
 }
+
+Member _member(String id, String name, String role) => Member(
+  id: id,
+  username: name.toLowerCase(),
+  name: name,
+  avatarUrl: null,
+  role: role,
+  isOnline: true,
+  status: 'online',
+  voiceChannelId: null,
+  voiceJoinedAt: null,
+  voiceState: const VoicePresenceState.defaults(),
+  createdAt: null,
+  lastLoginAt: null,
+);
 
 Widget _host(Widget child, {String? fontFamily}) {
   var theme = buildYappaTheme();
@@ -201,7 +250,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('settings-nav-roles')));
     await tester.pumpAndSettle();
-    expect(find.text('Roles are on the way'), findsOneWidget);
+    expect(find.text('What each role can do'), findsOneWidget);
+    expect(find.byKey(const ValueKey('role-label-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('role-picker-2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('role-picker-3')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('settings-nav-storage')));
     await tester.pumpAndSettle();
@@ -245,4 +297,54 @@ void main() {
       autoUpdateGoldenFiles = false;
     }
   }, skip: previewDir == null);
+
+  testWidgets('the owner makes a member an admin on the Roles page', (
+    tester,
+  ) async {
+    await useDesktopWindow(tester);
+    final app = _FakeAppState();
+    await tester.pumpWidget(
+      _host(
+        ServerAdminDialog(appState: app, initialPage: ServerAdminPage.roles),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('role-picker-2')),
+        matching: find.text('Admin'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(app.roleChanges, ['2:admin']);
+    expect(find.text('Lexi is now an admin.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an admin sees roles but cannot change them or update', (
+    tester,
+  ) async {
+    await useDesktopWindow(tester);
+    await tester.pumpWidget(
+      _host(
+        ServerAdminDialog(
+          appState: _FakeAppState(owner: false),
+          initialPage: ServerAdminPage.roles,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('settings-nav-updates')), findsNothing);
+    expect(find.byKey(const ValueKey('settings-nav-roles')), findsOneWidget);
+    expect(
+      find.text('Only the server owner can change roles.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('role-picker-2')), findsNothing);
+    expect(find.byKey(const ValueKey('role-label-2')), findsOneWidget);
+    expect(find.byKey(const ValueKey('role-label-3')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
