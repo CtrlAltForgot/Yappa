@@ -2555,7 +2555,9 @@ function clearSessionsForUser(userId) {
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(Number(userId));
 }
 
-function disconnectUserSockets(userId) {
+// `ended` tells that member's own devices why they are being signed out, so
+// the app can return to sign-in with a reason instead of looking offline.
+function disconnectUserSockets(userId, ended = null) {
   const normalizedUserId = Number(userId);
   for (const [socketId, presence] of socketPresence.entries()) {
     if (Number(presence.userId) !== normalizedUserId) {
@@ -2564,6 +2566,12 @@ function disconnectUserSockets(userId) {
 
     const liveSocket = io.sockets.sockets.get(socketId);
     if (liveSocket) {
+      if (ended) {
+        liveSocket.emit('session:ended', {
+          reason: ended.reason,
+          message: ended.message,
+        });
+      }
       liveSocket.disconnect(true);
     }
     socketPresence.delete(socketId);
@@ -2704,6 +2712,7 @@ function getMemberList() {
   .prepare(`
   SELECT id, username, role, display_name, avatar_url, created_at, last_login_at, yuid, yuid_public_key
   FROM users
+  WHERE kicked_at IS NULL
   ORDER BY lower(COALESCE(display_name, username)) ASC, lower(username) ASC
   `)
   .all()
@@ -7431,6 +7440,7 @@ registerModerationRoutes({
   clearSessionsForUser,
   disconnectUserSockets,
   emitPresence,
+  serverName: () => currentServer().name,
 });
 
 // Tells connected clients to refetch the calendar. The signal carries no
@@ -7534,7 +7544,10 @@ app.post(
     });
   })();
   clearSessionsForUser(targetUser.id);
-  disconnectUserSockets(targetUser.id);
+  disconnectUserSockets(targetUser.id, {
+    reason: 'banned',
+    message: `You were banned from ${currentServer().name}.`,
+  });
   emitPresence();
   emitServerUpdated();
 

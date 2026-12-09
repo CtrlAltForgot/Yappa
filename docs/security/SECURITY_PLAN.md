@@ -326,8 +326,10 @@ owner-only, checked from the account's current role on every request, and use
 the existing content and account mutation rate limits. Bulk clearing is
 refused for encrypted channels rather than deleting ciphertext the server
 cannot attribute. Kick removes all of the member's sessions and realtime
-connections but does not prevent a new sign-in; ban remains the control that
-keeps an account out. The owner cannot be kicked or banned and cannot kick
+connections and hides them from the member list, but does not prevent a new
+sign-in, which also restores them to the list; ban remains the control that
+keeps an account out. The `session:ended` notice goes only to the affected
+member's own sockets and carries a reason and the server name. The owner cannot be kicked or banned and cannot kick
 themselves. The `message:bulk-delete` broadcast carries channel and message
 ids only. Integration tests cover signed-out, member and owner callers,
 invalid selections, per-member and time-bounded clearing, other channels

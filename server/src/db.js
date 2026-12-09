@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
 
-const CURRENT_SCHEMA_VERSION = 7;
+const CURRENT_SCHEMA_VERSION = 8;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -96,7 +96,8 @@ function createBaseTables(db) {
     yuid TEXT,
     yuid_public_key TEXT,
     yuid_bound_at TEXT,
-    yuid_last_seen_at TEXT
+    yuid_last_seen_at TEXT,
+    kicked_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS sessions (
@@ -390,6 +391,9 @@ function runMigrations(db) {
   }
   if (!hasColumn(db, 'users', 'last_login_at')) {
     db.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT');
+  }
+  if (!hasColumn(db, 'users', 'kicked_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN kicked_at TEXT');
   }
   if (!hasColumn(db, 'users', 'yuid')) {
     db.exec('ALTER TABLE users ADD COLUMN yuid TEXT');
@@ -975,8 +979,11 @@ function touchUserYuid(db, userId, at = nowIso()) {
   db.prepare('UPDATE users SET yuid_last_seen_at = ? WHERE id = ?').run(at, userId);
 }
 
+// Signing in also brings a kicked member back into the member list.
 function touchUserLogin(db, userId) {
-  db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), userId);
+  db.prepare(
+    'UPDATE users SET last_login_at = ?, kicked_at = NULL WHERE id = ?',
+  ).run(nowIso(), userId);
 }
 
 function touchSession(db, token, idleExpiresAt = null) {

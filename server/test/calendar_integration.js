@@ -98,11 +98,11 @@ function checkMigrationFromSchema6() {
 
   db = createDb(migrationPath, defaults);
   try {
-    assert.equal(CURRENT_SCHEMA_VERSION, 7);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 7);
     assert.equal(
       db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
         .value,
-      7,
+      CURRENT_SCHEMA_VERSION,
     );
     assert.equal(
       db.prepare("SELECT username FROM users WHERE username = 'keeper'").get()
@@ -584,7 +584,7 @@ async function run() {
     assert.equal(
       db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
         .value,
-      7,
+      CURRENT_SCHEMA_VERSION,
     );
     assert.equal(
       db.prepare('SELECT COUNT(*) AS value FROM calendar_events').get().value,

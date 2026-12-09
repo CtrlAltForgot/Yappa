@@ -41,6 +41,40 @@ typedef RealtimeServerUpdatedCallback =
     );
 
 typedef RealtimeErrorCallback = void Function(String message);
+typedef RealtimeSessionEndedCallback =
+    void Function(String reason, String message);
+
+/// Why the server signed this account out, read from a `session:ended`
+/// payload. Unknown or malformed payloads still end the session, with a
+/// plain message.
+({String reason, String message}) parseSessionEnded(dynamic payload) {
+  var reason = '';
+  var message = '';
+  if (payload is Map) {
+    final rawReason = payload['reason'];
+    final rawMessage = payload['message'];
+    if (rawReason is String) reason = rawReason.trim();
+    if (rawMessage is String) message = rawMessage.trim();
+  }
+  if (message.isEmpty || message.length > 200) {
+    message = switch (reason) {
+      'kicked' => 'You were kicked from this server.',
+      'banned' => 'You were banned from this server.',
+      _ => 'You were signed out of this server.',
+    };
+  }
+  return (reason: reason, message: message);
+}
+
+/// Whether a realtime connect error means the server refused this session
+/// itself (signed out, kicked or banned), as opposed to a network problem.
+bool isSessionRejectedConnectError(dynamic error) {
+  final message = error is Map ? error['message'] : error;
+  if (message is! String) return false;
+  return message == 'Invalid auth token.' ||
+      message == 'Missing auth token.' ||
+      message == 'This account or YUID is banned from this server.';
+}
 typedef RealtimeLifecycleCallback = void Function();
 
 typedef RealtimeVoiceOfferCallback =
@@ -105,6 +139,14 @@ class RealtimeClient {
   final RealtimeLifecycleCallback? onCalendarChanged;
   final RealtimeMessagesClearedCallback? onMessagesCleared;
 
+  /// The server signed this account out (a kick or a ban) and said why.
+  final RealtimeSessionEndedCallback? onSessionEnded;
+
+  /// The server closed this connection on purpose or refused to let this
+  /// session reconnect. Retrying the socket cannot fix that, so the session
+  /// itself has to be checked again.
+  final RealtimeLifecycleCallback? onSessionCheckNeeded;
+
   io.Socket? _socket;
   Timer? _presencePingTimer;
   bool _disposed = false;
@@ -129,6 +171,8 @@ class RealtimeClient {
     this.onHistoryRecoveryReady,
     this.onCalendarChanged,
     this.onMessagesCleared,
+    this.onSessionEnded,
+    this.onSessionCheckNeeded,
   });
 
   bool get isConnected => _socket?.connected == true;
@@ -178,13 +222,20 @@ class RealtimeClient {
       onConnected?.call();
     });
 
-    socket.onDisconnect((_) {
+    socket.onDisconnect((reason) {
       _stopPresencePing();
       _reportUnavailable();
+      if (!_disposed && reason == 'io server disconnect') {
+        onSessionCheckNeeded?.call();
+      }
     });
 
     socket.onConnectError((error) {
       _reportUnavailable();
+      if (!_disposed && isSessionRejectedConnectError(error)) {
+        onSessionCheckNeeded?.call();
+        return;
+      }
       onError('Realtime connect error: $error');
     });
 
@@ -364,6 +415,12 @@ class RealtimeClient {
       } catch (error) {
         onError('Failed to parse encrypted-history recovery update: $error');
       }
+    });
+
+    socket.on('session:ended', (payload) {
+      if (_disposed) return;
+      final ended = parseSessionEnded(payload);
+      onSessionEnded?.call(ended.reason, ended.message);
     });
 
     socket.on('calendar:changed', (_) {

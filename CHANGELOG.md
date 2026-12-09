@@ -11,6 +11,10 @@ a complete semantic-versioning policy.
   page with Unban.
 - Fixed new encrypted text feeds never initializing, and encrypted feeds that
   could not be deleted.
+- Fixed `/clear` being sent as a message in ordinary feeds instead of running.
+- Kick now removes the member from the member list until they sign in again,
+  and a kicked or banned client returns to sign-in with the reason instead of
+  showing the server as unreachable. Requires backend schema 8.
 
 ## Current pre-alpha prerelease
 

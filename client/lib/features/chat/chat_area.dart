@@ -587,12 +587,17 @@ class _ChatAreaState extends State<ChatArea> {
     });
   }
 
-  void _handleLocalSend(String content) {
+  /// Runs [content] as a slash command when it is one. Every way of sending
+  /// a text message has to come through here first.
+  bool _interceptSlashCommand(String content) {
     final command = parseSlashCommand(content, widget.members);
-    if (command is! SlashNotACommand) {
-      unawaited(_runSlashCommand(command));
-      return;
-    }
+    if (command is SlashNotACommand) return false;
+    unawaited(_runSlashCommand(command));
+    return true;
+  }
+
+  void _handleLocalSend(String content) {
+    if (_interceptSlashCommand(content)) return;
     _forceScrollToLatestOnNextMessage = true;
     widget.onSend(content);
   }
@@ -661,6 +666,8 @@ class _ChatAreaState extends State<ChatArea> {
     String content,
     List<String> attachmentIds,
   ) async {
+    // Ordinary feeds send every message this way, with or without files.
+    if (attachmentIds.isEmpty && _interceptSlashCommand(content)) return;
     _forceScrollToLatestOnNextMessage = true;
     await widget.onSendWithAttachments!(content, attachmentIds);
   }

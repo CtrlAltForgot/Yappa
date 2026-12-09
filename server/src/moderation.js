@@ -1,7 +1,8 @@
 'use strict';
 
 // Owner moderation tools: bulk message clearing for the /clear command, and
-// kicking a member (signing every one of their devices out).
+// kicking a member. A kick signs every one of their devices out and takes
+// them off the member list until they sign in again.
 
 const MAX_CLEAR_COUNT = 1000;
 const MAX_CLEAR_PER_REQUEST = 10000;
@@ -81,6 +82,7 @@ function registerModerationRoutes({
   clearSessionsForUser,
   disconnectUserSockets,
   emitPresence,
+  serverName,
 }) {
   app.post(
     '/api/channels/:channelId/messages/clear',
@@ -246,8 +248,15 @@ function registerModerationRoutes({
         .prepare('SELECT COUNT(*) FROM sessions WHERE user_id = ?')
         .pluck()
         .get(target.id);
+      db.prepare('UPDATE users SET kicked_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        target.id,
+      );
       clearSessionsForUser(target.id);
-      disconnectUserSockets(target.id);
+      disconnectUserSockets(target.id, {
+        reason: 'kicked',
+        message: `You were kicked from ${serverName()}.`,
+      });
       emitPresence();
 
       return res.json({
