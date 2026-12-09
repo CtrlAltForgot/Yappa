@@ -13,45 +13,166 @@ import '../dj/dj_admin_section.dart';
 import '../files/file_library_admin_card.dart';
 import 'backend_update_admin_section.dart';
 import 'bans_admin_section.dart';
+import '../settings/settings_shell.dart';
 import 'members_admin_section.dart';
+import 'roles_admin_section.dart';
+
+/// The pages of Server Admin, in sidebar order.
+///
+/// To add a page: add a value here with its sidebar group, then return its
+/// widget from `_ServerAdminDialogState._buildPage`.
+enum ServerAdminPage {
+  branding(
+    group: 'Server',
+    label: 'Branding',
+    hint: 'Name, icon and banner',
+    icon: Icons.style_rounded,
+    description: 'Change the server name, description, color, icon and banner.',
+  ),
+  storage(
+    group: 'Server',
+    label: 'Storage',
+    hint: 'Disk space and file rules',
+    icon: Icons.storage_rounded,
+    description:
+        'See how much space the server has, how long chat files are kept, and set up shared files.',
+  ),
+  updates(
+    group: 'Server',
+    label: 'Server Updates',
+    hint: 'Version and auto updates',
+    icon: Icons.system_update_alt_rounded,
+    description:
+        'Update this server to the newest Yappa release, by hand or automatically.',
+  ),
+  members(
+    group: 'People',
+    label: 'Members',
+    hint: 'Display name rules',
+    icon: Icons.groups_2_outlined,
+    description: 'Member rules, such as how short display names can be.',
+  ),
+  roles(
+    group: 'People',
+    label: 'Roles',
+    hint: 'Admins and permissions',
+    icon: Icons.shield_outlined,
+    description:
+        'Give people roles, such as Admin, and choose what each role can do.',
+  ),
+  bans(
+    group: 'People',
+    label: 'Bans',
+    hint: 'Banned accounts',
+    icon: Icons.block_outlined,
+    description: 'See who is banned from this server and lift a ban.',
+  ),
+  calendar(
+    group: 'Apps',
+    label: 'Calendar',
+    hint: 'Time zone and access',
+    icon: Icons.calendar_month_rounded,
+    description: 'Turn on the server calendar and choose who can use it.',
+  ),
+  dj(
+    group: 'Apps',
+    label: 'DJ',
+    hint: 'Listening room, Spotify',
+    icon: Icons.album_rounded,
+    description:
+        'Turn on the shared listening room and choose who can queue songs.',
+  );
+
+  final String group;
+  final String label;
+  final String hint;
+  final IconData icon;
+  final String description;
+
+  const ServerAdminPage({
+    required this.group,
+    required this.label,
+    required this.hint,
+    required this.icon,
+    required this.description,
+  });
+}
+
+/// Remembers the last page so reopening Server Admin returns to it.
+ServerAdminPage _lastServerAdminPage = ServerAdminPage.branding;
 
 Future<void> showServerAdminDialog(
   BuildContext context, {
   required AppState appState,
+  ServerAdminPage? initialPage,
 }) async {
   await showDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (context) => _ServerAdminDialog(appState: appState),
+    builder: (context) => ServerAdminDialog(
+      appState: appState,
+      initialPage: initialPage ?? _lastServerAdminPage,
+    ),
   );
 }
 
-enum _AdminSection {
-  branding,
-  storage,
-  calendar,
-  dj,
-  updates,
-  emojis,
-  stickers,
-  soundboard,
-  members,
-  roles,
-  invites,
-  access,
-  bans,
-}
+/// The Server Admin frame: the same sidebar and page layout as App Settings.
+class ServerAdminPanel extends StatelessWidget {
+  final String serverName;
+  final ServerAdminPage selected;
+  final ValueChanged<ServerAdminPage> onSelect;
+  final VoidCallback onClose;
+  final Widget Function(ServerAdminPage page) pageBuilder;
 
-class _ServerAdminDialog extends StatefulWidget {
-  final AppState appState;
-
-  const _ServerAdminDialog({required this.appState});
+  const ServerAdminPanel({
+    super.key,
+    required this.serverName,
+    required this.selected,
+    required this.onSelect,
+    required this.onClose,
+    required this.pageBuilder,
+  });
 
   @override
-  State<_ServerAdminDialog> createState() => _ServerAdminDialogState();
+  Widget build(BuildContext context) {
+    return SettingsShell(
+      title: 'Server Admin',
+      subtitle: serverName,
+      icon: Icons.admin_panel_settings_outlined,
+      pages: [
+        for (final page in ServerAdminPage.values)
+          SettingsNavEntry(
+            id: page.name,
+            group: page.group,
+            label: page.label,
+            hint: page.hint,
+            icon: page.icon,
+            description: page.description,
+          ),
+      ],
+      selectedId: selected.name,
+      onSelect: (id) => onSelect(ServerAdminPage.values.byName(id)),
+      onClose: onClose,
+      body: pageBuilder(selected),
+    );
+  }
 }
 
-class _ServerAdminDialogState extends State<_ServerAdminDialog> {
+class ServerAdminDialog extends StatefulWidget {
+  final AppState appState;
+  final ServerAdminPage initialPage;
+
+  const ServerAdminDialog({
+    super.key,
+    required this.appState,
+    this.initialPage = ServerAdminPage.branding,
+  });
+
+  @override
+  State<ServerAdminDialog> createState() => _ServerAdminDialogState();
+}
+
+class _ServerAdminDialogState extends State<ServerAdminDialog> {
   late final TextEditingController _nameController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _accentController;
@@ -59,7 +180,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
   late final TextEditingController _bannerUrlController;
   late final TextEditingController _retentionDaysController;
 
-  _AdminSection _selectedSection = _AdminSection.branding;
+  late ServerAdminPage _selectedPage = widget.initialPage;
 
   bool _savingBranding = false;
   bool _uploadingIcon = false;
@@ -228,152 +349,33 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final server = widget.appState.selectedServer;
-
-    return Dialog(
-      insetPadding: const EdgeInsets.all(24),
-      backgroundColor: NewChatColors.panel,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1180, maxHeight: 820),
-        child: Row(
-          children: [
-            _AdminSidebar(
-              serverName: server.name,
-              selectedSection: _selectedSection,
-              onSectionSelected: (section) {
-                setState(() {
-                  _selectedSection = section;
-                });
-              },
-              onClose: () => Navigator.of(context).pop(),
-            ),
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    left: BorderSide(color: NewChatColors.outline),
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    _AdminContentHeader(section: _selectedSection),
-                    Expanded(
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 160),
-                        switchInCurve: Curves.easeOut,
-                        switchOutCurve: Curves.easeOut,
-                        child: KeyedSubtree(
-                          key: ValueKey(_selectedSection),
-                          child: _buildSectionContent(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return ServerAdminPanel(
+      serverName: widget.appState.selectedServer.name,
+      selected: _selectedPage,
+      onSelect: (page) {
+        _lastServerAdminPage = page;
+        setState(() => _selectedPage = page);
+      },
+      onClose: () => Navigator.of(context).pop(),
+      pageBuilder: _buildPage,
     );
   }
 
-  Widget _buildSectionContent() {
-    switch (_selectedSection) {
-      case _AdminSection.branding:
-        return _buildBrandingSection();
-      case _AdminSection.storage:
-        return _buildStorageSection();
-      case _AdminSection.calendar:
-        return CalendarAdminSection(appState: widget.appState);
-      case _AdminSection.dj:
-        return DjAdminSection(appState: widget.appState);
-      case _AdminSection.updates:
-        return BackendUpdateAdminSection(appState: widget.appState);
-      case _AdminSection.emojis:
-        return _buildPlaceholderSection(
-          icon: Icons.emoji_emotions_outlined,
-          title: 'Emojis',
-          subtitle: 'Custom emoji support menu scaffold.',
-          description:
-              'This page is ready for server emoji management later. We can wire up upload slots, emoji limits, and permissions next.',
-          bullets: const [
-            'Upload and preview custom server emojis',
-            'Show emoji slots used and remaining',
-            'Control who can manage emoji assets',
-          ],
-        );
-      case _AdminSection.stickers:
-        return _buildPlaceholderSection(
-          icon: Icons.sticky_note_2_outlined,
-          title: 'Stickers',
-          subtitle: 'Custom sticker support menu scaffold.',
-          description:
-              'This section is laid out and ready for sticker uploads, preview cards, and sticker limits once you want to build the feature itself.',
-          bullets: const [
-            'Add sticker packs to the server',
-            'Preview sticker art and metadata',
-            'Set future sticker permissions and limits',
-          ],
-        );
-      case _AdminSection.soundboard:
-        return _buildPlaceholderSection(
-          icon: Icons.graphic_eq_rounded,
-          title: 'Soundboard',
-          subtitle: 'Custom soundboard support menu scaffold.',
-          description:
-              'This page can later hold sound uploads, playback previews, categories, and moderator controls for voice decks.',
-          bullets: const [
-            'Upload short sound clips',
-            'Preview and organize soundboard slots',
-            'Choose who can trigger soundboard sounds',
-          ],
-        );
-      case _AdminSection.members:
-        return MembersAdminSection(appState: widget.appState);
-      case _AdminSection.roles:
-        return _buildPlaceholderSection(
-          icon: Icons.security_rounded,
-          title: 'Roles',
-          subtitle: 'Roles and permissions menu scaffold.',
-          description:
-              'This section is ready for custom role stacks, permission toggles, colors, icons, and future hierarchy tools.',
-          bullets: const [
-            'Create and reorder server roles',
-            'Define permissions for text, voice, and admin',
-            'Control role colors, icons, and visibility',
-          ],
-        );
-      case _AdminSection.invites:
-        return _buildPlaceholderSection(
-          icon: Icons.mail_outline_rounded,
-          title: 'Invites',
-          subtitle: 'Custom invite management menu scaffold.',
-          description:
-              'This area is reserved for invite links, expiry rules, one-time use settings, and invite analytics later on.',
-          bullets: const [
-            'Create reusable or expiring invites',
-            'Track who created and used each invite',
-            'Manage invite restrictions and cleanup',
-          ],
-        );
-      case _AdminSection.access:
-        return _buildPlaceholderSection(
-          icon: Icons.vpn_key_outlined,
-          title: 'Access',
-          subtitle: 'Whitelist and entry rule menu scaffold.',
-          description:
-              'This page is where password protection, invite-only mode, whitelists, and other entry gates can live when you are ready.',
-          bullets: const [
-            'Require a password before joining',
-            'Switch the server to invite-only mode',
-            'Set whitelist or approval-based access rules',
-          ],
-        );
-      case _AdminSection.bans:
-        return BansAdminSection(appState: widget.appState);
-    }
+  Widget _buildPage(ServerAdminPage page) {
+    return switch (page) {
+      ServerAdminPage.branding => _buildBrandingSection(),
+      ServerAdminPage.storage => _buildStorageSection(),
+      ServerAdminPage.updates => BackendUpdateAdminSection(
+        appState: widget.appState,
+      ),
+      ServerAdminPage.members => MembersAdminSection(appState: widget.appState),
+      ServerAdminPage.roles => const RolesAdminSection(),
+      ServerAdminPage.bans => BansAdminSection(appState: widget.appState),
+      ServerAdminPage.calendar => CalendarAdminSection(
+        appState: widget.appState,
+      ),
+      ServerAdminPage.dj => DjAdminSection(appState: widget.appState),
+    };
   }
 
   Widget _buildStorageSection() {
@@ -381,7 +383,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
     _storageSettingsFuture ??= widget.appState
         .ensureSelectedServerSettingsLoaded();
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -767,10 +769,10 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
     final currentBannerUrl = server.bannerUrl ?? _bannerUrlController.text;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.only(bottom: 8),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 920;
+          final wide = constraints.maxWidth >= 700;
 
           final left = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -970,151 +972,14 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
     );
   }
 
-  Widget _buildPlaceholderSection({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required String description,
-    required List<String> bullets,
-  }) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: _buildSectionCard(
-        title: title,
-        subtitle: subtitle,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(
-                color: NewChatColors.panelAlt,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: NewChatColors.outline),
-              ),
-              child: Icon(icon, color: NewChatColors.accentGlow),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    description,
-                    style: TextStyle(
-                      color: NewChatColors.textMuted,
-                      fontSize: 14,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: NewChatColors.panelAlt,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: NewChatColors.outline),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.construction_rounded,
-                              size: 16,
-                              color: NewChatColors.warning,
-                            ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'Menu scaffold only for now',
-                              style: TextStyle(fontWeight: FontWeight.w800),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        ...bullets.map(
-                          (bullet) => Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 7),
-                                  child: Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: NewChatColors.accentGlow,
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    bullet,
-                                    style: TextStyle(
-                                      color: NewChatColors.textMuted,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildSectionCard({
     required String title,
     required String subtitle,
     required Widget child,
   }) {
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: NewChatColors.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: NewChatColors.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            subtitle,
-            style: TextStyle(
-              color: NewChatColors.textMuted,
-              fontSize: 13,
-              height: 1.35,
-            ),
-          ),
-          const SizedBox(height: 18),
-          child,
-        ],
-      ),
+      child: SettingsCard(title: title, subtitle: subtitle, child: child),
     );
   }
 
@@ -1159,7 +1024,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: NewChatColors.surface,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: NewChatColors.outline),
       ),
       child: Column(
@@ -1225,7 +1090,7 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: NewChatColors.surface,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: NewChatColors.outline),
       ),
       child: Column(
@@ -1353,373 +1218,5 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
         ],
       ),
     );
-  }
-}
-
-/// The height of both admin headings, above their 1 px divider.
-const double _adminHeaderHeight = 83;
-
-class _AdminContentHeader extends StatelessWidget {
-  final _AdminSection section;
-
-  const _AdminContentHeader({required this.section});
-
-  @override
-  Widget build(BuildContext context) {
-    final meta = _sectionMeta(section);
-
-    // Same height as the sidebar heading plus its divider, so the two
-    // dividers form one line.
-    return Container(
-      height: _adminHeaderHeight + 1,
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: NewChatColors.outline)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: NewChatColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: NewChatColors.outline),
-            ),
-            child: Icon(meta.icon, color: NewChatColors.accentGlow),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  meta.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  meta.description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: NewChatColors.textMuted,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AdminSidebar extends StatelessWidget {
-  final String serverName;
-  final _AdminSection selectedSection;
-  final ValueChanged<_AdminSection> onSectionSelected;
-  final VoidCallback onClose;
-
-  const _AdminSidebar({
-    required this.serverName,
-    required this.selectedSection,
-    required this.onSectionSelected,
-    required this.onClose,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 280,
-      decoration: BoxDecoration(
-        color: NewChatColors.panel,
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(28),
-          bottomLeft: Radius.circular(28),
-        ),
-      ),
-      child: Column(
-        children: [
-          Container(
-            height: _adminHeaderHeight,
-            padding: const EdgeInsets.fromLTRB(18, 0, 14, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Server Admin',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        serverName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: NewChatColors.textMuted,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: NewChatColors.outline),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
-              children: [
-                _AdminCategorySection(
-                  title: 'SERVER',
-                  items: const [
-                    _AdminSection.branding,
-                    _AdminSection.storage,
-                    _AdminSection.calendar,
-                    _AdminSection.dj,
-                    _AdminSection.updates,
-                  ],
-                  selectedSection: selectedSection,
-                  onSectionSelected: onSectionSelected,
-                ),
-                const SizedBox(height: 16),
-                _AdminCategorySection(
-                  title: 'EXPRESSION',
-                  items: const [
-                    _AdminSection.emojis,
-                    _AdminSection.stickers,
-                    _AdminSection.soundboard,
-                  ],
-                  selectedSection: selectedSection,
-                  onSectionSelected: onSectionSelected,
-                ),
-                const SizedBox(height: 16),
-                _AdminCategorySection(
-                  title: 'PEOPLE',
-                  items: const [
-                    _AdminSection.members,
-                    _AdminSection.roles,
-                    _AdminSection.invites,
-                    _AdminSection.access,
-                    _AdminSection.bans,
-                  ],
-                  selectedSection: selectedSection,
-                  onSectionSelected: onSectionSelected,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AdminCategorySection extends StatelessWidget {
-  final String title;
-  final List<_AdminSection> items;
-  final _AdminSection selectedSection;
-  final ValueChanged<_AdminSection> onSectionSelected;
-
-  const _AdminCategorySection({
-    required this.title,
-    required this.items,
-    required this.selectedSection,
-    required this.onSectionSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-          child: Text(
-            title,
-            style: TextStyle(
-              color: NewChatColors.textMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.8,
-            ),
-          ),
-        ),
-        ...items.map(
-          (section) => Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: _AdminSidebarButton(
-              meta: _sectionMeta(section),
-              selected: selectedSection == section,
-              onTap: () => onSectionSelected(section),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _AdminSidebarButton extends StatelessWidget {
-  final _AdminSectionMeta meta;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _AdminSidebarButton({
-    required this.meta,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final background = selected ? NewChatColors.surface : Colors.transparent;
-    final borderColor = selected ? NewChatColors.outline : Colors.transparent;
-    final textColor = selected ? Colors.white : NewChatColors.textMuted;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: borderColor),
-          ),
-          child: Row(
-            children: [
-              Icon(meta.icon, size: 18, color: textColor),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  meta.label,
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 14,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AdminSectionMeta {
-  final String label;
-  final String description;
-  final IconData icon;
-
-  const _AdminSectionMeta({
-    required this.label,
-    required this.description,
-    required this.icon,
-  });
-}
-
-_AdminSectionMeta _sectionMeta(_AdminSection section) {
-  switch (section) {
-    case _AdminSection.branding:
-      return const _AdminSectionMeta(
-        label: 'Server Branding',
-        description:
-            'Change the server name, icon, banner, and visual identity.',
-        icon: Icons.style_rounded,
-      );
-    case _AdminSection.storage:
-      return const _AdminSectionMeta(
-        label: 'Storage',
-        description: 'Inspect durable history capacity and safety headroom.',
-        icon: Icons.storage_rounded,
-      );
-    case _AdminSection.calendar:
-      return const _AdminSectionMeta(
-        label: 'Calendar',
-        description: 'Turn on the server calendar and choose who can use it.',
-        icon: Icons.calendar_month_rounded,
-      );
-    case _AdminSection.dj:
-      return const _AdminSectionMeta(
-        label: 'DJ',
-        description:
-            'Turn on the shared listening room and choose who can queue songs.',
-        icon: Icons.album_rounded,
-      );
-    case _AdminSection.updates:
-      return const _AdminSectionMeta(
-        label: 'Server Updates',
-        description:
-            'Update this server to the newest Yappa release, by hand or automatically.',
-        icon: Icons.system_update_alt_rounded,
-      );
-    case _AdminSection.emojis:
-      return const _AdminSectionMeta(
-        label: 'Emojis',
-        description: 'Custom emoji support and management will live here.',
-        icon: Icons.emoji_emotions_outlined,
-      );
-    case _AdminSection.stickers:
-      return const _AdminSectionMeta(
-        label: 'Stickers',
-        description: 'Custom sticker support and sticker library controls.',
-        icon: Icons.sticky_note_2_outlined,
-      );
-    case _AdminSection.soundboard:
-      return const _AdminSectionMeta(
-        label: 'Soundboard',
-        description: 'Upload and manage custom soundboard clips.',
-        icon: Icons.graphic_eq_rounded,
-      );
-    case _AdminSection.members:
-      return const _AdminSectionMeta(
-        label: 'Members',
-        description: 'Member rules, such as how short display names can be.',
-        icon: Icons.groups_2_outlined,
-      );
-    case _AdminSection.roles:
-      return const _AdminSectionMeta(
-        label: 'Roles',
-        description: 'Create custom roles and assign permissions.',
-        icon: Icons.security_rounded,
-      );
-    case _AdminSection.invites:
-      return const _AdminSectionMeta(
-        label: 'Invites',
-        description: 'Create and manage invite links and join flows.',
-        icon: Icons.mail_outline_rounded,
-      );
-    case _AdminSection.access:
-      return const _AdminSectionMeta(
-        label: 'Access',
-        description: 'Password, invite-only, and whitelist-style access rules.',
-        icon: Icons.vpn_key_outlined,
-      );
-    case _AdminSection.bans:
-      return const _AdminSectionMeta(
-        label: 'Bans',
-        description: 'Review and manage the server ban list.',
-        icon: Icons.block_outlined,
-      );
   }
 }

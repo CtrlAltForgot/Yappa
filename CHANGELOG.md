@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Server Admin uses the same layout as App Settings: one sidebar with a
+  hint under each page, grouped into Server (Branding, Storage, Server
+  Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ). The
+  empty placeholder pages (Emojis, Stickers, Soundboard, Invites, Access)
+  were removed, Roles is kept as the place for roles and permissions, and
+  the dialog reopens on the last page used. No setting changed behaviour.
 - Linux: Yappa comes back the way you left it. It remembers its window size
   and whether it was maximized (and its position on X11; Wayland desktops
   place windows themselves), and after an update restart it stays minimized
