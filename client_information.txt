@@ -20,6 +20,12 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- Voice quality per deck: server owners can right-click a voice deck, choose
+  Edit Channel and set its microphone bitrate, camera quality, the best
+  screen share allowed and a member limit. Every deck now starts at full
+  quality voice (96 kbps, up from 48) with no added delay, and no longer
+  drops the start of a word after a pause. Your server needs the latest
+  Yappa backend for the settings to save.
 
 - New app icon: a black circle with a server, a person and the "YAPPA"
   wordmark. It

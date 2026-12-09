@@ -99,6 +99,7 @@ RUNTIME_FILES=(
   "src/server.js"
   "src/storage-capacity.js"
   "src/verify-server-identity.js"
+  "src/voice-settings.js"
   "start-yappa.sh"
   "upgrade-yappa.sh"
   "uninstall-yappa.sh"

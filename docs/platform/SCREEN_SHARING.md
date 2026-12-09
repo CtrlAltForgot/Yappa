@@ -206,6 +206,12 @@ degradation, allowing congestion control and receivers to use a less expensive
 representation without treating bandwidth pressure as a reason to stop the
 stream. A preset is a maximum, not a guaranteed measured output.
 
+A voice deck can also set a ceiling (`voiceSettings.screenShareMaxQuality`,
+backend schema 16, default `high1440p60` = none). When a share starts, the
+member's own preference is lowered to the deck's ceiling if it is above it;
+it is never raised. Shared screen audio is published with the deck's audio
+bitrate and DTX setting. Not yet runtime-validated.
+
 ### Capture/UI state
 
 The intended state progression is:

@@ -1,3 +1,5 @@
+import 'voice_channel_settings.dart';
+
 enum ChannelType { text, voice }
 
 enum ChannelEncryptionMode { legacy, e2ee, unsupported }
@@ -17,6 +19,10 @@ class ChatChannel {
   /// the first category. Always null on servers without categories.
   final String? categoryId;
 
+  /// Quality settings of a voice deck. Defaults on text channels and on
+  /// servers older than backend schema 16.
+  final VoiceChannelSettings voiceSettings;
+
   const ChatChannel({
     required this.id,
     required this.serverId,
@@ -28,6 +34,7 @@ class ChatChannel {
     this.encryptionMode = ChannelEncryptionMode.legacy,
     this.encryptionVersion = 0,
     this.categoryId,
+    this.voiceSettings = VoiceChannelSettings.defaults,
   });
 
   /// This channel at another place in the sidebar.
@@ -43,6 +50,7 @@ class ChatChannel {
         encryptionMode: encryptionMode,
         encryptionVersion: encryptionVersion,
         categoryId: categoryId,
+        voiceSettings: voiceSettings,
       );
 
   /// Text channels carry a feed. Voice channels carry an encrypted side chat
@@ -67,6 +75,7 @@ class ChatChannel {
     'encryptionMode': encryptionMode.name,
     'encryptionVersion': encryptionVersion,
     'categoryId': categoryId,
+    if (type == ChannelType.voice) 'voiceSettings': voiceSettings.toJson(),
   };
 
   factory ChatChannel.fromJson(Map<String, dynamic> json) {
@@ -94,6 +103,7 @@ class ChatChannel {
       },
       encryptionVersion: (json['encryptionVersion'] as num?)?.toInt() ?? 0,
       categoryId: json['categoryId']?.toString(),
+      voiceSettings: VoiceChannelSettings.fromJson(json['voiceSettings']),
     );
   }
 }
