@@ -1280,6 +1280,15 @@ function activeMediaRoomMembers(channelId) {
   return members;
 }
 
+function channelHasEnhancedEncryption(channelId) {
+  const numericId = Number(channelId);
+  if (!Number.isSafeInteger(numericId)) return false;
+  const row = db
+    .prepare('SELECT enhanced_encryption FROM channels WHERE id = ?')
+    .get(numericId);
+  return Number(row?.enhanced_encryption || 0) === 1;
+}
+
 function emitMediaRoomState(channelId, { forceRotation = false } = {}) {
   if (channelId == null || channelId === '') return null;
   const roomKey = toId(channelId);
@@ -1301,8 +1310,15 @@ function emitMediaRoomState(channelId, { forceRotation = false } = {}) {
   const leaderDeviceId = deviceIds[0];
   const leaderChanged =
     previous != null && previous.leaderDeviceId !== leaderDeviceId;
+  // Enhanced channels give every arrival a fresh key, so a device that joins
+  // never receives a key that protected media sent before it was present.
+  const rotateOnJoin = membershipChanged && channelHasEnhancedEncryption(roomKey);
   const shouldRotate =
-    previous == null || forceRotation || removedMember || leaderChanged;
+    previous == null ||
+    forceRotation ||
+    removedMember ||
+    leaderChanged ||
+    rotateOnJoin;
   const state = {
     channelId: roomKey,
     epoch: previous == null
@@ -2148,6 +2164,7 @@ function serializeChannel(row, currentServerId) {
     createdAt: row.created_at,
     encryptionMode: row.encryption_mode || 'legacy',
     encryptionVersion: Number(row.encryption_version || 0),
+    enhancedEncryption: Number(row.enhanced_encryption || 0) === 1,
     categoryId:
       row.category_id === null || row.category_id === undefined
         ? null
@@ -4300,6 +4317,30 @@ function compactExpiredHistoryRecoveryTransfers(at = nowIso()) {
   return expired.length;
 }
 
+// Turning enhanced encryption on withdraws transfers that were already in
+// flight, so nothing queued before the switch can still reach a new device.
+function cancelChannelHistoryRecoveryTransfers(channelId, canceledAt = nowIso()) {
+  const rows = db.prepare(`
+    SELECT id
+    FROM history_recovery_transfers
+    WHERE state IN ('uploading', 'ready') AND channel_id = ?
+  `).all(Number(channelId));
+  const deleteChunks = db.prepare(`
+    DELETE FROM history_recovery_transfer_chunks
+    WHERE transfer_id = ?
+  `);
+  const cancelTransfer = db.prepare(`
+    UPDATE history_recovery_transfers
+    SET state = 'canceled', canceled_at = ?
+    WHERE id = ? AND state IN ('uploading', 'ready')
+  `);
+  for (const row of rows) {
+    deleteChunks.run(row.id);
+    cancelTransfer.run(canceledAt, row.id);
+  }
+  return rows.length;
+}
+
 function cancelActiveHistoryRecoveryTransfers({
   deviceId = null,
   userId = null,
@@ -4446,6 +4487,14 @@ app.post(
         409,
         'history_recovery_requires_e2ee',
         'Encrypted-history transfer requires an E2EE version 1 text channel.',
+      );
+    }
+    if (channelHasEnhancedEncryption(channelId)) {
+      return apiError(
+        res,
+        409,
+        'history_recovery_blocked_by_enhanced_encryption',
+        'This channel uses enhanced encryption, so its history stays on the devices that received it.',
       );
     }
     const transferId = String(req.body?.id || '').trim();
@@ -7353,6 +7402,17 @@ app.post(
     );
   }
 
+  const requestedEnhanced = req.body?.enhancedEncryption;
+  if (requestedEnhanced !== undefined && typeof requestedEnhanced !== 'boolean') {
+    return apiError(
+      res,
+      400,
+      'invalid_enhanced_encryption',
+      'Enhanced encryption must be on or off.',
+    );
+  }
+  const enhancedEncryption = requestedEnhanced === true ? 1 : 0;
+
   const nextPosition = maxItemPosition(db) + 1;
   const createdAt = nowIso();
   // Text and voice channels both carry an MLS text feed, so both enter the
@@ -7363,9 +7423,9 @@ app.post(
   const result = db.prepare(`
   INSERT INTO channels (
     name, type, position, created_at, encryption_mode, encryption_version,
-    category_id
+    category_id, enhanced_encryption
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     name,
     type,
@@ -7374,12 +7434,14 @@ app.post(
     encryptionMode,
     encryptionVersion,
     category.value,
+    enhancedEncryption,
   );
 
   const channelRow = db
   .prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version, category_id, voice_settings
+         encryption_mode, encryption_version, category_id, voice_settings,
+         enhanced_encryption
   FROM channels
   WHERE id = ?
   `)
@@ -7410,7 +7472,8 @@ app.patch(
   const existing = db
     .prepare(`
     SELECT id, name, type, position, glyph, created_at,
-           encryption_mode, encryption_version, category_id, voice_settings
+           encryption_mode, encryption_version, category_id, voice_settings,
+           enhanced_encryption
     FROM channels
     WHERE id = ?
     `)
@@ -7441,12 +7504,39 @@ app.patch(
     );
   }
 
+  const hasEnhanced = Object.prototype.hasOwnProperty.call(
+    patch,
+    'enhancedEncryption',
+  );
+  if (hasEnhanced && typeof patch.enhancedEncryption !== 'boolean') {
+    return apiError(
+      res,
+      400,
+      'invalid_enhanced_encryption',
+      'Enhanced encryption must be on or off.',
+    );
+  }
+  // The stricter rules build on the encrypted boundary; a legacy plaintext
+  // channel has nothing for them to strengthen, so it cannot claim them.
+  if (
+    hasEnhanced &&
+    patch.enhancedEncryption === true &&
+    existing.encryption_mode !== 'e2ee'
+  ) {
+    return apiError(
+      res,
+      409,
+      'enhanced_encryption_requires_e2ee',
+      'Enhanced encryption is only available on encrypted channels.',
+    );
+  }
+
   const hasVoiceSettings = Object.prototype.hasOwnProperty.call(
     patch,
     'voiceSettings',
   );
 
-  if (!hasName && !hasGlyph && !hasVoiceSettings) {
+  if (!hasName && !hasGlyph && !hasVoiceSettings && !hasEnhanced) {
     return apiError(
       res,
       400,
@@ -7521,16 +7611,38 @@ app.patch(
     nextVoiceSettings = serializeVoiceSettingsForStorage(settingsResult.value);
   }
 
-  db.prepare(`
-  UPDATE channels
-  SET name = ?, glyph = ?, voice_settings = ?
-  WHERE id = ?
-  `).run(nextName, nextGlyph, nextVoiceSettings, channelId);
+  const previousEnhanced = Number(existing.enhanced_encryption || 0) === 1;
+  const nextEnhanced = hasEnhanced
+    ? patch.enhancedEncryption === true
+    : previousEnhanced;
+
+  db.transaction(() => {
+    db.prepare(`
+    UPDATE channels
+    SET name = ?, glyph = ?, voice_settings = ?, enhanced_encryption = ?
+    WHERE id = ?
+    `).run(
+      nextName,
+      nextGlyph,
+      nextVoiceSettings,
+      nextEnhanced ? 1 : 0,
+      channelId,
+    );
+    if (nextEnhanced && !previousEnhanced) {
+      cancelChannelHistoryRecoveryTransfers(channelId);
+    }
+  })();
+
+  // A call in progress moves to a fresh key the moment the rule changes.
+  if (nextEnhanced !== previousEnhanced && existing.type === 'voice') {
+    emitMediaRoomState(channelId, { forceRotation: true });
+  }
 
   const channelRow = db
     .prepare(`
     SELECT id, name, type, position, glyph, created_at,
-           encryption_mode, encryption_version, category_id, voice_settings
+           encryption_mode, encryption_version, category_id, voice_settings,
+           enhanced_encryption
     FROM channels
     WHERE id = ?
     `)

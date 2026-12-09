@@ -7,7 +7,7 @@
     "channel": "development",
     "published": false,
     "configurationSchemaVersion": 1,
-    "databaseSchemaVersion": 16,
+    "databaseSchemaVersion": 17,
     "minimumUpgradeVersion": null
   },
   "artifacts": {

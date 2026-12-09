@@ -423,6 +423,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                     required channelId,
                                     required name,
                                     String? glyph,
+                                    bool? enhancedEncryption,
                                     voiceSettings,
                                   }) async {
                                     await widget.appState
@@ -430,6 +431,8 @@ class _ShellScreenState extends State<ShellScreen> {
                                           channelId: channelId,
                                           name: name,
                                           glyph: glyph,
+                                          enhancedEncryption:
+                                              enhancedEncryption,
                                           voiceSettings: voiceSettings,
                                         );
                                   },

@@ -27,6 +27,18 @@ independent review justify that claim.
   drops the start of a word after a pause. Your server needs the latest
   Yappa backend for the settings to save.
 
+- Enhanced encryption for the channels that need it: server owners can right
+  click a channel, choose Edit Channel and switch on Enhanced encryption.
+  Calls and new text channels were already encrypted so that only the people
+  in them hold the keys; this adds stricter rules on top. In a voice channel
+  the call switches to a new key every time someone joins, so a person who
+  arrives late can never decode what was said before (you may hear a
+  split-second blip when someone joins). In a text channel or a voice
+  channel's side chat, earlier messages are never copied to another device,
+  so a new or stolen sign-in starts with an empty channel, and so do your
+  own new devices. Channels with it on show a small shield. Your server
+  owner needs to update the server first.
+
 - New app icon: a black circle with a server, a person and the "YAPPA"
   wordmark. It
   replaces the squished "YAPPA" wordmark in the taskbar and app launcher.
