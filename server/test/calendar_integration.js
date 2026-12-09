@@ -523,7 +523,7 @@ async function run() {
     enabled: true,
   });
   assert.equal(memberPatch.status, 403);
-  assert.equal(memberPatch.json.error.code, 'owner_required');
+  assert.equal(memberPatch.json.error.code, 'permission_required');
   assert.equal((await call(member, 'GET', '/api/calendar/timezones')).status, 403);
   const zones = await call(owner, 'GET', '/api/calendar/timezones');
   assert.equal(zones.status, 200);

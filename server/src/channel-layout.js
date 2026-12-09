@@ -284,7 +284,7 @@ function registerChannelLayoutRoutes({
   app,
   db,
   authRequired,
-  ownerOnly,
+  managerOnly,
   rateLimit,
   apiError,
   onLayoutChanged,
@@ -312,7 +312,7 @@ function registerChannelLayoutRoutes({
   app.post(
     '/api/admin/categories',
     authRequired,
-    ownerOnly,
+    managerOnly,
     rateLimit,
     (req, res) => {
       const name = normalizeCategoryName(req.body?.name);
@@ -362,7 +362,7 @@ function registerChannelLayoutRoutes({
   app.patch(
     '/api/admin/categories/:categoryId',
     authRequired,
-    ownerOnly,
+    managerOnly,
     rateLimit,
     (req, res) => {
       const existing = readCategory(req, res);
@@ -394,7 +394,7 @@ function registerChannelLayoutRoutes({
   app.delete(
     '/api/admin/categories/:categoryId',
     authRequired,
-    ownerOnly,
+    managerOnly,
     rateLimit,
     (req, res) => {
       const existing = readCategory(req, res);
@@ -447,7 +447,7 @@ function registerChannelLayoutRoutes({
   app.put(
     '/api/admin/channel-layout',
     authRequired,
-    ownerOnly,
+    managerOnly,
     rateLimit,
     (req, res) => {
       const result = validateLayout(db, req.body);

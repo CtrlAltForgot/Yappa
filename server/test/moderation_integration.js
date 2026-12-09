@@ -234,7 +234,7 @@ async function run() {
   assert.equal((await call(null, 'POST', clearRoute, { all: true })).status, 401);
   const forbidden = await call(member, 'POST', clearRoute, { all: true });
   assert.equal(forbidden.status, 403);
-  assert.equal(forbidden.json.error.code, 'owner_required');
+  assert.equal(forbidden.json.error.code, 'permission_required');
 
   for (let index = 1; index <= 6; index += 1) {
     await post(index % 2 === 0 ? member : owner, `message ${index}`);
