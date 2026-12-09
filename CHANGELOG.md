@@ -15,6 +15,8 @@ a complete semantic-versioning policy.
 - Fixed voice calls failing with "Encryption failed" whenever the room key
   changed after joining (someone leaving or rejoining): the client waited for
   a frame-cryptor report that is only sent when the cryptor's state changes.
+- Fixed the second person to join a voice deck timing out while
+  "Establishing encryption", and the first person having no key for them.
 - Another participant's undecryptable frames no longer stop this device from
   publishing; the room key is reinstalled for them instead.
 - Leaving a voice deck notifies the server alongside local media teardown,
