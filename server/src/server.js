@@ -19,6 +19,7 @@ const { readStorageCapacity } = require('./storage-capacity');
 const { registerModerationRoutes } = require('./moderation');
 const {
   accessFor: calendarAccessFor,
+  calendarAttachmentBytes,
   readSettings: readCalendarSettings,
   registerCalendarRoutes,
 } = require('./calendar');
@@ -1056,6 +1057,7 @@ const encryptedAttachmentsRoot = path.join(
   serverRoot,
   'encrypted-attachments',
 );
+const calendarAttachmentsRoot = path.join(serverRoot, 'calendar-attachments');
 const sharedStorageRoot = path.join(serverRoot, 'storage', 'root');
 const brandingRoot = path.join(serverRoot, 'branding');
 const brandingIconRoot = path.join(brandingRoot, 'icon');
@@ -1063,6 +1065,7 @@ const brandingBannerRoot = path.join(brandingRoot, 'banner');
 
 ensureDir(attachmentsRoot);
 ensureDir(encryptedAttachmentsRoot);
+ensureDir(calendarAttachmentsRoot);
 ensureDir(sharedStorageRoot);
 ensureDir(brandingIconRoot);
 ensureDir(brandingBannerRoot);
@@ -2337,6 +2340,15 @@ function attachmentGrantSignature({ attachmentId, userId, expires }) {
     .digest('base64url');
 }
 
+// Calendar attachment links are signed in their own context so a chat
+// attachment link can never be replayed against a calendar attachment id.
+function calendarAttachmentGrantSignature({ attachmentId, userId, expires }) {
+  return crypto
+    .createHmac('sha256', ATTACHMENT_SIGNING_SECRET)
+    .update(`yappa-calendar-attachment-v1.${attachmentId}.${userId}.${expires}`, 'utf8')
+    .digest('base64url');
+}
+
 const HISTORY_CURSOR_VERSION = 1;
 
 function historyCursorSignature(encodedPayload) {
@@ -2919,6 +2931,18 @@ const encryptedAttachmentStorage = multer.diskStorage({
   },
   filename(_req, _file, cb) {
     cb(null, `${Date.now()}_${randomId('eatt')}.bin`);
+  },
+});
+
+const calendarAttachmentStorage = multer.diskStorage({
+  destination(_req, _file, cb) {
+    cb(null, calendarAttachmentsRoot);
+  },
+  filename(_req, file, cb) {
+    const ext = path.extname(file.originalname || '')
+      .replace(/[^A-Za-z0-9.]/g, '')
+      .slice(0, 16);
+    cb(null, `${Date.now()}_${randomId('catt')}${ext}`);
   },
 });
 
@@ -5439,7 +5463,7 @@ app.post(
         (SELECT COALESCE(SUM(ciphertext_size_bytes), 0)
          FROM encrypted_attachments
          WHERE deleted_at IS NULL) AS total
-    `).get().total;
+    `).get().total + calendarAttachmentBytes(db);
     if (
       Number(totalBytes) + uploadedFile.size >
       Number(settings.file_storage_max_total_bytes)
@@ -6761,7 +6785,9 @@ app.post(
              );
            }
 
-           const totalBytes = Number(getAttachmentTotalBytes(db) || 0);
+           const totalBytes =
+             Number(getAttachmentTotalBytes(db) || 0) +
+             calendarAttachmentBytes(db);
            if (
              totalBytes + uploadedFile.size >
              Number(settings.file_storage_max_total_bytes)
@@ -7533,6 +7559,119 @@ registerCalendarRoutes({
   requireDurableStorage,
   apiError,
   notifyCalendarChanged,
+  attachments: {
+    root: calendarAttachmentsRoot,
+    dataRoot: DATA_ROOT,
+    uploadRateLimit,
+    downloadRateLimit: attachmentDownloadRateLimit,
+    upload(req, res, next) {
+      const maxBytes = Math.max(
+        1,
+        Number(getServerSettings(db).attachment_max_bytes),
+      );
+      return multer({
+        storage: calendarAttachmentStorage,
+        limits: { fileSize: maxBytes, files: 1, fields: 2, fieldSize: 1024 },
+      }).single('file')(req, res, next);
+    },
+    // Applies the same size, type and total-storage rules as chat
+    // attachments.
+    validateUpload(uploadedFile, { storedBytes }) {
+      const settings = getServerSettings(db);
+      const maxBytes = Number(settings.attachment_max_bytes);
+      const reject = (code, message) => {
+        const error = new Error(message);
+        error.calendar = { status: 400, code, message };
+        return error;
+      };
+      if (uploadedFile.size > maxBytes) {
+        throw reject(
+          'attachment_too_large',
+          `File exceeds the current ${maxBytes} byte limit.`,
+        );
+      }
+      const mimeType = inferMimeType(uploadedFile);
+      const allowedTypes = safeJsonParse(
+        settings.attachment_allowed_types_json,
+        [],
+      );
+      if (!isAllowedMimeType(mimeType, allowedTypes)) {
+        throw reject(
+          'attachment_type_not_allowed',
+          `That file type is not allowed by this server. (${mimeType})`,
+        );
+      }
+      const chatBytes = Number(
+        db.prepare(`
+          SELECT
+            (SELECT COALESCE(SUM(size_bytes), 0)
+             FROM attachments WHERE deleted_at IS NULL) +
+            (SELECT COALESCE(SUM(ciphertext_size_bytes), 0)
+             FROM encrypted_attachments WHERE deleted_at IS NULL) AS total
+        `).get().total || 0,
+      );
+      if (
+        chatBytes + storedBytes + uploadedFile.size >
+        Number(settings.file_storage_max_total_bytes)
+      ) {
+        throw reject(
+          'attachment_storage_limit_reached',
+          'The server is out of attachment storage space.',
+        );
+      }
+      return { mimeType, kind: classifyAttachmentKind(mimeType) };
+    },
+    sign(attachmentId, userId) {
+      const expires =
+        Math.floor(Date.now() / 1000) + ATTACHMENT_URL_TTL_SECONDS;
+      const signature = calendarAttachmentGrantSignature({
+        attachmentId: toId(attachmentId),
+        userId: toId(userId),
+        expires,
+      });
+      const query = new URLSearchParams({
+        user: toId(userId),
+        expires: String(expires),
+        signature,
+      });
+      return `/api/calendar/attachments/${toId(attachmentId)}/content?${query.toString()}`;
+    },
+    verifyGrant({ attachmentId, userId, expires, signature }) {
+      if (
+        !Number.isInteger(userId) ||
+        !Number.isInteger(expires) ||
+        !/^[A-Za-z0-9_-]{43}$/.test(signature) ||
+        expires < Math.floor(Date.now() / 1000)
+      ) {
+        return false;
+      }
+      const expected = Buffer.from(
+        calendarAttachmentGrantSignature({
+          attachmentId: toId(attachmentId),
+          userId: toId(userId),
+          expires,
+        }),
+        'utf8',
+      );
+      const provided = Buffer.from(signature, 'utf8');
+      return (
+        provided.length === expected.length &&
+        crypto.timingSafeEqual(provided, expected)
+      );
+    },
+    activeUser(userId) {
+      const user = db
+        .prepare('SELECT id, yuid, role FROM users WHERE id = ?')
+        .get(userId);
+      if (
+        !user ||
+        getActiveBanForIdentity({ userId: user.id, yuid: user.yuid || null })
+      ) {
+        return null;
+      }
+      return user;
+    },
+  },
 });
 
 app.get('/api/admin/bans', authRequired, ownerOnly, (_req, res) => {

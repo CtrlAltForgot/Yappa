@@ -9,7 +9,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 10;
+const CURRENT_SCHEMA_VERSION = 11;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);

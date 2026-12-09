@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../models/calendar_model.dart';
+import 'calendar_attachment_views.dart';
+import 'calendar_rich_text.dart';
 
 /// Opens the event editor. Completes with true when an event was saved or
 /// deleted.
@@ -11,6 +13,7 @@ Future<bool> showCalendarEventEditor({
   required CalendarDay initialDay,
   required Future<void> Function(Map<String, dynamic> event) onSave,
   Future<void> Function()? onDelete,
+  Future<List<CalendarAttachment>> Function()? onAttach,
   CalendarEvent? existing,
 }) async {
   final changed = await showDialog<bool>(
@@ -27,6 +30,7 @@ Future<bool> showCalendarEventEditor({
           existing: existing,
           onSave: onSave,
           onDelete: onDelete,
+          onAttach: onAttach,
           onDone: (changed) => Navigator.of(dialogContext).pop(changed),
         ),
       ),
@@ -41,6 +45,9 @@ class CalendarEventEditor extends StatefulWidget {
   final CalendarEvent? existing;
   final Future<void> Function(Map<String, dynamic> event) onSave;
   final Future<void> Function()? onDelete;
+
+  /// Lets the person choose files and uploads them. Hidden when null.
+  final Future<List<CalendarAttachment>> Function()? onAttach;
   final ValueChanged<bool> onDone;
 
   const CalendarEventEditor({
@@ -51,7 +58,11 @@ class CalendarEventEditor extends StatefulWidget {
     required this.onDone,
     this.existing,
     this.onDelete,
+    this.onAttach,
   });
+
+  /// Most files one event can carry; the server enforces the same limit.
+  static const maxAttachments = 10;
 
   @override
   State<CalendarEventEditor> createState() => _CalendarEventEditorState();
@@ -66,7 +77,10 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
   late CalendarDay _endDay;
   late CalendarClock _startClock;
   late CalendarClock _endClock;
+  late String _color;
+  late List<CalendarAttachment> _attachments;
   bool _busy = false;
+  bool _uploading = false;
   bool _confirmingDelete = false;
   String? _error;
 
@@ -82,10 +96,94 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
     _endDay = existing?.endDay ?? widget.initialDay;
     _startClock = existing?.startClock ?? const CalendarClock(19, 0);
     _endClock = existing?.endClock ?? const CalendarClock(20, 0);
+    _color = existing?.color ?? '';
+    _attachments = [...?existing?.attachments];
+    _description.addListener(_handleDescriptionChanged);
+  }
+
+  bool _showPreview = false;
+
+  void _handleDescriptionChanged() {
+    final formatted = calendarTextHasFormatting(_description.text);
+    if (formatted != _showPreview) setState(() => _showPreview = formatted);
+  }
+
+  /// Wraps the selected details text in [marker], or inserts an empty pair
+  /// with the cursor between them.
+  void _wrapSelection(String marker) {
+    final value = _description.value;
+    final text = value.text;
+    var selection = value.selection;
+    if (!selection.isValid) {
+      selection = TextSelection.collapsed(offset: text.length);
+    }
+    final selected = selection.textInside(text);
+    final replaced = '$marker$selected$marker';
+    final updated = text.replaceRange(selection.start, selection.end, replaced);
+    _description.value = TextEditingValue(
+      text: updated,
+      selection: selected.isEmpty
+          ? TextSelection.collapsed(offset: selection.start + marker.length)
+          : TextSelection(
+              baseOffset: selection.start,
+              extentOffset: selection.start + replaced.length,
+            ),
+    );
+  }
+
+  Future<void> _insertLink() async {
+    final value = _description.value;
+    var selection = value.selection;
+    if (!selection.isValid) {
+      selection = TextSelection.collapsed(offset: value.text.length);
+    }
+    final selected = selection.textInside(value.text);
+    final link = await showDialog<({String label, String url})>(
+      context: context,
+      builder: (_) => _LinkDialog(initialLabel: selected),
+    );
+    if (link == null || !mounted) return;
+    final markup = '[${link.label}](${link.url})';
+    final text = _description.text;
+    final start = selection.start.clamp(0, text.length);
+    final end = selection.end.clamp(start, text.length);
+    _description.value = TextEditingValue(
+      text: text.replaceRange(start, end, markup),
+      selection: TextSelection.collapsed(offset: start + markup.length),
+    );
+  }
+
+  Future<void> _attach() async {
+    final onAttach = widget.onAttach;
+    if (onAttach == null || _busy || _uploading) return;
+    setState(() {
+      _uploading = true;
+      _error = null;
+    });
+    try {
+      final added = await onAttach();
+      if (!mounted) return;
+      setState(() {
+        _uploading = false;
+        final room = CalendarEventEditor.maxAttachments - _attachments.length;
+        _attachments = [..._attachments, ...added.take(room < 0 ? 0 : room)];
+        if (added.length > room) {
+          _error =
+              'An event can have at most ${CalendarEventEditor.maxAttachments} files.';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _uploading = false;
+        _error = _clean(error);
+      });
+    }
   }
 
   @override
   void dispose() {
+    _description.removeListener(_handleDescriptionChanged);
     _title.dispose();
     _location.dispose();
     _description.dispose();
@@ -163,6 +261,8 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
       'title': _title.text.trim(),
       'description': _description.text.trim(),
       'location': _location.text.trim(),
+      'color': _color,
+      'attachmentIds': [for (final attachment in _attachments) attachment.id],
       'allDay': _allDay,
       'start': _allDay ? _startDay.toIso() : wall(_startDay, _startClock),
       'end': _allDay ? _endDay.toIso() : wall(_endDay, _endClock),
@@ -173,7 +273,7 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
       error.toString().replaceFirst(RegExp(r'^Exception: '), '');
 
   Future<void> _save() async {
-    if (_busy) return;
+    if (_busy || _uploading) return;
     if (_title.text.trim().isEmpty) {
       setState(() => _error = 'Give the event a title.');
       return;
@@ -266,12 +366,130 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
     );
   }
 
+  Widget _colorRow() {
+    return Row(
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(
+            'Colour',
+            style: TextStyle(
+              color: NewChatColors.textMuted,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final preset in CalendarEventColor.presets)
+                _ColorSwatch(
+                  key: ValueKey('calendar-color-${preset.label.toLowerCase()}'),
+                  label: preset.label,
+                  color: calendarEventColor(preset.hex),
+                  selected: _color == preset.hex,
+                  onTap: _busy
+                      ? null
+                      : () => setState(() => _color = preset.hex),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _formatBar() {
+    Widget button({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback onPressed,
+      Key? key,
+    }) => IconButton(
+      key: key,
+      tooltip: tooltip,
+      onPressed: _busy ? null : onPressed,
+      visualDensity: VisualDensity.compact,
+      iconSize: 18,
+      color: NewChatColors.textMuted,
+      icon: Icon(icon),
+    );
+    return Row(
+      children: [
+        button(
+          key: const ValueKey('calendar-format-bold'),
+          tooltip: 'Bold',
+          icon: Icons.format_bold_rounded,
+          onPressed: () => _wrapSelection('**'),
+        ),
+        button(
+          key: const ValueKey('calendar-format-italic'),
+          tooltip: 'Italic',
+          icon: Icons.format_italic_rounded,
+          onPressed: () => _wrapSelection('*'),
+        ),
+        button(
+          key: const ValueKey('calendar-format-link'),
+          tooltip: 'Add link',
+          icon: Icons.link_rounded,
+          onPressed: _insertLink,
+        ),
+      ],
+    );
+  }
+
+  Widget _attachmentsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_attachments.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final attachment in _attachments)
+                CalendarAttachmentChip(
+                  key: ValueKey('calendar-attachment-${attachment.id}'),
+                  attachment: attachment,
+                  onRemove: _busy
+                      ? null
+                      : () => setState(
+                          () => _attachments = [
+                            for (final item in _attachments)
+                              if (item.id != attachment.id) item,
+                          ],
+                        ),
+                ),
+            ],
+          ),
+        if (widget.onAttach != null &&
+            _attachments.length < CalendarEventEditor.maxAttachments) ...[
+          if (_attachments.isNotEmpty) const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const ValueKey('calendar-event-attach'),
+            onPressed: _busy || _uploading ? null : _attach,
+            icon: _uploading
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.attach_file_rounded, size: 18),
+            label: Text(_uploading ? 'Uploading…' : 'Attach files'),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final editing = widget.existing != null;
     final error = _error;
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -284,7 +502,7 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
               fontWeight: FontWeight.w800,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           TextField(
             key: const ValueKey('calendar-event-title'),
             controller: _title,
@@ -324,7 +542,7 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
               const Spacer(),
               Flexible(
                 child: Text(
-                  widget.timezone.replaceAll('_', ' '),
+                  'Times in ${widget.timezone.replaceAll('_', ' ')}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -345,18 +563,40 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
               counterText: '',
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          _colorRow(),
+          const SizedBox(height: 12),
+          _formatBar(),
+          const SizedBox(height: 6),
           TextField(
+            key: const ValueKey('calendar-event-details'),
             controller: _description,
             maxLength: 2000,
             minLines: 3,
             maxLines: 6,
             decoration: const InputDecoration(
               labelText: 'Details',
+              hintText: '**bold**, *italic*, [link text](https://…)',
               alignLabelWithHint: true,
               counterText: '',
             ),
           ),
+          if (_showPreview) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const ValueKey('calendar-event-preview'),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: NewChatColors.panelAlt,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: CalendarRichText(_description.text),
+            ),
+          ],
+          if (widget.onAttach != null || _attachments.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _attachmentsSection(),
+          ],
           if (error != null) ...[
             const SizedBox(height: 12),
             Text(
@@ -393,13 +633,144 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
               const SizedBox(width: 8),
               FilledButton(
                 key: const ValueKey('calendar-event-save'),
-                onPressed: _busy ? null : _save,
+                onPressed: _busy || _uploading ? null : _save,
                 child: Text(editing ? 'Save' : 'Add event'),
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ColorSwatch extends StatelessWidget {
+  final String label;
+  final Color color;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  const _ColorSwatch({
+    super.key,
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: '$label colour',
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? Colors.white : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: selected
+                ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
+                : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LinkDialog extends StatefulWidget {
+  final String initialLabel;
+
+  const _LinkDialog({required this.initialLabel});
+
+  @override
+  State<_LinkDialog> createState() => _LinkDialogState();
+}
+
+class _LinkDialogState extends State<_LinkDialog> {
+  late final TextEditingController _label = TextEditingController(
+    text: widget.initialLabel,
+  );
+  final TextEditingController _url = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _label.dispose();
+    _url.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    var raw = _url.text.trim();
+    if (raw.isNotEmpty &&
+        !raw.contains('://') &&
+        !raw.toLowerCase().startsWith('mailto:')) {
+      raw = 'https://$raw';
+    }
+    final url = safeCalendarLink(raw);
+    if (url == null || url.contains(')') || url.contains(' ')) {
+      setState(() => _error = 'Enter a web address, such as example.com.');
+      return;
+    }
+    final label = _label.text.trim().replaceAll(RegExp(r'[\[\]\n]'), ' ');
+    Navigator.of(context).pop((label: label.isEmpty ? url : label, url: url));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: NewChatColors.panel,
+      title: const Text('Add link'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('calendar-link-label'),
+              controller: _label,
+              decoration: const InputDecoration(labelText: 'Text to show'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('calendar-link-url'),
+              controller: _url,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Link',
+                hintText: 'https://example.com',
+                errorText: _error,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('calendar-link-save'),
+          onPressed: _submit,
+          child: const Text('Add link'),
+        ),
+      ],
     );
   }
 }

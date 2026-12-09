@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_state.dart';
@@ -23,6 +25,10 @@ class _ServerCalendarViewState extends State<ServerCalendarView> {
   late CalendarDay _month;
   late CalendarDay _selectedDay;
   List<CalendarEvent> _events = const [];
+
+  /// Events by month, so flipping back and forth shows them at once instead
+  /// of an empty grid that fills in. Cleared whenever the calendar changes.
+  final Map<CalendarDay, List<CalendarEvent>> _cache = {};
   bool _loading = false;
   String? _error;
   int _loadedRevision = -1;
@@ -58,26 +64,49 @@ class _ServerCalendarViewState extends State<ServerCalendarView> {
     }
   }
 
+  Future<List<CalendarEvent>> _fetchMonth(CalendarDay month) {
+    final start = CalendarMonthPanel.gridStart(month);
+    return widget.appState.fetchSelectedCalendarEvents(
+      from: start,
+      to: start.addDays(CalendarMonthPanel.gridDays - 1),
+    );
+  }
+
+  /// Quietly loads the months either side so the next flip is instant.
+  Future<void> _prefetchNeighbours(int revision) async {
+    for (final month in [_month.addMonths(1), _month.addMonths(-1)]) {
+      if (_cache.containsKey(month)) continue;
+      try {
+        final events = await _fetchMonth(month);
+        if (!mounted || revision != widget.appState.calendarRevision) return;
+        _cache[month] = events;
+      } catch (_) {
+        // A prefetch failing only means that month loads when shown.
+      }
+    }
+  }
+
   Future<void> _load({bool initial = false}) async {
     final request = ++_requestNumber;
-    _loadedRevision = widget.appState.calendarRevision;
+    final revision = widget.appState.calendarRevision;
+    if (revision != _loadedRevision) _cache.clear();
+    _loadedRevision = revision;
+    final month = _month;
     if (!initial) {
       setState(() {
         _loading = true;
         _error = null;
       });
     }
-    final start = CalendarMonthPanel.gridStart(_month);
     try {
-      final events = await widget.appState.fetchSelectedCalendarEvents(
-        from: start,
-        to: start.addDays(CalendarMonthPanel.gridDays - 1),
-      );
+      final events = await _fetchMonth(month);
       if (!mounted || request != _requestNumber) return;
+      _cache[month] = events;
       setState(() {
         _events = events;
         _loading = false;
       });
+      unawaited(_prefetchNeighbours(revision));
     } catch (error) {
       if (!mounted || request != _requestNumber) return;
       setState(() {
@@ -96,6 +125,7 @@ class _ServerCalendarViewState extends State<ServerCalendarView> {
           _selectedDay.month != _month.month) {
         _selectedDay = _month;
       }
+      _events = _cache[_month] ?? const [];
     });
     unawaited(_load());
   }
@@ -125,7 +155,24 @@ class _ServerCalendarViewState extends State<ServerCalendarView> {
       onDelete: existing == null
           ? null
           : () => widget.appState.deleteSelectedCalendarEvent(existing.id),
+      onAttach: _pickAndUpload,
     );
+  }
+
+  Future<List<CalendarAttachment>> _pickAndUpload() async {
+    final picked = await FilePicker.platform.pickFiles(allowMultiple: true);
+    final paths = picked?.files
+        .map((file) => file.path)
+        .whereType<String>()
+        .toList(growable: false);
+    if (paths == null || paths.isEmpty) return const [];
+    final uploaded = <CalendarAttachment>[];
+    for (final path in paths.take(CalendarEventEditor.maxAttachments)) {
+      uploaded.add(
+        await widget.appState.uploadSelectedCalendarAttachment(File(path)),
+      );
+    }
+    return uploaded;
   }
 
   @override
