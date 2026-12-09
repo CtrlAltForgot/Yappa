@@ -47,6 +47,7 @@ const {
   createAttachment,
   createBan,
   createDb,
+  CURRENT_SCHEMA_VERSION: DATABASE_SCHEMA_VERSION,
   createUserWithRole,
   ensureDir,
   getActiveBanByUserId,
@@ -7745,6 +7746,9 @@ const backendUpdater = createBackendUpdater({
   dataDir: path.dirname(path.resolve(DB_PATH)),
   releasesUrl: process.env.BACKEND_UPDATE_RELEASES_URL || null,
 });
+// Tells update-in-place.sh which database version this code uses, so it can
+// refuse a release that is older than what the server already runs.
+backendUpdater.writeBackendInfo({ schemaVersion: DATABASE_SCHEMA_VERSION });
 backendUpdater.startAutoUpdates();
 
 registerBackendUpdateRoutes({

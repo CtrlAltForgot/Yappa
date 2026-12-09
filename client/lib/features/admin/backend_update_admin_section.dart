@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
+import '../../data/api_client.dart';
 import '../../models/backend_update_model.dart';
 
 /// The one-time command that installs the host updater on a Compose
@@ -55,8 +56,36 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
     super.dispose();
   }
 
-  String _message(Object error) =>
-      error.toString().replaceFirst(RegExp(r'^Exception: '), '');
+  static const _unreachableMessage =
+      'Yappa can\'t reach this server right now. If it is updating, it '
+      'restarts and is offline for a few minutes; this page keeps checking '
+      'and updates by itself when the server is back.';
+
+  /// True for network failures (refused, reset, timed out, TLS), as opposed
+  /// to an answer from the server.
+  static bool _isUnreachable(Object error) {
+    if (error is ApiException) return false;
+    final text = error.toString();
+    return text.contains('SocketException') ||
+        text.contains('ClientException') ||
+        text.contains('Connection refused') ||
+        text.contains('Connection reset') ||
+        text.contains('TimeoutException') ||
+        text.contains('HandshakeException') ||
+        text.contains('Could not reach');
+  }
+
+  /// A plain-language message; raw exception text is never shown.
+  String _message(Object error) {
+    if (_isUnreachable(error)) return _unreachableMessage;
+    if (error is ApiException) return error.message;
+    final text = error.toString().replaceFirst(RegExp(r'^Exception: '), '');
+    if (text.contains('Exception') || text.length > 240) {
+      return 'Something went wrong while talking to the server. Try again '
+          'in a moment.';
+    }
+    return text;
+  }
 
   Future<void> _load({required bool refresh}) async {
     try {
@@ -75,15 +104,17 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        if (_watchingSince != null) {
-          // Expected while the backend restarts.
+        if (_isUnreachable(error)) {
+          // Expected while the backend restarts, whether this client started
+          // the update or not: keep checking until it answers again.
           _unreachable = true;
+          _error = null;
+          _watchingSince ??= DateTime.now();
           if (DateTime.now().difference(_watchingSince!) > _restartGiveUp) {
             _watchingSince = null;
             _error =
-                'The server has not come back yet. Check it on the host; '
-                'the previous version is restored automatically if the new '
-                'one fails to start.';
+                'The server has not come back after 30 minutes. It needs a '
+                'look on the server itself; see the deployment guide.';
           }
         } else {
           _error = _message(error);
@@ -317,9 +348,10 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
         children: [
           const LinearProgressIndicator(),
           const SizedBox(height: 10),
-          Text(
-            'The server is restarting. This page reconnects by itself.',
-            style: TextStyle(color: NewChatColors.textMuted),
+          _notice(
+            NewChatColors.warning,
+            Icons.cloud_off_rounded,
+            _unreachableMessage,
           ),
         ],
       );
@@ -378,17 +410,39 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
     final status = _status;
     final error = _error;
     if (status == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Text(
-            error ?? 'Update information is not available.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: NewChatColors.textMuted,
-              fontWeight: FontWeight.w700,
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _card(
+              title: 'Server version',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_unreachable) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 12),
+                    _notice(
+                      NewChatColors.warning,
+                      Icons.cloud_off_rounded,
+                      _unreachableMessage,
+                    ),
+                  ] else
+                    _notice(
+                      const Color(0xFFFF6B81),
+                      Icons.error_outline_rounded,
+                      error ?? 'Update information is not available.',
+                    ),
+                  const SizedBox(height: 14),
+                  OutlinedButton(
+                    onPressed: _checking ? null : () => unawaited(_checkNow()),
+                    child: Text(_checking ? 'Checking…' : 'Try again'),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       );
     }
@@ -408,6 +462,14 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (error != null) ...[
+            _notice(
+              const Color(0xFFFF6B81),
+              Icons.error_outline_rounded,
+              error,
+            ),
+            const SizedBox(height: 16),
+          ],
           _card(
             title: 'Server version',
             child: Column(
@@ -486,16 +548,6 @@ class _BackendUpdateAdminSectionState extends State<BackendUpdateAdminSection> {
               ],
             ),
           ),
-          if (error != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              error,
-              style: const TextStyle(
-                color: Color(0xFFFFB4BF),
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
         ],
       ),
     );

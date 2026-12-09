@@ -16,6 +16,7 @@ const path = require('path');
 const REQUEST_FILE = 'backend-update-request.json';
 const STATUS_FILE = 'backend-update-status.json';
 const SETTINGS_FILE = 'backend-update-settings.json';
+const INFO_FILE = 'backend-info.json';
 
 const TAG_PATTERN = /^v[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]{8}(\.[0-9]+)?)?$/;
 const COMMIT_PATTERN = /^[a-f0-9]{40}$/;
@@ -145,6 +146,17 @@ function createBackendUpdater({
   let releaseInFlight = null;
   let autoTimer = null;
   let autoFirstTimer = null;
+
+  function writeBackendInfo({ schemaVersion }) {
+    try {
+      writeJsonAtomically(path.join(dataDir, INFO_FILE), {
+        schemaVersion,
+        startedAt: new Date(now()).toISOString(),
+      });
+    } catch (_) {
+      log('[backend-update] could not record the database version.');
+    }
+  }
 
   function readSettings() {
     const raw = readSmallJson(settingsPath) || {};
@@ -377,6 +389,7 @@ function createBackendUpdater({
 
   return {
     describe,
+    writeBackendInfo,
     fetchLatestRelease,
     readSettings,
     writeSettings,
@@ -460,4 +473,5 @@ module.exports = {
   REQUEST_FILE,
   STATUS_FILE,
   SETTINGS_FILE,
+  INFO_FILE,
 };
