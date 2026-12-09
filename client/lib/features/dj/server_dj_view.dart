@@ -1303,6 +1303,16 @@ class _HistoryTabState extends State<_HistoryTab> {
     }
   }
 
+  /// Sets a rating on a played song; pressing your own rating takes it
+  /// back. The list reloads so the totals come from the server.
+  Future<void> _rate(DjTrack track, String vote) => widget.state._run(() async {
+    await widget.state._dj.rateHistory(
+      track.id,
+      track.myVote == vote ? 'none' : vote,
+    );
+    await _load();
+  });
+
   @override
   Widget build(BuildContext context) {
     final dj = widget.state._dj;
@@ -1333,32 +1343,51 @@ class _HistoryTabState extends State<_HistoryTab> {
             track: track,
             subtitle: [
               if (track.by != null) track.by!.displayName,
-              '👍 ${track.likes}  👎 ${track.dislikes}',
               if (track.endReason == 'voteskip') 'voted off',
             ].join(' · '),
-            trailing: dj.info.canQueue
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Queue again',
-                        onPressed: () => widget.state._run(() async {
-                          await dj.queueFromHistory(track.id);
-                          widget.state._snack('Added to the queue.');
-                        }),
-                        icon: const Icon(Icons.replay_rounded),
-                      ),
-                      _AddToPlaylistButton(
-                        dj: dj,
-                        onError: widget.state._snack,
-                        add: (playlistId) => dj.addToPlaylist(
-                          playlistId,
-                          fromHistoryId: track.id,
-                        ),
-                      ),
-                    ],
-                  )
-                : null,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DjVotePill(
+                  key: ValueKey('dj-history-like-${track.id}'),
+                  buttonKey: 'dj-history-like-button-${track.id}',
+                  icon: Icons.thumb_up_alt_rounded,
+                  label: '${track.likes}',
+                  active: track.myVote == 'like',
+                  color: NewChatColors.success,
+                  tooltip: 'Woot',
+                  onPressed: () => _rate(track, 'like'),
+                ),
+                const SizedBox(width: 4),
+                DjVotePill(
+                  key: ValueKey('dj-history-dislike-${track.id}'),
+                  buttonKey: 'dj-history-dislike-button-${track.id}',
+                  icon: Icons.thumb_down_alt_rounded,
+                  label: '${track.dislikes}',
+                  active: track.myVote == 'dislike',
+                  color: NewChatColors.accentGlow,
+                  tooltip: 'Meh',
+                  onPressed: () => _rate(track, 'dislike'),
+                ),
+                if (dj.info.canQueue) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Queue again',
+                    onPressed: () => widget.state._run(() async {
+                      await dj.queueFromHistory(track.id);
+                      widget.state._snack('Added to the queue.');
+                    }),
+                    icon: const Icon(Icons.replay_rounded),
+                  ),
+                  _AddToPlaylistButton(
+                    dj: dj,
+                    onError: widget.state._snack,
+                    add: (playlistId) =>
+                        dj.addToPlaylist(playlistId, fromHistoryId: track.id),
+                  ),
+                ],
+              ],
+            ),
           ),
       ],
     );

@@ -521,6 +521,107 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('a played song can be rated from History', (tester) async {
+    SharedPreferences.setMockInitialValues({'yappa_dj_listening': false});
+    var myVote = 'none';
+    final votes = <String>[];
+    final api = ApiClient(
+      clientFactory: (_) => MockClient((request) async {
+        if (request.url.path == '/api/dj/history') {
+          return _json({
+            'ok': true,
+            'history': [
+              {
+                'id': '4',
+                'title': 'Missed song',
+                'artist': 'Band',
+                'duration': 180,
+                'likes': myVote == 'like' ? 1 : 0,
+                'dislikes': myVote == 'dislike' ? 1 : 0,
+                'myVote': myVote,
+                'endReason': 'finished',
+              },
+            ],
+          });
+        }
+        if (request.url.path == '/api/dj/history/4/vote') {
+          myVote = (jsonDecode(request.body) as Map)['vote'] as String;
+          votes.add(myVote);
+          return _json({'ok': true});
+        }
+        return _json({'ok': false}, 404);
+      }),
+    );
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = DjController(api: api);
+    controller.attach(
+      serverId: 's',
+      baseUrl: _base,
+      token: 't',
+      emitListen: (_) {},
+    );
+    controller.debugSetInfo(
+      const ServerDj(
+        enabled: true,
+        canManage: false,
+        canView: true,
+        canQueue: false,
+      ),
+      room: DjRoomState.fromJson(_state()),
+    );
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ServerDjView.forController(
+            controller: controller,
+            currentUserId: '2',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('History'));
+    await settle();
+    expect(find.text('Missed song'), findsOneWidget);
+    final like = find.byKey(const ValueKey('dj-history-like-button-4'));
+    final dislike = find.byKey(const ValueKey('dj-history-dislike-button-4'));
+    expect(
+      tester
+          .widget<DjVotePill>(find.byKey(const ValueKey('dj-history-like-4')))
+          .active,
+      isFalse,
+    );
+    await tester.tap(like);
+    await settle();
+    expect(votes, ['like']);
+    expect(
+      tester
+          .widget<DjVotePill>(find.byKey(const ValueKey('dj-history-like-4')))
+          .active,
+      isTrue,
+    );
+    await tester.tap(dislike);
+    await settle();
+    // Pressing your own rating takes it back.
+    await tester.tap(dislike);
+    await settle();
+    expect(votes, ['like', 'dislike', 'none']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   test('room state counts the whole queue and settings carry Spotify', () {
     final room = DjRoomState.fromJson({
       ..._state(),

@@ -360,3 +360,64 @@ class DjTransportControls extends StatelessWidget {
     );
   }
 }
+
+/// A small icon-and-count pill for like, dislike and voteskip.
+class DjVotePill extends StatelessWidget {
+  final String buttonKey;
+  final IconData icon;
+  final String label;
+  final bool active;
+  final Color color;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  const DjVotePill({
+    super.key,
+    required this.buttonKey,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.color,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? color.withValues(alpha: 0.22) : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          key: ValueKey(buttonKey),
+          borderRadius: BorderRadius.circular(10),
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: active ? color : NewChatColors.textMuted,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: active ? Colors.white : NewChatColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

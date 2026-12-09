@@ -678,6 +678,10 @@ class DjController extends ChangeNotifier {
 
   Future<void> clearQueue() => _request('POST', '/api/dj/queue/clear');
 
+  /// Rates a song that already played (`like`, `dislike` or `none`).
+  Future<void> rateHistory(String historyId, String vote) =>
+      _request('POST', '/api/dj/history/$historyId/vote', body: {'vote': vote});
+
   Future<List<DjTrack>> history() async {
     final json = await _request('GET', '/api/dj/history');
     final rows = json['history'];

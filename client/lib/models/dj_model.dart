@@ -122,6 +122,9 @@ class DjTrack {
   final int dislikes;
   final String? endReason;
 
+  /// History only: this person's own rating, `like`, `dislike` or `none`.
+  final String myVote;
+
   /// Popular songs only: how often it played lately, and the history entry
   /// to queue it again from.
   final int plays;
@@ -141,6 +144,7 @@ class DjTrack {
     this.likes = 0,
     this.dislikes = 0,
     this.endReason,
+    this.myVote = 'none',
     this.plays = 0,
     this.historyId,
   });
@@ -162,6 +166,7 @@ class DjTrack {
       likes: json['likes'] is num ? (json['likes'] as num).toInt() : 0,
       dislikes: json['dislikes'] is num ? (json['dislikes'] as num).toInt() : 0,
       endReason: _text(json['endReason']),
+      myVote: _text(json['myVote']) ?? 'none',
       plays: json['plays'] is num ? (json['plays'] as num).toInt() : 0,
       historyId: _text(json['historyId']),
     );
