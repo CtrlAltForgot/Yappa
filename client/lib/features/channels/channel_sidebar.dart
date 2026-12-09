@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../models/channel_layout_model.dart';
 import '../../models/channel_model.dart';
 import '../../models/member_model.dart';
 import '../../models/server_model.dart';
@@ -30,13 +31,34 @@ class ChannelSidebar extends StatefulWidget {
     String? glyph,
   })?
   onUpdateChannel;
+
+  /// Creates a channel. With [placeInCategory] it goes into [categoryId]
+  /// (null meaning above every category); otherwise the server picks.
   final Future<void> Function({
     required String name,
     required ChannelType type,
+    String? categoryId,
+    bool placeInCategory,
   })?
   onCreateChannel;
   final Future<void> Function(String channelId)? onDeleteChannel;
   final Widget? bottomDock;
+
+  /// Categories, channels and apps in sidebar order. When null the channels
+  /// are shown in the old fixed Text Feeds / Voice Decks groups.
+  final SidebarLayout? layout;
+
+  /// The server app open in the main area, if any. A channel is shown as
+  /// selected only while no app is open.
+  final String? selectedAppId;
+  final ValueChanged<String>? onAppSelected;
+  final Future<void> Function(String name)? onCreateCategory;
+  final Future<void> Function(String categoryId, String name)? onRenameCategory;
+  final Future<void> Function(String categoryId)? onDeleteCategory;
+
+  /// Saves a rearranged sidebar. Dragging is only offered when this is set
+  /// and the server has categories.
+  final Future<void> Function(SidebarLayout layout)? onSaveLayout;
 
   const ChannelSidebar({
     super.key,
@@ -56,6 +78,13 @@ class ChannelSidebar extends StatefulWidget {
     this.onCreateChannel,
     this.onDeleteChannel,
     this.bottomDock,
+    this.layout,
+    this.selectedAppId,
+    this.onAppSelected,
+    this.onCreateCategory,
+    this.onRenameCategory,
+    this.onDeleteCategory,
+    this.onSaveLayout,
   });
 
   @override
@@ -69,6 +98,10 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
   DateTime? _lastTappedVoiceDeckAt;
 
   final Set<String> _mutedChannelIds = <String>{};
+
+  /// Collapsed categories, by category id or fixed group label. Local to this
+  /// device, like Discord.
+  final Set<String> _collapsedSections = <String>{};
   final Map<String, _ChannelNotificationSettings> _notificationSettingsById =
       <String, _ChannelNotificationSettings>{};
 
@@ -324,7 +357,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
         _showCreateChannelDialog();
         break;
       case _BlankAreaAction.createCategory:
-        _showInfoSnack('Channel categories are menu-only for now.');
+        _showCategoryNameDialog();
         break;
       case null:
         break;
@@ -365,6 +398,11 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
             value: _ChannelAction.duplicate,
             child: Text('Duplicate Channel'),
           ),
+        if (_canRearrange)
+          const PopupMenuItem<_ChannelAction>(
+            value: _ChannelAction.move,
+            child: Text('Move to Category…'),
+          ),
         if (widget.canOpenAdminPanel)
           const PopupMenuItem<_ChannelAction>(
             value: _ChannelAction.delete,
@@ -386,6 +424,9 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       case _ChannelAction.duplicate:
         _duplicateChannel(channel);
         break;
+      case _ChannelAction.move:
+        _showMoveToCategoryDialog(SidebarChannelItem(channel));
+        break;
       case _ChannelAction.delete:
         _confirmDeleteChannel(channel);
         break;
@@ -394,9 +435,14 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     }
   }
 
-  Future<void> _showCreateChannelDialog() async {
+  Future<void> _showCreateChannelDialog({
+    bool placeInCategory = false,
+    String? categoryId,
+    String? categoryName,
+    ChannelType initialType = ChannelType.text,
+  }) async {
     final controller = TextEditingController();
-    var channelType = ChannelType.text;
+    var channelType = initialType;
     var isSaving = false;
 
     await showDialog<void>(
@@ -404,7 +450,11 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       builder: (context) => StatefulBuilder(
         builder: (context, setStateDialog) => AlertDialog(
           backgroundColor: NewChatColors.panel,
-          title: const Text('Create Channel'),
+          title: Text(
+            categoryName == null
+                ? 'Create Channel'
+                : 'Create Channel in $categoryName',
+          ),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -486,7 +536,12 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                       }
                       setStateDialog(() => isSaving = true);
                       try {
-                        await callback(name: name, type: channelType);
+                        await callback(
+                          name: name,
+                          type: channelType,
+                          categoryId: categoryId,
+                          placeInCategory: placeInCategory,
+                        );
                         if (!mounted || !context.mounted) return;
                         Navigator.of(context).pop();
                         _showInfoSnack(
@@ -525,7 +580,12 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     }
 
     try {
-      await callback(name: '${channel.name} copy', type: channel.type);
+      await callback(
+        name: '${channel.name} copy',
+        type: channel.type,
+        categoryId: channel.categoryId,
+        placeInCategory: _layout.editable,
+      );
       if (!mounted) return;
       _showInfoSnack('Channel duplicated.');
     } catch (error) {
@@ -1028,6 +1088,428 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     );
   }
 
+  SidebarLayout get _layout =>
+      widget.layout ??
+      SidebarLayout.build(
+        channels: widget.channels,
+        layout: null,
+        visibleApps: const {},
+      );
+
+  bool get _canEditCategories => widget.canOpenAdminPanel && _layout.editable;
+
+  bool get _canRearrange => _canEditCategories && widget.onSaveLayout != null;
+
+  String _sectionKey(SidebarSection section) =>
+      section.category?.id ?? 'fixed:${section.fallbackLabel}';
+
+  Future<void> _saveLayout(SidebarLayout? next) async {
+    final callback = widget.onSaveLayout;
+    if (next == null || callback == null) return;
+    try {
+      await callback(next);
+    } catch (error) {
+      if (!mounted) return;
+      _showInfoSnack(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  void _dropItem(String itemKey, int sectionIndex, String? beforeKey) {
+    unawaited(
+      _saveLayout(
+        _layout.moveItem(
+          itemKey: itemKey,
+          toSection: sectionIndex,
+          beforeKey: beforeKey,
+        ),
+      ),
+    );
+  }
+
+  void _dropCategory(String categoryId, String? beforeId) {
+    unawaited(
+      _saveLayout(
+        _layout.moveCategory(categoryId: categoryId, beforeId: beforeId),
+      ),
+    );
+  }
+
+  Future<void> _showCategoryNameDialog({ChannelCategory? existing}) async {
+    final create = widget.onCreateCategory;
+    final rename = widget.onRenameCategory;
+    if (existing == null ? create == null : rename == null) {
+      _showInfoSnack('Categories are unavailable.');
+      return;
+    }
+    if (!_layout.editable) {
+      _showInfoSnack(
+        'This server needs a Yappa backend update before it can use categories.',
+      );
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _CategoryNameDialog(
+        initialName: existing?.name ?? '',
+        isRename: existing != null,
+        onSubmit: (name) =>
+            existing == null ? create!(name) : rename!(existing.id, name),
+        onError: _showInfoSnack,
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteCategory(ChannelCategory category) async {
+    final callback = widget.onDeleteCategory;
+    if (callback == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: NewChatColors.panel,
+        title: Text('Delete ${category.name}?'),
+        content: const Text(
+          'The category is removed. Its channels and apps are kept and move '
+          'above the remaining categories.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete Category'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await callback(category.id);
+      if (!mounted) return;
+      _showInfoSnack('Category deleted.');
+    } catch (error) {
+      if (!mounted) return;
+      _showInfoSnack(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _showCategoryContextMenu({
+    required TapDownDetails details,
+    required SidebarSection section,
+  }) async {
+    final category = section.category;
+    if (category == null || !_canEditCategories) return;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final selected = await showMenu<_CategoryAction>(
+      context: context,
+      color: NewChatColors.panel,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(details.globalPosition, details.globalPosition),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(
+          value: _CategoryAction.createChannel,
+          child: Text('Create Channel'),
+        ),
+        PopupMenuItem(
+          value: _CategoryAction.rename,
+          child: Text('Rename Category'),
+        ),
+        PopupMenuItem(
+          value: _CategoryAction.delete,
+          child: Text('Delete Category'),
+        ),
+        PopupMenuDivider(),
+        PopupMenuItem(
+          value: _CategoryAction.createCategory,
+          child: Text('Create Category'),
+        ),
+      ],
+    );
+    switch (selected) {
+      case _CategoryAction.createChannel:
+        _showCreateChannelDialog(
+          placeInCategory: true,
+          categoryId: category.id,
+          categoryName: category.name,
+        );
+      case _CategoryAction.rename:
+        _showCategoryNameDialog(existing: category);
+      case _CategoryAction.delete:
+        _confirmDeleteCategory(category);
+      case _CategoryAction.createCategory:
+        _showCategoryNameDialog();
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _showMoveToCategoryDialog(SidebarItem item) async {
+    final sections = _layout.sections;
+    final choice = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        backgroundColor: NewChatColors.panel,
+        title: const Text('Move to Category'),
+        children: [
+          for (var i = 0; i < sections.length; i++)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(i),
+              child: Text(
+                sections[i].category?.name ?? 'No category (top of the list)',
+              ),
+            ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    _dropItem(item.key, choice, null);
+  }
+
+  Future<void> _showAppContextMenu({
+    required TapDownDetails details,
+    required SidebarAppItem item,
+  }) async {
+    if (!_canRearrange) return;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final selected = await showMenu<bool>(
+      context: context,
+      color: NewChatColors.panel,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(details.globalPosition, details.globalPosition),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(value: true, child: Text('Move to Category…')),
+      ],
+    );
+    if (selected == true) _showMoveToCategoryDialog(item);
+  }
+
+  /// Wraps a sidebar entry so the owner can drag it, and so other entries
+  /// can be dropped above it.
+  Widget _draggableEntry({
+    required String dragKey,
+    required String label,
+    required IconData icon,
+    required Widget child,
+    required bool Function(String key) accepts,
+    required void Function(String key) onDrop,
+  }) {
+    if (!_canRearrange) return child;
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) =>
+          details.data != dragKey && accepts(details.data),
+      onAcceptWithDetails: (details) => onDrop(details.data),
+      builder: (context, candidates, rejected) {
+        return Stack(
+          children: [
+            Draggable<String>(
+              data: dragKey,
+              axis: Axis.vertical,
+              feedback: _DragFeedback(label: label, icon: icon),
+              childWhenDragging: Opacity(opacity: 0.35, child: child),
+              child: child,
+            ),
+            if (candidates.isNotEmpty)
+              const Positioned(
+                left: 16,
+                right: 16,
+                top: 0,
+                child: _DropIndicator(),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// A thin drop zone at the end of a section, for dropping an entry last.
+  Widget _sectionEndDropZone(int sectionIndex) {
+    if (!_canRearrange) return const SizedBox(height: 4);
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) =>
+          !details.data.startsWith('category:'),
+      onAcceptWithDetails: (details) =>
+          _dropItem(details.data, sectionIndex, null),
+      builder: (context, candidates, rejected) => SizedBox(
+        height: 10,
+        child: candidates.isEmpty
+            ? null
+            : const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: _DropIndicator(),
+                ),
+              ),
+      ),
+    );
+  }
+
+  List<Widget> _buildSidebarEntries() {
+    final layout = _layout;
+    final selectedApp = widget.selectedAppId;
+    final widgets = <Widget>[];
+
+    for (var index = 0; index < layout.sections.length; index++) {
+      final section = layout.sections[index];
+      final sectionIndex = index;
+      final visible = section.visibleItems;
+      final key = _sectionKey(section);
+      final collapsed = _collapsedSections.contains(key);
+      final category = section.category;
+
+      if (section.label != null) {
+        final header = _CategoryHeader(
+          label: section.label!,
+          collapsed: collapsed,
+          onToggle: () => setState(() {
+            if (!_collapsedSections.remove(key)) _collapsedSections.add(key);
+          }),
+          onSecondaryTapDown: category != null && _canEditCategories
+              ? (details) =>
+                    _showCategoryContextMenu(details: details, section: section)
+              : null,
+          onCreateChannel: category != null && _canEditCategories
+              ? () => _showCreateChannelDialog(
+                  placeInCategory: true,
+                  categoryId: category.id,
+                  categoryName: category.name,
+                )
+              : null,
+        );
+        widgets.add(
+          category == null
+              ? header
+              : _draggableEntry(
+                  dragKey: 'category:${category.id}',
+                  label: category.name,
+                  icon: Icons.folder_rounded,
+                  child: header,
+                  accepts: (_) => true,
+                  onDrop: (dragged) {
+                    if (dragged.startsWith('category:')) {
+                      _dropCategory(
+                        dragged.substring('category:'.length),
+                        category.id,
+                      );
+                    } else {
+                      // Dropping on a heading puts the entry first in it.
+                      _dropItem(
+                        dragged,
+                        sectionIndex,
+                        visible.isEmpty ? null : visible.first.key,
+                      );
+                    }
+                  },
+                ),
+        );
+      } else if (index == 0 && visible.isNotEmpty) {
+        widgets.add(const SizedBox(height: 10));
+      }
+
+      for (final item in visible) {
+        final isSelectedChannel =
+            item is SidebarChannelItem &&
+            selectedApp == null &&
+            item.channel.id == widget.selectedChannelId;
+        final isSelectedApp =
+            item is SidebarAppItem && item.appId == selectedApp;
+        if (collapsed && !isSelectedChannel && !isSelectedApp) continue;
+
+        final Widget tile;
+        final String label;
+        final IconData icon;
+        switch (item) {
+          case SidebarChannelItem(:final channel):
+            label = channel.name;
+            icon = channel.type == ChannelType.voice
+                ? Icons.graphic_eq_rounded
+                : Icons.notes_rounded;
+            tile = channel.type == ChannelType.voice
+                ? _VoiceDeckTile(
+                    channel: channel,
+                    displayName: _channelLabel(channel),
+                    glyph: channel.glyph,
+                    selected: isSelectedChannel,
+                    muted: _isMuted(channel),
+                    onTap: () => _handleVoiceDeckTap(channel.id),
+                    onSecondaryTapDown: (details) {
+                      _showChannelContextMenu(
+                        details: details,
+                        channel: channel,
+                      );
+                    },
+                    state: _voiceStateForChannel(channel.id),
+                    members: _membersForVoiceDeck(channel.id),
+                    elapsedLabel: _formatElapsed(
+                      _voiceStateForChannel(channel.id)?.activeSince,
+                    ),
+                    currentUserId: widget.currentUserId,
+                    voiceMemberVolumeForUserId: _voiceMemberVolumeFor,
+                    onVoiceMemberSecondaryTapDown: (member, details) =>
+                        _showVoiceMemberContextMenu(
+                          details: details,
+                          member: member,
+                        ),
+                    resolveAvatarUrl: _resolvedAssetUrl,
+                  )
+                : _ChannelTile(
+                    channel: channel,
+                    displayName: _channelLabel(channel),
+                    glyph: channel.glyph,
+                    selected: isSelectedChannel,
+                    muted: _isMuted(channel),
+                    onTap: () => widget.onChannelSelected(channel.id),
+                    onSecondaryTapDown: (details) {
+                      _showChannelContextMenu(
+                        details: details,
+                        channel: channel,
+                      );
+                    },
+                  );
+          case SidebarAppItem(:final appId):
+            label = ServerAppIds.title(appId);
+            icon = _appIcon(appId);
+            tile = _AppTile(
+              title: label,
+              icon: icon,
+              selected: isSelectedApp,
+              onTap: () => widget.onAppSelected?.call(appId),
+              onSecondaryTapDown: (details) =>
+                  _showAppContextMenu(details: details, item: item),
+            );
+        }
+
+        widgets.add(
+          KeyedSubtree(
+            key: ValueKey(item.key),
+            child: _draggableEntry(
+              dragKey: item.key,
+              label: label,
+              icon: icon,
+              child: tile,
+              accepts: (dragged) => !dragged.startsWith('category:'),
+              onDrop: (dragged) => _dropItem(dragged, sectionIndex, item.key),
+            ),
+          ),
+        );
+      }
+
+      if (!collapsed) widgets.add(_sectionEndDropZone(sectionIndex));
+      widgets.add(const SizedBox(height: 6));
+    }
+    return widgets;
+  }
+
+  static IconData _appIcon(String appId) => switch (appId) {
+    ServerAppIds.calendar => Icons.calendar_month_rounded,
+    _ => Icons.apps_rounded,
+  };
+
   void _showInfoSnack(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -1038,13 +1520,6 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
   @override
   Widget build(BuildContext context) {
     final bannerUrl = _resolvedAssetUrl(widget.server.bannerUrl);
-
-    final textChannels = widget.channels
-        .where((channel) => channel.type == ChannelType.text)
-        .toList();
-    final voiceChannels = widget.channels
-        .where((channel) => channel.type == ChannelType.voice)
-        .toList();
 
     return Container(
       color: NewChatColors.panelAlt,
@@ -1062,59 +1537,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                         slivers: [
                           SliverList(
                             delegate: SliverChildListDelegate([
-                              const _SectionLabel(label: 'TEXT FEEDS'),
-                              for (final channel in textChannels)
-                                _ChannelTile(
-                                  channel: channel,
-                                  displayName: _channelLabel(channel),
-                                  glyph: channel.glyph,
-                                  selected:
-                                      channel.id == widget.selectedChannelId,
-                                  muted: _isMuted(channel),
-                                  onTap: () =>
-                                      widget.onChannelSelected(channel.id),
-                                  onSecondaryTapDown: (details) {
-                                    _showChannelContextMenu(
-                                      details: details,
-                                      channel: channel,
-                                    );
-                                  },
-                                ),
-                              const SizedBox(height: 12),
-                              const _SectionLabel(label: 'VOICE DECKS'),
-                              for (final channel in voiceChannels)
-                                _VoiceDeckTile(
-                                  channel: channel,
-                                  displayName: _channelLabel(channel),
-                                  glyph: channel.glyph,
-                                  selected:
-                                      channel.id == widget.selectedChannelId,
-                                  muted: _isMuted(channel),
-                                  onTap: () => _handleVoiceDeckTap(channel.id),
-                                  onSecondaryTapDown: (details) {
-                                    _showChannelContextMenu(
-                                      details: details,
-                                      channel: channel,
-                                    );
-                                  },
-                                  state: _voiceStateForChannel(channel.id),
-                                  members: _membersForVoiceDeck(channel.id),
-                                  elapsedLabel: _formatElapsed(
-                                    _voiceStateForChannel(
-                                      channel.id,
-                                    )?.activeSince,
-                                  ),
-                                  currentUserId: widget.currentUserId,
-                                  voiceMemberVolumeForUserId:
-                                      _voiceMemberVolumeFor,
-                                  onVoiceMemberSecondaryTapDown:
-                                      (member, details) =>
-                                          _showVoiceMemberContextMenu(
-                                            details: details,
-                                            member: member,
-                                          ),
-                                  resolveAvatarUrl: _resolvedAssetUrl,
-                                ),
+                              ..._buildSidebarEntries(),
                               if (widget.canOpenAdminPanel)
                                 const SizedBox(height: 18),
                             ]),
@@ -1125,6 +1548,24 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                               fillOverscroll: true,
                               child: _ChannelListAdminContextRegion(
                                 onSecondaryTapDown: _showBlankAreaMenu,
+                                onDrop: _canRearrange
+                                    ? (dragged) {
+                                        if (dragged.startsWith('category:')) {
+                                          _dropCategory(
+                                            dragged.substring(
+                                              'category:'.length,
+                                            ),
+                                            null,
+                                          );
+                                        } else {
+                                          _dropItem(
+                                            dragged,
+                                            _layout.sections.length - 1,
+                                            null,
+                                          );
+                                        }
+                                      }
+                                    : null,
                               ),
                             )
                           else
@@ -1157,16 +1598,328 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
 class _ChannelListAdminContextRegion extends StatelessWidget {
   final ValueChanged<TapDownDetails> onSecondaryTapDown;
 
-  const _ChannelListAdminContextRegion({required this.onSecondaryTapDown});
+  /// Accepts entries and categories dropped below the list, placing them
+  /// last.
+  final ValueChanged<String>? onDrop;
+
+  const _ChannelListAdminContextRegion({
+    required this.onSecondaryTapDown,
+    this.onDrop,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
+    final region = MouseRegion(
       cursor: SystemMouseCursors.contextMenu,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onSecondaryTapDown: onSecondaryTapDown,
         child: const SizedBox.expand(),
+      ),
+    );
+    final drop = onDrop;
+    if (drop == null) return region;
+    return DragTarget<String>(
+      onAcceptWithDetails: (details) => drop(details.data),
+      builder: (context, candidates, rejected) => Stack(
+        children: [
+          Positioned.fill(child: region),
+          if (candidates.isNotEmpty)
+            const Positioned(
+              left: 16,
+              right: 16,
+              top: 0,
+              child: _DropIndicator(),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Asks for a category name and saves it. It owns its text controller so the
+/// controller outlives the closing animation.
+class _CategoryNameDialog extends StatefulWidget {
+  final String initialName;
+  final bool isRename;
+  final Future<void> Function(String name) onSubmit;
+  final ValueChanged<String> onError;
+
+  const _CategoryNameDialog({
+    required this.initialName,
+    required this.isRename,
+    required this.onSubmit,
+    required this.onError,
+  });
+
+  @override
+  State<_CategoryNameDialog> createState() => _CategoryNameDialogState();
+}
+
+class _CategoryNameDialogState extends State<_CategoryNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _controller.text.trim();
+    if (name.isEmpty || name.length > 40) {
+      widget.onError('Category name must be 1-40 characters.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.onSubmit(name);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      widget.onError(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: NewChatColors.panel,
+      title: Text(widget.isRename ? 'Rename Category' : 'Create Category'),
+      content: SizedBox(
+        width: 380,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(labelText: 'Category name'),
+          onSubmitted: _saving ? null : (_) => _submit(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: Text(widget.isRename ? 'Save' : 'Create'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CategoryHeader extends StatefulWidget {
+  final String label;
+  final bool collapsed;
+  final VoidCallback onToggle;
+  final ValueChanged<TapDownDetails>? onSecondaryTapDown;
+  final VoidCallback? onCreateChannel;
+
+  const _CategoryHeader({
+    required this.label,
+    required this.collapsed,
+    required this.onToggle,
+    this.onSecondaryTapDown,
+    this.onCreateChannel,
+  });
+
+  @override
+  State<_CategoryHeader> createState() => _CategoryHeaderState();
+}
+
+class _CategoryHeaderState extends State<_CategoryHeader> {
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _hovering ? Colors.white : NewChatColors.textMuted;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovering = true),
+      onExit: (_) => setState(() => _hovering = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onToggle,
+        onSecondaryTapDown: widget.onSecondaryTapDown,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 14, 14, 6),
+          child: Row(
+            children: [
+              AnimatedRotation(
+                turns: widget.collapsed ? -0.25 : 0,
+                duration: const Duration(milliseconds: 120),
+                child: Icon(Icons.expand_more_rounded, size: 16, color: color),
+              ),
+              const SizedBox(width: 2),
+              Expanded(
+                child: Text(
+                  widget.label.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.9,
+                  ),
+                ),
+              ),
+              if (widget.onCreateChannel != null)
+                Tooltip(
+                  message: 'Create Channel',
+                  child: InkWell(
+                    onTap: widget.onCreateChannel,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(Icons.add_rounded, size: 17, color: color),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A server app (such as the calendar) shown in the channel list.
+class _AppTile extends StatefulWidget {
+  final String title;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+  final ValueChanged<TapDownDetails> onSecondaryTapDown;
+
+  const _AppTile({
+    required this.title,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+    required this.onSecondaryTapDown,
+  });
+
+  @override
+  State<_AppTile> createState() => _AppTileState();
+}
+
+class _AppTileState extends State<_AppTile> {
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = widget.selected
+        ? const Color(0xFF23151B)
+        : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
+    final foreground = widget.selected ? Colors.white : NewChatColors.textMuted;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovering = true),
+        onExit: (_) => setState(() => _hovering = false),
+        child: GestureDetector(
+          onSecondaryTapDown: widget.onSecondaryTapDown,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                color: background,
+                border: Border.all(
+                  color: widget.selected
+                      ? NewChatColors.accentGlow
+                      : Colors.transparent,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(widget.icon, size: 18, color: foreground),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: TextStyle(
+                        fontWeight: widget.selected
+                            ? FontWeight.w800
+                            : FontWeight.w600,
+                        color: foreground,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DropIndicator extends StatelessWidget {
+  const _DropIndicator();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 3,
+      decoration: BoxDecoration(
+        color: NewChatColors.accentGlow,
+        borderRadius: BorderRadius.circular(2),
+      ),
+    );
+  }
+}
+
+class _DragFeedback extends StatelessWidget {
+  final String label;
+  final IconData icon;
+
+  const _DragFeedback({required this.label, required this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        width: 220,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: NewChatColors.panel,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: NewChatColors.accentGlow),
+          boxShadow: const [
+            BoxShadow(color: Color(0x66000000), blurRadius: 14),
+          ],
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1258,28 +2011,6 @@ class _ServerHeader extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  final String label;
-
-  const _SectionLabel({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: NewChatColors.textMuted,
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.9,
         ),
       ),
     );
@@ -1806,7 +2537,9 @@ class _ChannelNotificationSettings {
 
 enum _BlankAreaAction { createChannel, createCategory }
 
-enum _ChannelAction { mute, notifications, edit, duplicate, delete }
+enum _CategoryAction { createChannel, rename, delete, createCategory }
+
+enum _ChannelAction { mute, notifications, edit, duplicate, move, delete }
 
 enum _GlyphTab { icons, emojis }
 

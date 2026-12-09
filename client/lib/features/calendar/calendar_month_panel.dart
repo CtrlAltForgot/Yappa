@@ -25,7 +25,9 @@ class CalendarMonthPanel extends StatelessWidget {
   final VoidCallback onNewEvent;
   final ValueChanged<CalendarEvent> onOpenEvent;
   final VoidCallback onRetry;
-  final VoidCallback onClose;
+
+  /// Shows a close button when set.
+  final VoidCallback? onClose;
 
   const CalendarMonthPanel({
     super.key,
@@ -45,7 +47,7 @@ class CalendarMonthPanel extends StatelessWidget {
     required this.onNewEvent,
     required this.onOpenEvent,
     required this.onRetry,
-    required this.onClose,
+    this.onClose,
   });
 
   /// The Sunday on or before the first of [month]; the grid shows six weeks
@@ -175,12 +177,14 @@ class CalendarMonthPanel extends StatelessWidget {
               label: const Text('New event'),
             ),
           ],
-          const SizedBox(width: 6),
-          IconButton(
-            tooltip: 'Close',
-            onPressed: onClose,
-            icon: const Icon(Icons.close_rounded),
-          ),
+          if (onClose != null) ...[
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: 'Close',
+              onPressed: onClose,
+              icon: const Icon(Icons.close_rounded),
+            ),
+          ],
         ],
       ),
     );
@@ -561,10 +565,7 @@ class _EventCard extends StatelessWidget {
               ],
               if (author != null && author.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(
-                  'Added by $author',
-                  style: muted.copyWith(fontSize: 12),
-                ),
+                Text('Added by $author', style: muted.copyWith(fontSize: 12)),
               ],
             ],
           ),

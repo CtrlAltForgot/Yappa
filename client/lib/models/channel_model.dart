@@ -13,6 +13,10 @@ class ChatChannel {
   final ChannelEncryptionMode encryptionMode;
   final int encryptionVersion;
 
+  /// The sidebar category holding this channel, or null when it sits above
+  /// the first category. Always null on servers without categories.
+  final String? categoryId;
+
   const ChatChannel({
     required this.id,
     required this.serverId,
@@ -23,7 +27,23 @@ class ChatChannel {
     this.createdAt,
     this.encryptionMode = ChannelEncryptionMode.legacy,
     this.encryptionVersion = 0,
+    this.categoryId,
   });
+
+  /// This channel at another place in the sidebar.
+  ChatChannel withPlacement({required int position, String? categoryId}) =>
+      ChatChannel(
+        id: id,
+        serverId: serverId,
+        name: name,
+        type: type,
+        position: position,
+        glyph: glyph,
+        createdAt: createdAt,
+        encryptionMode: encryptionMode,
+        encryptionVersion: encryptionVersion,
+        categoryId: categoryId,
+      );
 
   /// Text channels carry a feed. Voice channels carry an encrypted side chat
   /// once their server has moved them into the encrypted boundary (backend
@@ -46,6 +66,7 @@ class ChatChannel {
     'createdAt': createdAt?.toIso8601String(),
     'encryptionMode': encryptionMode.name,
     'encryptionVersion': encryptionVersion,
+    'categoryId': categoryId,
   };
 
   factory ChatChannel.fromJson(Map<String, dynamic> json) {
@@ -72,6 +93,7 @@ class ChatChannel {
         _ => ChannelEncryptionMode.unsupported,
       },
       encryptionVersion: (json['encryptionVersion'] as num?)?.toInt() ?? 0,
+      categoryId: json['categoryId']?.toString(),
     );
   }
 }

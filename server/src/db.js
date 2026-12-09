@@ -3,6 +3,11 @@ const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
+const {
+  createChannelLayoutTables,
+  ensureAppPlacements,
+  seedChannelLayout,
+} = require('./channel-layout');
 
 const CURRENT_SCHEMA_VERSION = 10;
 
@@ -193,7 +198,8 @@ function createBaseTables(db) {
     glyph TEXT,
     created_at TEXT,
     encryption_mode TEXT NOT NULL DEFAULT 'legacy',
-    encryption_version INTEGER NOT NULL DEFAULT 0
+    encryption_version INTEGER NOT NULL DEFAULT 0,
+    category_id INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -374,6 +380,9 @@ function createBaseTables(db) {
 
   // Schema 7: the optional server calendar.
   createCalendarTables(db);
+
+  // Schema 9: channel categories and app placement in the channel sidebar.
+  createChannelLayoutTables(db);
 }
 
 function runMigrations(db) {
@@ -814,6 +823,17 @@ function createDb(dbPath, defaults) {
       if (transactionVersion > CURRENT_SCHEMA_VERSION) {
         throw unsupportedSchemaVersion(transactionVersion);
       }
+      // Checked by structure as well as version, so the categories still
+      // arrive on a database that reached a later schema number without them
+      // (parallel branches numbered their migrations independently).
+      const needsChannelLayout =
+        transactionVersion < 9 || !hasColumn(db, 'channels', 'category_id');
+      if (!hasColumn(db, 'channels', 'category_id')) {
+        db.exec('ALTER TABLE channels ADD COLUMN category_id INTEGER');
+      }
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_channels_category ON channels (category_id, position)',
+      );
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`
@@ -824,6 +844,11 @@ function createDb(dbPath, defaults) {
       ensureServerConfig(db, defaults);
       ensureServerSettings(db);
       seedDefaultChannels(db);
+      if (needsChannelLayout) {
+        seedChannelLayout(db);
+      }
+      // A newly known app gets its place without a schema change.
+      ensureAppPlacements(db);
       ensureOwnerAssigned(db);
     })();
     return db;
@@ -887,7 +912,7 @@ function updateServerSettings(db, patch) {
 function getAllChannels(db) {
   return db.prepare(`
   SELECT id, name, type, position, glyph, created_at,
-         encryption_mode, encryption_version
+         encryption_mode, encryption_version, category_id
   FROM channels
   ORDER BY position ASC, id ASC
   `).all();

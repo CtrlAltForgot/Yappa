@@ -13,6 +13,7 @@ import 'attachment_secretstream.dart';
 import 'mls_delivery_models.dart';
 import '../models/ban_model.dart';
 import '../models/calendar_model.dart';
+import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
 import '../models/link_preview_model.dart';
 import '../models/member_model.dart';
@@ -429,8 +430,21 @@ class DeviceSession {
 class AdminChannelCreateResult {
   final ChatChannel channel;
   final List<ChatChannel> channels;
+  final ChannelLayout? layout;
 
-  AdminChannelCreateResult({required this.channel, required this.channels});
+  AdminChannelCreateResult({
+    required this.channel,
+    required this.channels,
+    this.layout,
+  });
+}
+
+/// The channel list and layout a category or layout change returns.
+class ChannelLayoutResult {
+  final List<ChatChannel> channels;
+  final ChannelLayout? layout;
+
+  const ChannelLayoutResult({required this.channels, required this.layout});
 }
 
 class BrandingUploadResult {
@@ -1430,13 +1444,19 @@ class ApiClient {
     required String token,
     required String name,
     required String type,
+    bool placeInCategory = false,
+    String? categoryId,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
     final json = await _requestJson(
       'POST',
       '$normalized/api/admin/channels',
       token: token,
-      body: {'name': name, 'type': type},
+      body: {
+        'name': name,
+        'type': type,
+        if (placeInCategory) 'categoryId': categoryId,
+      },
     );
 
     final channelJson = Map<String, dynamic>.from(json['channel'] as Map);
@@ -1447,6 +1467,7 @@ class ApiClient {
     return AdminChannelCreateResult(
       channel: ChatChannel.fromJson(channelJson),
       channels: channelsJson.map(ChatChannel.fromJson).toList(),
+      layout: ChannelLayout.tryParse(json['layout']),
     );
   }
 
@@ -1473,6 +1494,7 @@ class ApiClient {
     return AdminChannelCreateResult(
       channel: ChatChannel.fromJson(channelJson),
       channels: channelsJson.map(ChatChannel.fromJson).toList(),
+      layout: ChannelLayout.tryParse(json['layout']),
     );
   }
 
@@ -1492,6 +1514,74 @@ class ApiClient {
         .map((item) => Map<String, dynamic>.from(item as Map))
         .toList();
     return channelsJson.map(ChatChannel.fromJson).toList();
+  }
+
+  ChannelLayoutResult _channelLayoutResult(Map<String, dynamic> json) {
+    final channelsJson = (json['channels'] as List? ?? const [])
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+    return ChannelLayoutResult(
+      channels: channelsJson.map(ChatChannel.fromJson).toList(),
+      layout: ChannelLayout.tryParse(json['layout']),
+    );
+  }
+
+  Future<ChannelLayoutResult> createCategory({
+    required String baseUrl,
+    required String token,
+    required String name,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '${normalizeBaseUrl(baseUrl)}/api/admin/categories',
+      token: token,
+      body: {'name': name},
+    );
+    return _channelLayoutResult(json);
+  }
+
+  Future<ChannelLayoutResult> renameCategory({
+    required String baseUrl,
+    required String token,
+    required String categoryId,
+    required String name,
+  }) async {
+    final json = await _requestJson(
+      'PATCH',
+      '${normalizeBaseUrl(baseUrl)}/api/admin/categories/'
+          '${Uri.encodeComponent(categoryId)}',
+      token: token,
+      body: {'name': name},
+    );
+    return _channelLayoutResult(json);
+  }
+
+  Future<ChannelLayoutResult> deleteCategory({
+    required String baseUrl,
+    required String token,
+    required String categoryId,
+  }) async {
+    final json = await _requestJson(
+      'DELETE',
+      '${normalizeBaseUrl(baseUrl)}/api/admin/categories/'
+          '${Uri.encodeComponent(categoryId)}',
+      token: token,
+    );
+    return _channelLayoutResult(json);
+  }
+
+  Future<ChannelLayoutResult> saveChannelLayout({
+    required String baseUrl,
+    required String token,
+    required Map<String, dynamic> layout,
+  }) async {
+    final json = await _requestJson(
+      'PUT',
+      '${normalizeBaseUrl(baseUrl)}/api/admin/channel-layout',
+      token: token,
+      body: layout,
+    );
+    return _channelLayoutResult(json);
   }
 
   Future<List<Member>> fetchMembers({
@@ -2772,6 +2862,14 @@ class ApiClient {
       case 'PATCH':
         headers['Content-Type'] = 'application/json';
         responseFuture = client.patch(
+          uri,
+          headers: headers,
+          body: jsonEncode(body ?? const {}),
+        );
+        break;
+      case 'PUT':
+        headers['Content-Type'] = 'application/json';
+        responseFuture = client.put(
           uri,
           headers: headers,
           body: jsonEncode(body ?? const {}),

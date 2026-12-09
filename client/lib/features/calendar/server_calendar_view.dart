@@ -8,33 +8,18 @@ import '../../models/calendar_model.dart';
 import 'calendar_event_editor.dart';
 import 'calendar_month_panel.dart';
 
-/// Opens the selected server's calendar.
-Future<void> showServerCalendarDialog(BuildContext context, AppState appState) {
-  return showDialog<void>(
-    context: context,
-    builder: (_) => Dialog(
-      insetPadding: const EdgeInsets.all(24),
-      backgroundColor: NewChatColors.panel,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1180, maxHeight: 820),
-        child: _ServerCalendarView(appState: appState),
-      ),
-    ),
-  );
-}
-
-class _ServerCalendarView extends StatefulWidget {
+/// The selected server's calendar, shown in the main area when its entry in
+/// the channel sidebar is selected.
+class ServerCalendarView extends StatefulWidget {
   final AppState appState;
 
-  const _ServerCalendarView({required this.appState});
+  const ServerCalendarView({super.key, required this.appState});
 
   @override
-  State<_ServerCalendarView> createState() => _ServerCalendarViewState();
+  State<ServerCalendarView> createState() => _ServerCalendarViewState();
 }
 
-class _ServerCalendarViewState extends State<_ServerCalendarView> {
+class _ServerCalendarViewState extends State<ServerCalendarView> {
   late CalendarDay _month;
   late CalendarDay _selectedDay;
   List<CalendarEvent> _events = const [];
@@ -160,11 +145,6 @@ class _ServerCalendarViewState extends State<_ServerCalendarView> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(height: 14),
-              OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Close'),
-              ),
             ],
           ),
         ),
@@ -188,7 +168,6 @@ class _ServerCalendarViewState extends State<_ServerCalendarView> {
       onNewEvent: () => _edit(null),
       onOpenEvent: _edit,
       onRetry: () => unawaited(_load()),
-      onClose: () => Navigator.of(context).pop(),
     );
   }
 }

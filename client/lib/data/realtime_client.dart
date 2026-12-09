@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import '../models/channel_layout_model.dart';
 import '../models/channel_model.dart';
 import '../models/member_model.dart';
 import '../models/message_model.dart';
@@ -75,6 +76,7 @@ bool isSessionRejectedConnectError(dynamic error) {
       message == 'Missing auth token.' ||
       message == 'This account or YUID is banned from this server.';
 }
+
 typedef RealtimeLifecycleCallback = void Function();
 
 typedef RealtimeVoiceOfferCallback =
@@ -137,6 +139,11 @@ class RealtimeClient {
 
   /// The server calendar or this account's access to it changed.
   final RealtimeLifecycleCallback? onCalendarChanged;
+
+  /// The channel categories and app placement, sent with every channel list.
+  /// Null when the server is too old to have categories. Called just before
+  /// [onHello] and [onServerUpdated].
+  final void Function(ChannelLayout? layout)? onChannelLayout;
   final RealtimeMessagesClearedCallback? onMessagesCleared;
 
   /// The server signed this account out (a kick or a ban) and said why.
@@ -170,6 +177,7 @@ class RealtimeClient {
     this.onMlsDelivery,
     this.onHistoryRecoveryReady,
     this.onCalendarChanged,
+    this.onChannelLayout,
     this.onMessagesCleared,
     this.onSessionEnded,
     this.onSessionCheckNeeded,
@@ -253,6 +261,7 @@ class RealtimeClient {
         final meJson = _asMap(map['me']);
         final meVoiceStateJson = _asMap(meJson['voiceState']);
 
+        onChannelLayout?.call(ChannelLayout.tryParse(map['layout']));
         onHello(
           ChatServer.fromJson({...serverJson, 'address': server.address}),
           channelsJson.map(ChatChannel.fromJson).toList(growable: false),
@@ -323,6 +332,7 @@ class RealtimeClient {
         final channelsJson = _asListOfMap(map['channels']);
         final voiceJson = _asListOfMap(map['voice']);
 
+        onChannelLayout?.call(ChannelLayout.tryParse(map['layout']));
         onServerUpdated(
           ChatServer.fromJson({...serverJson, 'address': server.address}),
           channelsJson.map(ChatChannel.fromJson).toList(growable: false),

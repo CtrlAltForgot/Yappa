@@ -5,12 +5,13 @@ import 'package:file_picker/file_picker.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
+import '../../models/channel_layout_model.dart';
 import '../../models/member_model.dart';
 import '../../models/server_model.dart';
 import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../admin/server_admin_dialog.dart';
-import '../calendar/server_calendar_dialog.dart';
+import '../calendar/server_calendar_view.dart';
 import '../channels/channel_sidebar.dart';
 import '../chat/chat_area.dart';
 import '../connect/connect_screen.dart';
@@ -264,9 +265,6 @@ class _ShellScreenState extends State<ShellScreen> {
             onOpenAdminPanel: widget.appState.isSelectedServerOwner
                 ? () => _showOwnerPanel(context)
                 : null,
-            onOpenCalendar: widget.appState.selectedServerCalendar.canView
-                ? () => showServerCalendarDialog(context, widget.appState)
-                : null,
           ),
           if (widget.appState.isSelectedServerUnreachable)
             _ServerReconnectBanner(appState: widget.appState),
@@ -341,6 +339,26 @@ class _ShellScreenState extends State<ShellScreen> {
                               onChannelSelected: (channelId) {
                                 widget.appState.selectChannel(channelId);
                               },
+                              layout: widget
+                                  .appState
+                                  .sidebarLayoutForSelectedServer,
+                              selectedAppId: widget.appState.selectedAppId,
+                              onAppSelected: widget.appState.selectApp,
+                              onCreateCategory: widget
+                                  .appState
+                                  .createCategoryOnSelectedServer,
+                              onRenameCategory: (categoryId, name) => widget
+                                  .appState
+                                  .renameCategoryOnSelectedServer(
+                                    categoryId: categoryId,
+                                    name: name,
+                                  ),
+                              onDeleteCategory: widget
+                                  .appState
+                                  .deleteCategoryOnSelectedServer,
+                              onSaveLayout: widget
+                                  .appState
+                                  .saveSidebarLayoutOnSelectedServer,
                               onVoiceDeckDoubleTap: (channelId) async {
                                 widget.appState.selectChannel(channelId);
                                 try {
@@ -380,11 +398,18 @@ class _ShellScreenState extends State<ShellScreen> {
                                         );
                                   },
                               onCreateChannel:
-                                  ({required name, required type}) async {
+                                  ({
+                                    required name,
+                                    required type,
+                                    categoryId,
+                                    placeInCategory = false,
+                                  }) async {
                                     await widget.appState
                                         .createChannelOnSelectedServer(
                                           name: name,
                                           type: type,
+                                          categoryId: categoryId,
+                                          placeInCategory: placeInCategory,
                                         );
                                   },
                               onDeleteChannel: (channelId) {
@@ -459,7 +484,8 @@ class _ShellScreenState extends State<ShellScreen> {
                     Expanded(
                       child: Row(
                         children: [
-                          Expanded(
+                          _MainAreaSlot(
+                            appState: widget.appState,
                             child: ChatArea(
                               channel: selectedChannel,
                               messages: widget.appState.selectedMessages,
@@ -977,14 +1003,12 @@ class _TopFrameBar extends StatelessWidget {
   final VoidCallback onOpenUserSettings;
   final VoidCallback onOpenSettings;
   final VoidCallback? onOpenAdminPanel;
-  final VoidCallback? onOpenCalendar;
 
   const _TopFrameBar({
     required this.appState,
     required this.onOpenUserSettings,
     required this.onOpenSettings,
     required this.onOpenAdminPanel,
-    required this.onOpenCalendar,
   });
 
   Widget _iconAction({
@@ -1066,14 +1090,6 @@ class _TopFrameBar extends StatelessWidget {
               tooltip: 'Admin Panel',
               icon: Icons.admin_panel_settings_rounded,
               onTap: onOpenAdminPanel!,
-            ),
-          ],
-          if (onOpenCalendar != null) ...[
-            const SizedBox(width: 10),
-            _iconAction(
-              tooltip: 'Calendar',
-              icon: Icons.calendar_month_rounded,
-              onTap: onOpenCalendar!,
             ),
           ],
           const Spacer(),
@@ -1322,5 +1338,29 @@ class _SidebarVoiceControlDivider extends StatelessWidget {
       color: NewChatColors.outline,
       margin: const EdgeInsets.symmetric(horizontal: 2),
     );
+  }
+}
+
+/// The main area beside the channel sidebar: the selected channel's
+/// [child], or a server app opened from the sidebar in its place.
+class _MainAreaSlot extends StatelessWidget {
+  final AppState appState;
+  final Widget child;
+
+  const _MainAreaSlot({required this.appState, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget content = switch (appState.selectedAppId) {
+      ServerAppIds.calendar => ColoredBox(
+        color: NewChatColors.panel,
+        child: ServerCalendarView(
+          key: ValueKey('calendar:${appState.selectedServerId}'),
+          appState: appState,
+        ),
+      ),
+      _ => child,
+    };
+    return Expanded(child: content);
   }
 }
