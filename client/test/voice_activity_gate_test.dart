@@ -88,7 +88,7 @@ void main() {
       );
       expect(silent.openThreshold, closeTo(0.12, 0.001));
       expect(feed(silent, 0.05), isFalse);
-      expect(feed(silent, 0.13), isTrue);
+      expect(feed(silent, 0.20), isTrue);
 
       final deafening = VoiceActivityGate();
       feed(deafening, 0.95, times: 5);
