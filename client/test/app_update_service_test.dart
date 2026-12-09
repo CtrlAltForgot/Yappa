@@ -517,10 +517,19 @@ void main() {
               !await File(_path(install.path, 'old.txt')).exists() &&
               (await leftovers()).isEmpty;
         });
+        var helperLog = '';
+        if (!swapped) {
+          final log = File(_path(prepared.stagingRoot.path, 'update.log'));
+          helperLog = await log.exists()
+              ? await log.readAsString()
+              : '(the install helper wrote no log)';
+        }
         expect(
           swapped,
           isTrue,
-          reason: 'install=${install.listSync()} leftovers=${await leftovers()}',
+          reason:
+              'install=${install.listSync()} leftovers=${await leftovers()} '
+              'helper log: $helperLog',
         );
         final installed = await YappaBuildInfo.readFromDirectory(install);
         expect(installed!.commit, _newCommit);

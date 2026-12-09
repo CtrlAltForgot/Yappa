@@ -418,6 +418,8 @@ class AppUpdateService {
           [
             '-NoProfile',
             '-NonInteractive',
+            '-InputFormat',
+            'None',
             '-ExecutionPolicy',
             'Bypass',
             '-WindowStyle',
@@ -673,11 +675,18 @@ function Start-App {
   }
 }
 
+function Test-AppRunning {
+  $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+  if (-not $process) { return $false }
+  try { return -not $process.HasExited } catch { return $true }
+}
+
+Write-Log "Waiting for process $ProcessId."
 for ($i = 0; $i -lt 150; $i++) {
-  if (-not (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) { break }
+  if (-not (Test-AppRunning)) { break }
   Start-Sleep -Milliseconds 200
 }
-if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+if (Test-AppRunning) {
   Write-Log 'Yappa did not exit; update not applied.'
   exit 1
 }
