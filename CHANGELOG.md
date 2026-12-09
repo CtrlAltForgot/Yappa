@@ -8,6 +8,12 @@ a complete semantic-versioning policy.
 
 - The message box placeholder now reads "Message" plus the channel name in
   text feeds and voice deck chats.
+- Server Admin uses the same layout as App Settings: one sidebar with a
+  hint under each page, grouped into Server (Branding, Storage, Server
+  Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ). The
+  empty placeholder pages (Emojis, Stickers, Soundboard, Invites, Access)
+  were removed, Roles is kept as the place for roles and permissions, and
+  the dialog reopens on the last page used. No setting changed behaviour.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and
   app launcher, and is the icon for the Windows app and installer, the macOS

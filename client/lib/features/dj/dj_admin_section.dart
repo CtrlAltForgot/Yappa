@@ -6,6 +6,7 @@ import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import 'dj_spotify_setup.dart';
 import '../../models/dj_model.dart';
+import '../settings/settings_shell.dart';
 
 /// Server Admin controls for the DJ app: on or off, who can listen and who
 /// can queue, the longest song, how many songs one person may queue, and the
@@ -312,36 +313,13 @@ class _DjAdminSectionState extends State<DjAdminSection> {
       );
     }
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: NewChatColors.surface,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: NewChatColors.outline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'DJ',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'A shared listening room in the channel list, with a queue, '
-              'likes, dislikes, voteskip and server playlists.',
-              style: TextStyle(color: NewChatColors.textMuted),
-            ),
-            const SizedBox(height: 14),
-            child,
-          ],
-        ),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SettingsCard(
+        title: 'DJ',
+        subtitle:
+            'A shared listening room in the channel list, with a queue, '
+            'likes, dislikes, voteskip and server playlists.',
+        child: child,
       ),
     );
   }
