@@ -869,6 +869,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Uploads a file for an event that is being written.
+  Future<CalendarAttachment> uploadSelectedCalendarAttachment(File file) async {
+    final context = _selectedCalendarContext();
+    try {
+      return await _api.uploadCalendarAttachment(
+        baseUrl: context.server.address,
+        token: context.token,
+        file: file,
+      );
+    } catch (error) {
+      _rethrowCalendarError(error);
+    }
+  }
+
   Future<void> deleteSelectedCalendarEvent(String eventId) async {
     final context = _selectedCalendarContext();
     try {

@@ -1,9 +1,14 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
 import 'package:yappa/features/calendar/calendar_event_editor.dart';
 import 'package:yappa/features/calendar/calendar_month_panel.dart';
+import 'package:yappa/features/calendar/calendar_rich_text.dart';
 import 'package:yappa/models/calendar_model.dart';
+import 'package:yappa/shared/network_asset_scope.dart';
 
 CalendarEvent _timed({
   required String id,
@@ -14,12 +19,16 @@ CalendarEvent _timed({
   String endsAt = '2026-12-13T05:30:00.000Z',
   String description = '',
   String location = '',
+  String color = '',
+  List<Map<String, dynamic>> attachments = const [],
 }) {
   return CalendarEvent.fromJson({
     'id': id,
     'title': title,
     'description': description,
     'location': location,
+    'color': color,
+    'attachments': attachments,
     'allDay': false,
     'startsAt': startsAt,
     'endsAt': endsAt,
@@ -56,7 +65,93 @@ Future<void> _setWindow(WidgetTester tester, Size size) async {
 }
 
 void main() {
+  group('calendar rich text', () {
+    test('parses bold, italics and links', () {
+      expect(
+        parseCalendarRichText(
+          'Go **now** to _the_ *park*: [map](https://maps.example/x) '
+          'or https://example.com/a_b_c.',
+        ),
+        const [
+          CalendarRichSegment('Go '),
+          CalendarRichSegment('now', bold: true),
+          CalendarRichSegment(' to '),
+          CalendarRichSegment('the', italic: true),
+          CalendarRichSegment(' '),
+          CalendarRichSegment('park', italic: true),
+          CalendarRichSegment(': '),
+          CalendarRichSegment('map', url: 'https://maps.example/x'),
+          CalendarRichSegment(' or '),
+          CalendarRichSegment(
+            'https://example.com/a_b_c',
+            url: 'https://example.com/a_b_c',
+          ),
+          CalendarRichSegment('.'),
+        ],
+      );
+    });
+
+    test('links inside bold keep both', () {
+      expect(parseCalendarRichText('**see [it](https://a.example)**'), const [
+        CalendarRichSegment('see ', bold: true),
+        CalendarRichSegment('it', bold: true, url: 'https://a.example'),
+      ]);
+    });
+
+    test('only web and mail links open', () {
+      expect(
+        parseCalendarRichText('[x](javascript:alert(1)) [f](file:///etc)'),
+        const [
+          CalendarRichSegment('[x](javascript:alert(1)) [f](file:///etc)'),
+        ],
+      );
+      expect(safeCalendarLink('www.example.com'), 'https://www.example.com');
+      expect(safeCalendarLink('mailto:a@b.example'), 'mailto:a@b.example');
+      expect(safeCalendarLink('https://'), isNull);
+      expect(calendarTextHasFormatting('plain 2*3*4 text'), isFalse);
+      expect(calendarTextHasFormatting('a snake_case_name'), isFalse);
+    });
+  });
+
   group('calendar models', () {
+    test('events read colours and attachments', () {
+      final event = _timed(
+        id: '1',
+        title: 'x',
+        start: '2026-12-12T20:00',
+        end: '2026-12-12T21:00',
+        color: '#ABCDEF',
+        attachments: const [
+          {
+            'id': '9',
+            'kind': 'image',
+            'name': 'a.png',
+            'mimeType': 'image/png',
+            'sizeBytes': 3145728,
+            'url': '/api/calendar/attachments/9/content?user=1',
+          },
+        ],
+      ).resolvedAgainst('https://chat.example/');
+      expect(event.color, '#abcdef');
+      expect(event.attachments.single.isImage, isTrue);
+      expect(event.attachments.single.sizeLabel, '3.0 MB');
+      expect(
+        event.attachments.single.url,
+        'https://chat.example/api/calendar/attachments/9/content?user=1',
+      );
+      expect(CalendarEventColor.argbOf('#ff0000'), 0xFFFF0000);
+      expect(CalendarEventColor.argbOf('red'), isNull);
+      final odd = _timed(
+        id: '2',
+        title: 'y',
+        start: '2026-12-12T20:00',
+        end: '2026-12-12T21:00',
+        color: 'javascript',
+      );
+      expect(odd.color, '');
+      expect(odd.attachments, isEmpty);
+    });
+
     test('calendar days do month and weekday arithmetic', () {
       const day = CalendarDay(2026, 12, 31);
       expect(day.addDays(1), const CalendarDay(2027, 1, 1));
@@ -66,11 +161,18 @@ void main() {
       expect(const CalendarDay(2028, 2, 1).daysInMonth, 29);
       expect(const CalendarDay(2026, 12, 12).weekday, DateTime.saturday);
       expect(day.toIso(), '2026-12-31');
-      expect(CalendarDay.tryParse('2026-12-12T20:00'), const CalendarDay(2026, 12, 12));
+      expect(
+        CalendarDay.tryParse('2026-12-12T20:00'),
+        const CalendarDay(2026, 12, 12),
+      );
       expect(CalendarDay.tryParse('2026-02-30'), isNull);
       expect(CalendarDay.tryParse('tomorrow'), isNull);
       expect(
-        const CalendarDay(2026, 12, 30).daysUntil(const CalendarDay(2027, 1, 2)),
+        const CalendarDay(
+          2026,
+          12,
+          30,
+        ).daysUntil(const CalendarDay(2027, 1, 2)),
         3,
       );
     });
@@ -127,7 +229,10 @@ void main() {
         start: '2026-12-12T22:00',
         end: '2026-12-13T02:00',
       );
-      expect(late.timeLabelOn(const CalendarDay(2026, 12, 12)), 'Starts 10:00 PM');
+      expect(
+        late.timeLabelOn(const CalendarDay(2026, 12, 12)),
+        'Starts 10:00 PM',
+      );
       expect(late.timeLabelOn(const CalendarDay(2026, 12, 13)), 'Ends 2:00 AM');
     });
 
@@ -173,8 +278,30 @@ void main() {
         title: 'Game night with a very long title that must be cut off',
         start: '2026-12-12T20:00',
         end: '2026-12-12T23:30',
-        description: 'Bring snacks.\nVoice deck: Gaming',
+        description:
+            'Bring **snacks**.\nTickets: [here](https://example.com/t)',
         location: 'Gaming deck',
+        color: '#3B82F6',
+        attachments: const [
+          {
+            'id': '5',
+            'kind': 'image',
+            'name': 'poster.png',
+            'mimeType': 'image/png',
+            'sizeBytes': 10,
+            'url':
+                'https://chat.example/api/calendar/attachments/5/content?s=1',
+          },
+          {
+            'id': '6',
+            'kind': 'file',
+            'name': 'seating.pdf',
+            'mimeType': 'application/pdf',
+            'sizeBytes': 2048,
+            'url':
+                'https://chat.example/api/calendar/attachments/6/content?s=1',
+          },
+        ],
       ),
       for (var index = 2; index <= 7; index += 1)
         _timed(
@@ -192,12 +319,18 @@ void main() {
       bool canEdit = true,
       bool loading = false,
       String? error,
+      CalendarDay month = const CalendarDay(2026, 12, 1),
+      Duration settle = const Duration(milliseconds: 300),
     }) async {
       await _setWindow(tester, size);
       final log = <String>[];
       await tester.pumpWidget(
         MaterialApp(
           theme: buildYappaTheme(),
+          builder: (context, child) => NetworkAssetScope(
+            loader: (url) async => Uint8List(0),
+            child: child!,
+          ),
           home: Scaffold(
             body: Dialog(
               insetPadding: const EdgeInsets.all(24),
@@ -209,7 +342,7 @@ void main() {
                 child: CalendarMonthPanel(
                   serverName: 'Night Wire',
                   timezone: 'America/Argentina/ComodRivadavia',
-                  month: const CalendarDay(2026, 12, 1),
+                  month: month,
                   selectedDay: const CalendarDay(2026, 12, 12),
                   today: const CalendarDay(2026, 12, 9),
                   events: events,
@@ -230,7 +363,7 @@ void main() {
           ),
         ),
       );
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(settle);
       return log;
     }
 
@@ -248,8 +381,27 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('December 2026'), findsOneWidget);
         expect(find.text('New event'), findsOneWidget);
+        expect(
+          tester.getSize(find.byType(CalendarMonthPanel)).width < 900 ||
+              find.text('December 2026').evaluate().isNotEmpty,
+          isTrue,
+        );
       });
     }
+
+    testWidgets('the header lines up with the member list heading', (
+      tester,
+    ) async {
+      await pumpPanel(tester, size: const Size(1920, 1080));
+      final panelTop = tester.getTopLeft(find.byType(CalendarMonthPanel)).dy;
+      final dividerBottom = tester.getBottomLeft(find.byType(Divider).first).dy;
+      expect(dividerBottom - panelTop, 58);
+      // The month name has room for itself at a normal window width.
+      final title = tester.renderObject<RenderParagraph>(
+        find.text('December 2026'),
+      );
+      expect(title.didExceedMaxLines, isFalse);
+    });
 
     testWidgets('shows the selected day and reports interactions', (
       tester,
@@ -281,6 +433,66 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('shows colours, formatted details and attachments', (
+      tester,
+    ) async {
+      await pumpPanel(tester, size: const Size(1280, 800));
+      expect(find.text('poster.png'), findsNothing); // thumbnail, not a row
+      expect(find.byTooltip('poster.png'), findsOneWidget);
+      expect(find.text('seating.pdf'), findsOneWidget);
+      expect(find.text('2.0 KB'), findsOneWidget);
+      final rich = tester.widget<Text>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.textSpan?.toPlainText().contains('Tickets') == true,
+        ),
+      );
+      final spans = <TextSpan>[];
+      rich.textSpan!.visitChildren((span) {
+        if (span is TextSpan) spans.add(span);
+        return true;
+      });
+      expect(
+        spans.any((span) => span.text == 'here' && span.recognizer != null),
+        isTrue,
+      );
+      expect(
+        spans.any(
+          (span) =>
+              span.text == 'snacks' &&
+              span.style?.fontWeight == FontWeight.w800,
+        ),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('changing month slides the grid without errors', (
+      tester,
+    ) async {
+      await pumpPanel(tester, size: const Size(1280, 800));
+      await pumpPanel(
+        tester,
+        size: const Size(1280, 800),
+        month: const CalendarDay(2027, 1, 1),
+        settle: const Duration(milliseconds: 100),
+      );
+      // Mid-transition both months are on screen.
+      expect(
+        find.byKey(const ValueKey('calendar-day-2026-12-01')),
+        findsWidgets,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('January 2027'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('calendar-day-2026-12-01')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('view-only members get no editing controls', (tester) async {
       final log = await pumpPanel(
         tester,
@@ -298,6 +510,7 @@ void main() {
       WidgetTester tester, {
       required Future<void> Function(Map<String, dynamic>) onSave,
       Future<void> Function()? onDelete,
+      Future<List<CalendarAttachment>> Function()? onAttach,
       CalendarEvent? existing,
       required List<bool> done,
     }) async {
@@ -316,6 +529,7 @@ void main() {
                   existing: existing,
                   onSave: onSave,
                   onDelete: onDelete,
+                  onAttach: onAttach,
                   onDone: done.add,
                 ),
               ),
@@ -353,11 +567,114 @@ void main() {
         'title': 'Game night',
         'description': '',
         'location': '',
+        'color': '',
+        'attachmentIds': <String>[],
         'allDay': false,
         'start': '2026-12-12T19:00',
         'end': '2026-12-12T20:00',
       });
       expect(done, [true]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('sends colour, formatting and attached files', (tester) async {
+      final saved = <Map<String, dynamic>>[];
+      await pumpEditor(
+        tester,
+        onSave: (event) async => saved.add(event),
+        onAttach: () async => const [
+          CalendarAttachment(
+            id: '41',
+            kind: 'file',
+            name: 'rules.txt',
+            mimeType: 'text/plain',
+            sizeBytes: 12,
+            url: '',
+          ),
+          CalendarAttachment(
+            id: '42',
+            kind: 'image',
+            name: 'map.png',
+            mimeType: 'image/png',
+            sizeBytes: 12,
+            url: '',
+          ),
+        ],
+        done: <bool>[],
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('calendar-event-title')),
+        'Raid',
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-color-green')));
+      await tester.pump();
+
+      final details = find.byKey(const ValueKey('calendar-event-details'));
+      await tester.enterText(details, 'meet');
+      final field = tester.widget<TextField>(details);
+      field.controller!.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 4,
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-format-bold')));
+      await tester.pump();
+      expect(field.controller!.text, '**meet**');
+      expect(
+        find.byKey(const ValueKey('calendar-event-preview')),
+        findsOneWidget,
+      );
+
+      field.controller!.selection = TextSelection.collapsed(
+        offset: field.controller!.text.length,
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-format-link')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('calendar-link-label')),
+        ' signup',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('calendar-link-url')),
+        'javascript:alert(1)',
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-link-save')));
+      await tester.pump();
+      expect(find.textContaining('Enter a web address'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('calendar-link-url')),
+        'example.com/raid',
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-link-save')));
+      await tester.pumpAndSettle();
+      expect(
+        field.controller!.text,
+        '**meet**[signup](https://example.com/raid)',
+      );
+
+      await tester.tap(find.byKey(const ValueKey('calendar-event-attach')));
+      await tester.pumpAndSettle();
+      expect(find.text('rules.txt'), findsOneWidget);
+      expect(find.text('map.png'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('calendar-attachment-41')),
+          matching: find.byTooltip('Remove'),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('rules.txt'), findsNothing);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('calendar-event-save')),
+      );
+      await tester.tap(find.byKey(const ValueKey('calendar-event-save')));
+      await tester.pumpAndSettle();
+      expect(saved.single['color'], '#22c55e');
+      expect(saved.single['attachmentIds'], ['42']);
+      expect(
+        saved.single['description'],
+        '**meet**[signup](https://example.com/raid)',
+      );
       expect(tester.takeException(), isNull);
     });
 

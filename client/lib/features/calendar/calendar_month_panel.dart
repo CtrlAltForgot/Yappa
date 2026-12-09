@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../models/calendar_model.dart';
+import 'calendar_attachment_views.dart';
+import 'calendar_rich_text.dart';
 
 /// The calendar's month grid with the selected day's events beside it.
 ///
@@ -81,7 +83,18 @@ class CalendarMonthPanel extends StatelessWidget {
       children: [
         _buildHeader(context),
         Divider(height: 1, color: NewChatColors.outline),
-        if (loading) const LinearProgressIndicator(minHeight: 2),
+        // Always 2 px tall so starting and finishing a load never shifts
+        // the grid.
+        SizedBox(
+          height: 2,
+          child: AnimatedOpacity(
+            opacity: loading ? 1 : 0,
+            duration: const Duration(milliseconds: 150),
+            child: loading
+                ? const LinearProgressIndicator(minHeight: 2)
+                : const SizedBox.shrink(),
+          ),
+        ),
         if (error != null) _buildError(),
         Expanded(
           child: LayoutBuilder(
@@ -91,19 +104,11 @@ class CalendarMonthPanel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      switchInCurve: Curves.easeOut,
-                      switchOutCurve: Curves.easeOut,
-                      child: KeyedSubtree(
-                        key: ValueKey(month.toIso()),
-                        child: _buildGrid(),
-                      ),
-                    ),
+                    child: _MonthSlide(month: month, child: _buildGrid()),
                   ),
                   if (showDayPanel)
                     Container(
-                      width: 320,
+                      width: 300,
                       decoration: BoxDecoration(
                         border: Border(
                           left: BorderSide(color: NewChatColors.outline),
@@ -126,9 +131,14 @@ class CalendarMonthPanel extends StatelessWidget {
     );
   }
 
+  /// The header and the divider under it are as tall as the member list's
+  /// heading (58 px), so the two dividers form one line across the window.
+  static const double headerHeight = 57;
+
   Widget _buildHeader(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
+    return Container(
+      height: headerHeight,
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 0),
       child: Row(
         children: [
           IconButton(
@@ -141,14 +151,17 @@ class CalendarMonthPanel extends StatelessWidget {
             onPressed: onNextMonth,
             icon: const Icon(Icons.chevron_right_rounded),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          // The month name wins over the time zone label for space and only
+          // shortens when the window is very narrow.
           Flexible(
+            flex: 20,
             child: Text(
               '${calendarMonthNames[month.month - 1]} ${month.year}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 22,
+                fontSize: 20,
                 fontWeight: FontWeight.w800,
                 color: Colors.white,
               ),
@@ -156,10 +169,11 @@ class CalendarMonthPanel extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           TextButton(onPressed: onToday, child: const Text('Today')),
-          const Spacer(),
-          Flexible(
+          const SizedBox(width: 8),
+          Expanded(
             child: Text(
               timezone.replaceAll('_', ' '),
+              textAlign: TextAlign.right,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -224,7 +238,7 @@ class CalendarMonthPanel extends StatelessWidget {
     const weekdayLabels = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
     final start = gridStart(month);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
       child: Column(
         children: [
           Row(
@@ -232,7 +246,7 @@ class CalendarMonthPanel extends StatelessWidget {
               for (final label in weekdayLabels)
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.only(left: 8, bottom: 6),
+                    padding: const EdgeInsets.only(left: 6, bottom: 4),
                     child: Text(
                       label,
                       style: TextStyle(
@@ -303,16 +317,17 @@ class _DayCell extends StatelessWidget {
         : NewChatColors.textMuted.withValues(alpha: 0.55);
 
     return Padding(
-      padding: const EdgeInsets.all(2),
+      padding: const EdgeInsets.all(1.5),
       child: Material(
         color: isSelected ? NewChatColors.surfaceSoft : NewChatColors.panelAlt,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: isSelected
                     ? NewChatColors.accentGlow
@@ -320,11 +335,11 @@ class _DayCell extends StatelessWidget {
                 width: 1.5,
               ),
             ),
-            padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
+            padding: const EdgeInsets.fromLTRB(5, 4, 5, 3),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                // Each event line is 20 px tall beneath a 26 px number row.
-                final room = ((constraints.maxHeight - 26) / 20).floor();
+                // Each event line is 19 px tall beneath a 24 px number row.
+                final room = ((constraints.maxHeight - 24) / 19).floor();
                 final lines = room < 0 ? 0 : room;
                 final overflowing = events.length > lines;
                 final shown = overflowing && lines > 0 ? lines - 1 : lines;
@@ -337,12 +352,12 @@ class _DayCell extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
-                        height: 26,
+                        height: 24,
                         child: Align(
                           alignment: Alignment.topLeft,
                           child: Container(
-                            width: 24,
-                            height: 24,
+                            width: 22,
+                            height: 22,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: isToday
@@ -364,7 +379,7 @@ class _DayCell extends StatelessWidget {
                       for (final event in visible) _EventLine(event: event),
                       if (hidden > 0 && lines > 0)
                         SizedBox(
-                          height: 20,
+                          height: 19,
                           child: Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
@@ -398,17 +413,18 @@ class _EventLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final color = calendarEventColor(event.color);
     return SizedBox(
-      height: 20,
+      height: 19,
       child: Container(
         margin: const EdgeInsets.only(bottom: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        padding: const EdgeInsets.only(left: 5, right: 4),
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
-          color: event.allDay
-              ? NewChatColors.accentSoft.withValues(alpha: 0.55)
-              : NewChatColors.accent.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(6),
+          // All-day events are filled; timed events get a stripe.
+          color: color.withValues(alpha: event.allDay ? 0.6 : 0.22),
+          borderRadius: BorderRadius.circular(4),
+          border: Border(left: BorderSide(color: color, width: 3)),
         ),
         child: Text(
           event.title,
@@ -446,7 +462,7 @@ class _DayPanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           child: Text(
             formatCalendarDay(day),
             maxLines: 1,
@@ -459,42 +475,52 @@ class _DayPanel extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: events.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Nothing planned',
-                        style: TextStyle(
-                          color: NewChatColors.textMuted,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (canEdit) ...[
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: onNewEvent,
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('Add event'),
-                        ),
-                      ],
-                    ],
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                  itemCount: events.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) => _EventCard(
-                    event: events[index],
-                    day: day,
-                    onTap: canEdit ? () => onOpenEvent(events[index]) : null,
-                  ),
-                ),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: KeyedSubtree(
+              key: ValueKey(day.toIso()),
+              child: _buildList(),
+            ),
+          ),
         ),
       ],
     );
+  }
+
+  Widget _buildList() {
+    return events.isEmpty
+        ? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Nothing planned',
+                  style: TextStyle(
+                    color: NewChatColors.textMuted,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (canEdit) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: onNewEvent,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Add event'),
+                  ),
+                ],
+              ],
+            ),
+          )
+        : ListView.separated(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+            itemCount: events.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (context, index) => _EventCard(
+              event: events[index],
+              day: day,
+              onTap: canEdit ? () => onOpenEvent(events[index]) : null,
+            ),
+          );
   }
 }
 
@@ -521,12 +547,20 @@ class _EventCard extends StatelessWidget {
 
     return Material(
       color: NewChatColors.surface,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: calendarEventColor(event.color),
+                width: 4,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -558,10 +592,11 @@ class _EventCard extends StatelessWidget {
               ],
               if (event.description.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(
-                  event.description,
-                  style: const TextStyle(height: 1.35, color: Colors.white),
-                ),
+                CalendarRichText(event.description),
+              ],
+              if (event.attachments.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                CalendarAttachmentGallery(attachments: event.attachments),
               ],
               if (author != null && author.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -570,6 +605,58 @@ class _EventCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Slides the month grid sideways when the month changes: forwards from the
+/// right, backwards from the left, with a short cross-fade.
+class _MonthSlide extends StatefulWidget {
+  final CalendarDay month;
+  final Widget child;
+
+  const _MonthSlide({required this.month, required this.child});
+
+  @override
+  State<_MonthSlide> createState() => _MonthSlideState();
+}
+
+class _MonthSlideState extends State<_MonthSlide> {
+  int _direction = 1;
+
+  @override
+  void didUpdateWidget(covariant _MonthSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final change = widget.month.compareTo(oldWidget.month);
+    if (change != 0) _direction = change > 0 ? 1 : -1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentKey = ValueKey(widget.month.toIso());
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 260),
+        reverseDuration: const Duration(milliseconds: 260),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        layoutBuilder: (current, previous) =>
+            Stack(fit: StackFit.expand, children: [...previous, ?current]),
+        transitionBuilder: (child, animation) {
+          final incoming = child.key == currentKey;
+          // The outgoing grid's animation runs from 1 to 0, so its begin
+          // offset is where it leaves towards.
+          final offset = Tween<Offset>(
+            begin: Offset(incoming ? 0.12 * _direction : -0.12 * _direction, 0),
+            end: Offset.zero,
+          ).animate(animation);
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(position: offset, child: child),
+          );
+        },
+        child: KeyedSubtree(key: currentKey, child: widget.child),
       ),
     );
   }

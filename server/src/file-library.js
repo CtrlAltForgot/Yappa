@@ -3,7 +3,7 @@
 // Shared server files: an optional, TeamSpeak-style file area where members
 // browse folders, upload files and download them. The owner switches it on in
 // the Storage section of the server settings and decides which roles may view
-// it and which may upload. Added in schema 11.
+// it and which may upload. Added in schema 12.
 //
 // Files are stored in plaintext under `<server>/storage/root`, each under a
 // random name, so no user-chosen name ever reaches the file system. Names,

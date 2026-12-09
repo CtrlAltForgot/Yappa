@@ -9,6 +9,13 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Calendar events can now have a colour, pictures and files, and details
+  with bold, italics and clickable links. Use the colour dots, the
+  formatting buttons and Attach files when adding or editing an event.
+  Click a picture to view it larger, or a file to save it. Your server needs
+  the latest Yappa backend for this.
+- Flipping between calendar months now slides smoothly, and the channel list
+  and calendar take up less space.
 - Servers can now have a shared Files area, like a server file browser.
   The server owner turns it on under Server Settings, Storage, and chooses
   who can see it, who can upload, and how much space it may use. Files then

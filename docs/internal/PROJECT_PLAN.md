@@ -2339,6 +2339,42 @@ First slice implemented on 2026-12-09 (backend schema 7, client UI):
   and the editor). It has not been run in a real client against a real server
   and is not deployed to Unraid.
 
+Second slice, 2026-12-09 (backend schema 11, client UI):
+
+- Events have a colour from a preset palette (stored as `#rrggbb`, empty for
+  the default accent). All-day events are filled with it in the month grid,
+  timed events get a coloured stripe, and the day panel cards carry a colour
+  bar.
+- Details support bold, italics and links through a small markup kept as plain
+  text (`**bold**`, `*italic*`, `[text](https://…)`, bare links). The editor
+  has Bold, Italic and Add link buttons and a live preview. Parsing and
+  rendering live in `client/lib/features/calendar/calendar_rich_text.dart`;
+  only http, https and mailto links open.
+- Events carry up to 10 files or pictures. `POST /api/calendar/attachments`
+  (edit access) stores a pending upload in `calendar_attachments`; saving an
+  event with `attachmentIds` links them in order and deletes ones taken off.
+  Leaving `attachmentIds` out keeps the current files. Events are serialized
+  with `color` and `attachments` (each with a signed
+  `/api/calendar/attachments/:id/content` link). Pending uploads are swept
+  after 24 hours. These are plaintext files, separate from the chat
+  `attachments` table because that table requires a channel; see the security
+  plan.
+- Month changes slide the grid sideways (forwards from the right, backwards
+  from the left) with a cross-fade, the loading bar no longer shifts the grid,
+  and the neighbouring months are prefetched and cached so flipping does not
+  flash an empty grid.
+- Density pass: calendar header, grid padding, cells and the day panel are
+  tighter, and the header plus its divider are 58 px so the divider lines up
+  with the member list heading. Channel sidebar rows, category headings and
+  voice deck member rows are about a third shorter with smaller corner radii.
+- Verified by `server/test/calendar_integration.js` (schema 10→11 migration,
+  colour validation, upload authorization and type limits, pending-upload
+  ownership, signed downloads and their revocation when the calendar is hidden,
+  file deletion on edit and delete) and `client/test/calendar_test.dart`
+  (markup parser and link safety, colour/attachment models, editor formatting,
+  link dialog, attachments, month slide, header alignment). Not yet run in a
+  real client against a real server, and schema 11 is not deployed to Unraid.
+
 Not in this slice: recurrence, RSVP and attendance, reminders and
 notifications, agenda/day/week views, links to channels or voice decks,
 search, per-event ownership rules, audit history, import/export, and any
@@ -2486,7 +2522,7 @@ Added 2026-12-09, not yet deployed to Unraid.
 
 ## Shared Server Files
 
-Added 2026-12-09 (backend schema 11, `server/src/file-library.js`): a
+Added 2026-12-09 (backend schema 12, `server/src/file-library.js`): a
 TeamSpeak-style file area per server, separate from chat attachments.
 
 - Off by default. The owner switches it on in Server Settings, Storage
@@ -2521,7 +2557,7 @@ TeamSpeak-style file area per server, separate from chat attachments.
   `attachment`/`application/octet-stream`), `PATCH|DELETE
   /api/files/items/:id`. Realtime: content-free `files:changed` (to viewers
   for content, to everyone for settings), like `calendar:changed`.
-- Verified by `server/test/file_library_integration.js` (schema 10 to 11
+- Verified by `server/test/file_library_integration.js` (schema 11 to 12
   migration, permissions, roles, ownership, duplicate names, folder moves,
   quotas, downloads, recursive delete and content cleanup) and
   `client/test/file_library_test.dart`. Not yet tried in a real client

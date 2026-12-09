@@ -153,11 +153,109 @@ class CalendarClock {
   }
 }
 
+/// A file or picture attached to a calendar event.
+class CalendarAttachment {
+  final String id;
+  final String kind;
+  final String name;
+  final String mimeType;
+  final int sizeBytes;
+
+  /// A short-lived signed link to the file, made absolute by the API client.
+  final String url;
+
+  const CalendarAttachment({
+    required this.id,
+    required this.kind,
+    required this.name,
+    required this.mimeType,
+    required this.sizeBytes,
+    required this.url,
+  });
+
+  factory CalendarAttachment.fromJson(Map<String, dynamic> json) {
+    final size = json['sizeBytes'];
+    return CalendarAttachment(
+      id: (json['id'] ?? '').toString(),
+      kind: (json['kind'] ?? 'file').toString(),
+      name: (json['name'] ?? 'file').toString(),
+      mimeType: (json['mimeType'] ?? 'application/octet-stream').toString(),
+      sizeBytes: size is num ? size.toInt() : 0,
+      url: (json['url'] ?? '').toString(),
+    );
+  }
+
+  bool get isImage => kind == 'image' || mimeType.startsWith('image/');
+
+  /// The same attachment with a server-relative [url] made absolute.
+  CalendarAttachment resolvedAgainst(String baseUrl) {
+    final raw = url.trim();
+    if (raw.isEmpty ||
+        raw.startsWith('http://') ||
+        raw.startsWith('https://')) {
+      return this;
+    }
+    final base = baseUrl.replaceFirst(RegExp(r'/*$'), '');
+    return CalendarAttachment(
+      id: id,
+      kind: kind,
+      name: name,
+      mimeType: mimeType,
+      sizeBytes: sizeBytes,
+      url: '$base${raw.startsWith('/') ? raw : '/$raw'}',
+    );
+  }
+
+  /// For example `2.4 MB`.
+  String get sizeLabel {
+    if (sizeBytes < 1024) return '$sizeBytes B';
+    if (sizeBytes < 1024 * 1024) {
+      return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+
+/// The colours an event can have. An empty value is the default accent.
+class CalendarEventColor {
+  final String label;
+  final String hex;
+
+  const CalendarEventColor(this.label, this.hex);
+
+  static const presets = <CalendarEventColor>[
+    CalendarEventColor('Default', ''),
+    CalendarEventColor('Orange', '#f97316'),
+    CalendarEventColor('Yellow', '#eab308'),
+    CalendarEventColor('Green', '#22c55e'),
+    CalendarEventColor('Teal', '#14b8a6'),
+    CalendarEventColor('Blue', '#3b82f6'),
+    CalendarEventColor('Indigo', '#6366f1'),
+    CalendarEventColor('Purple', '#a855f7'),
+    CalendarEventColor('Pink', '#ec4899'),
+    CalendarEventColor('Gray', '#64748b'),
+  ];
+
+  /// The ARGB value of a `#rrggbb` colour, or null for the default.
+  static int? argbOf(String hex) {
+    final match = RegExp(r'^#([0-9a-fA-F]{6})$').firstMatch(hex.trim());
+    if (match == null) return null;
+    return 0xFF000000 | int.parse(match.group(1)!, radix: 16);
+  }
+}
+
 class CalendarEvent {
   final String id;
   final String title;
+
+  /// Details, written in the small formatting language described in
+  /// `calendar_rich_text.dart` (bold, italics and links).
   final String description;
   final String location;
+
+  /// `#rrggbb`, or empty for the default colour.
+  final String color;
+  final List<CalendarAttachment> attachments;
   final bool allDay;
 
   /// The exact instants of a timed event. Null for all-day events.
@@ -179,6 +277,8 @@ class CalendarEvent {
     required this.title,
     required this.description,
     required this.location,
+    this.color = '',
+    this.attachments = const <CalendarAttachment>[],
     required this.allDay,
     required this.startsAt,
     required this.endsAt,
@@ -203,11 +303,24 @@ class CalendarEvent {
       throw const FormatException('Invalid calendar event time.');
     }
     final createdBy = json['createdBy'];
+    final color = (json['color'] ?? '').toString();
+    final attachments = json['attachments'];
     return CalendarEvent(
       id: (json['id'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       location: (json['location'] ?? '').toString(),
+      color: CalendarEventColor.argbOf(color) == null ? '' : color.toLowerCase(),
+      attachments: attachments is List
+          ? attachments
+                .whereType<Map>()
+                .map(
+                  (item) => CalendarAttachment.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .toList(growable: false)
+          : const <CalendarAttachment>[],
       allDay: allDay,
       startsAt: allDay
           ? null
@@ -224,6 +337,26 @@ class CalendarEvent {
           : null,
     );
   }
+
+  /// The same event with its attachment links made absolute.
+  CalendarEvent resolvedAgainst(String baseUrl) => CalendarEvent(
+    id: id,
+    title: title,
+    description: description,
+    location: location,
+    color: color,
+    attachments: attachments
+        .map((attachment) => attachment.resolvedAgainst(baseUrl))
+        .toList(growable: false),
+    allDay: allDay,
+    startsAt: startsAt,
+    endsAt: endsAt,
+    startDay: startDay,
+    endDay: endDay,
+    startClock: startClock,
+    endClock: endClock,
+    createdByName: createdByName,
+  );
 
   bool occursOn(CalendarDay day) =>
       startDay.compareTo(day) <= 0 && endDay.compareTo(day) >= 0;

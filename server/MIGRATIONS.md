@@ -188,7 +188,14 @@ message stay `legacy`/`0`. Schema 9 (channel categories) was developed in
 parallel and landed after schema 10; its migration runs by structure, so
 databases upgraded straight to 10 still get categories.
 
-Schema 11 adds the shared server files tables: `file_library_settings` (one
+Schema 11 adds `calendar_events.color` (`TEXT NOT NULL DEFAULT ''`) and the
+`calendar_attachments` table (event files; a row with no event is a pending
+upload). Existing events keep their content and get the default colour. Both
+are applied by structure (`CREATE TABLE IF NOT EXISTS` and a column check), so
+a database that reached a later number on a parallel branch still gets them.
+The calendar integration test rebuilds a schema-10 database and confirms the
+migration. Not deployed to Unraid as of 2026-12-09.
+Schema 12 adds the shared server files tables: `file_library_settings` (one
 row: enabled flag, view and upload roles, total and per-file limits, off by
 default), `file_library_folders` and `file_library_files` (display name,
 random stored name, size, MIME type, SHA-256, uploader). All are created with

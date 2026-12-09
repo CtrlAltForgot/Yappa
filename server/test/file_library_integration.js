@@ -20,23 +20,23 @@ const password = 'strong-passphrase';
 
 // A database from before shared files gains the tables, keeps its rows, and
 // starts with shared files switched off.
-function checkMigrationFromSchema10() {
-  const migrationPath = path.join(testDir, 'schema10.db');
-  const defaults = { serverName: 'Migration test', serverDescription: 'Schema 10' };
+function checkMigrationFromSchema11() {
+  const migrationPath = path.join(testDir, 'schema11.db');
+  const defaults = { serverName: 'Migration test', serverDescription: 'Schema 11' };
   let db = createDb(migrationPath, defaults);
   db.exec(`
     DROP TABLE file_library_files;
     DROP TABLE file_library_folders;
     DROP TABLE file_library_settings;
     DELETE FROM server_app_placements WHERE app_id = 'files';
-    DELETE FROM schema_migrations WHERE version >= 11;
+    DELETE FROM schema_migrations WHERE version >= 12;
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
-    VALUES (10, '2026-12-09T00:00:00.000Z');
+    VALUES (11, '2026-12-09T00:00:00.000Z');
   `);
   db.close();
   db = createDb(migrationPath, defaults);
   try {
-    assert.ok(CURRENT_SCHEMA_VERSION >= 11);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 12);
     assert.equal(
       db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get().value,
       CURRENT_SCHEMA_VERSION,
@@ -233,7 +233,7 @@ async function download(who, id) {
 
 async function run() {
   checkNames();
-  checkMigrationFromSchema10();
+  checkMigrationFromSchema11();
   await waitForServer();
 
   const owner = identity('fileowner');

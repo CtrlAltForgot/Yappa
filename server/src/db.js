@@ -10,7 +10,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 11;
+const CURRENT_SCHEMA_VERSION = 12;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -385,7 +385,7 @@ function createBaseTables(db) {
   // Schema 9: channel categories and app placement in the channel sidebar.
   createChannelLayoutTables(db);
 
-  // Schema 11: shared server files (the file area switched on in Storage).
+  // Schema 12: shared server files (the file area switched on in Storage).
   createFileLibraryTables(db);
 }
 
