@@ -52,6 +52,25 @@ native two-client, inspection, vector, and independent-review gates below pass.
   10 moved existing voice channels (which never held messages) to `e2ee`/`1`
   and new voice channels are created there, so voice chat has no plaintext
   path. Its readers are the same server members as any other encrypted feed.
+- Per-channel enhanced encryption (schema 17, 2026-12-09). The owner can
+  switch it on for any `e2ee` channel; it is off by default and a `legacy`
+  channel cannot claim it. It adds two rules and removes none. In a voice
+  channel the room takes a new epoch, and therefore a new random key,
+  whenever a device joins, so a device never receives a key that protected
+  media sent before it was present (an ordinary room rotates only on removal
+  or leader change). The leader's client enforces this as well: it does not
+  seal an existing key for a device that arrived after the key was made, so
+  a server that skips the rotation leaves the newcomer without a key rather
+  than with the old one. In the channel's text feed, device-to-device history
+  recovery is refused by the server, withdrawn if already queued, and not
+  offered by the client, so earlier messages stay on the devices that
+  received them. The flag itself is plaintext server metadata that only the
+  owner can change; changing it during a call forces an immediate rotation.
+  Boundary: a server that lies to the leader about the flag gets ordinary
+  behaviour, so this protects against late joiners, new or stolen sign-ins
+  and later compromise, not against an actively malicious server. Covered by
+  `server/test/enhanced_encryption_integration.js` and client coordinator,
+  model and sidebar tests; not yet exercised with two real clients.
 - Legacy attachments remain plaintext at rest behind authenticated,
   short-lived, account-bound HMAC download grants. Version `1` encrypted
   attachments are secretstream ciphertext whose key and display metadata live
@@ -1092,7 +1111,7 @@ migration designs, automated negative tests, real multi-client validation,
 production deployment verification, accurate user disclosures, and
 documentation before they can satisfy the full-public-release gate.
 
-Current text to speech state (schema 17, 2026-12-09; design in
+Current text to speech state (schema 18, 2026-12-09; design in
 `docs/internal/TTS.md`):
 
 - Plaintext exposure: voice channel chats are end-to-end encrypted, and the
@@ -1102,7 +1121,8 @@ Current text to speech state (schema 17, 2026-12-09; design in
   operator while it is spoken. It happens only when the owner has TTS on,
   the account's "Read my messages aloud" switch is on (it defaults on, and
   the TTS button beside the message box shows the state), and the device is
-  in that voice channel. The encrypted message itself is unchanged, and
+  in that voice channel, and never for a channel with enhanced encryption
+  (refused by both client and server). The encrypted message itself is unchanged, and
   messages in other channels are never sent. The text is held in memory
   until it is spoken, is never written to the database, disk or logs, and
   the worker process logs nothing. Spoken clips stay in memory for three

@@ -49,6 +49,7 @@ class MediaE2eeCoordinator {
   _onKeyUnavailable;
   final void Function(Object error) _onError;
   final void Function(MediaE2eeStatus status) _onStatusChanged;
+  final bool Function(String channelId)? _freshKeyForEveryJoin;
   final MediaKeyEnvelopeCryptor _envelopes = MediaKeyEnvelopeCryptor();
   final MediaRoomStateVerifier _roomVerifier = MediaRoomStateVerifier();
   final SodiumMediaCrypto? _native = SodiumMediaCrypto.tryLoad();
@@ -58,6 +59,10 @@ class MediaE2eeCoordinator {
   String? _deviceId;
   MediaRoomState? _roomState;
   MediaE2eeSessionKey? _sessionKey;
+
+  /// The devices that were in the room when this device, as leader, made the
+  /// current key. Null when the key came from someone else.
+  Set<String>? _keyAudience;
   Completer<MediaE2eeSessionKey>? _keyCompleter;
   Future<void> _eventQueue = Future<void>.value();
   int _outgoingSequence = 0;
@@ -81,13 +86,20 @@ class MediaE2eeCoordinator {
     onKeyUnavailable,
     required void Function(Object error) onError,
     required void Function(MediaE2eeStatus status) onStatusChanged,
+
+    /// Whether [channelId] uses enhanced encryption. There the leader never
+    /// hands a key to a device that arrived after the key was made: the
+    /// server is expected to start a new epoch for every arrival, and a
+    /// server that does not simply leaves the newcomer without a key.
+    bool Function(String channelId)? freshKeyForEveryJoin,
   }) : _deviceIdentity = deviceIdentity,
        _yuidIdentity = yuidIdentity,
        _sendEnvelope = sendEnvelope,
        _onKeyChanged = onKeyChanged,
        _onKeyUnavailable = onKeyUnavailable,
        _onError = onError,
-       _onStatusChanged = onStatusChanged;
+       _onStatusChanged = onStatusChanged,
+       _freshKeyForEveryJoin = freshKeyForEveryJoin;
 
   MediaE2eeSessionKey? get sessionKey => _sessionKey;
   MediaRoomState? get roomState => _roomState;
@@ -269,6 +281,7 @@ class MediaE2eeCoordinator {
           generation,
         ),
       );
+      _keyAudience = state.devices.map((device) => device.id).toSet();
     }
     await _stage(
       'room-key delivery',
@@ -283,8 +296,16 @@ class MediaE2eeCoordinator {
     final sessionKey = _sessionKey;
     final deviceId = _deviceId;
     if (sessionKey == null || deviceId == null) return;
+    final audience = _keyAudience;
+    final lateArrivalsExcluded =
+        audience != null &&
+        (_freshKeyForEveryJoin?.call(state.channelId) ?? false);
     final recipients = state.devices
         .where((recipient) => recipient.id != deviceId)
+        .where(
+          (recipient) =>
+              !lateArrivalsExcluded || audience.contains(recipient.id),
+        )
         .toList(growable: false);
     if (recipients.isEmpty) return;
     final senderSeed = await _yuidIdentity.privateKeySeed();
@@ -393,6 +414,7 @@ class MediaE2eeCoordinator {
   void _clearSessionKey() {
     _sessionKey?.bytes.fillRange(0, _sessionKey!.bytes.length, 0);
     _sessionKey = null;
+    _keyAudience = null;
   }
 
   void end() {

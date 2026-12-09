@@ -1,6 +1,6 @@
 'use strict';
 
-// Text to speech: schema 17, the Synopti text rules, the Piper worker
+// Text to speech: schema 18, the Synopti text rules, the Piper worker
 // protocol (against a stand-in worker, so it runs without Piper), and the
 // HTTP and realtime flow (speaking into a voice channel, voices, per-person
 // choices, catalogue downloads) with a fake speech engine.
@@ -30,18 +30,18 @@ function wav(seconds = 1, rate = 8000) {
 }
 
 function checkMigration() {
-  const dbPath = path.join(testDir, 'schema16.db');
-  const defaults = { serverName: 'TTS test', serverDescription: 'Schema 16' };
+  const dbPath = path.join(testDir, 'schema17.db');
+  const defaults = { serverName: 'TTS test', serverDescription: 'Schema 17' };
   let db = createDb(dbPath, defaults);
   db.exec(`
     DROP TABLE tts_settings; DROP TABLE tts_voices; DROP TABLE tts_user_prefs;
-    DELETE FROM schema_migrations WHERE version >= 17;
-    INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (16, '2026-12-09T00:00:00.000Z');
+    DELETE FROM schema_migrations WHERE version >= 18;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (17, '2026-12-09T00:00:00.000Z');
   `);
   db.close();
   db = createDb(dbPath, defaults);
   try {
-    assert.ok(CURRENT_SCHEMA_VERSION >= 17);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 18);
     assert.equal(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get().v, CURRENT_SCHEMA_VERSION);
     const settings = tts.readSettings(db);
     assert.equal(settings.enabled, true);
@@ -185,7 +185,9 @@ async function checkFlow() {
 
   // Who is in which voice channel, and on which sockets.
   const presence = new Map([[ownerId, { channel: 7, sockets: ['s-owner'] }], [ajaxId, { channel: 7, sockets: ['s-ajax', 's-ajax-2'] }]]);
+  let enhancedChannel = null;
   const voice = {
+    enhancedEncryption: (channelId) => channelId === enhancedChannel,
     channelForUser: (id) => presence.get(Number(id))?.channel ?? null,
     socketIdsIn: (channelId) => [...presence.values()].filter((p) => p.channel === channelId).flatMap((p) => p.sockets),
     socketIdsForUser: (id) => presence.get(Number(id))?.sockets || [],
@@ -327,6 +329,11 @@ async function checkFlow() {
     }
     assert.equal((await call('ajax', 'POST', '/api/tts/speak', {})).status, 400);
     assert.equal(io.take('tts:speak').length, 0);
+
+    // Nothing is read from a channel with enhanced encryption.
+    enhancedChannel = 7;
+    assert.deepEqual((await call('ajax', 'POST', '/api/tts/speak', { text: 'secret' })).body, { ok: true, spoken: false, reason: 'enhanced_encryption' });
+    enhancedChannel = null;
 
     // Long messages become ordered chunks; a full queue is refused.
     const long = Array.from({ length: 90 }, (_, i) => `word${i}`).join(' ');

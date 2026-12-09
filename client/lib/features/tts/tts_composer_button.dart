@@ -14,10 +14,15 @@ class TtsComposerButton extends StatelessWidget {
   /// The voice channel whose chat this message box belongs to.
   final String channelId;
 
+  /// The channel uses enhanced encryption, so its messages are never sent
+  /// to the server to be read aloud.
+  final bool enhancedEncryption;
+
   const TtsComposerButton({
     super.key,
     required this.tts,
     required this.channelId,
+    this.enhancedEncryption = false,
   });
 
   @override
@@ -27,10 +32,14 @@ class TtsComposerButton extends StatelessWidget {
       builder: (context, _) {
         final info = tts.info;
         if (!info.enabled) return const SizedBox.shrink();
-        final speaking = tts.willSpeakIn(channelId);
+        final speaking = !enhancedEncryption && tts.willSpeakIn(channelId);
         final notice = tts.notice;
         final String tooltip;
-        if (notice != null) {
+        if (enhancedEncryption) {
+          tooltip =
+              'TTS is off here: this channel uses enhanced encryption, so '
+              'messages are not sent to the server to be read aloud';
+        } else if (notice != null) {
           tooltip = notice;
         } else if (!info.ready) {
           tooltip = 'TTS is not ready on this server yet';
@@ -71,7 +80,7 @@ class TtsComposerButton extends StatelessWidget {
                   ),
                 ),
                 child: Icon(
-                  info.speak && !info.muted
+                  info.speak && !info.muted && !enhancedEncryption
                       ? Icons.record_voice_over_rounded
                       : Icons.voice_over_off_rounded,
                   size: 20,

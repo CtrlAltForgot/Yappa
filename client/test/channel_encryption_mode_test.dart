@@ -48,4 +48,25 @@ void main() {
     );
     expect(malformedLegacy.allowsPlaintextMessaging, false);
   });
+
+  test('enhanced encryption is off unless the server says otherwise', () {
+    final plain = ChatChannel.fromJson(
+      _channelJson(encryptionMode: 'e2ee', encryptionVersion: 1),
+    );
+    expect(plain.enhancedEncryption, false);
+
+    final enhanced = ChatChannel.fromJson({
+      ..._channelJson(encryptionMode: 'e2ee', encryptionVersion: 1),
+      'enhancedEncryption': true,
+    });
+    expect(enhanced.enhancedEncryption, true);
+    expect(ChatChannel.fromJson(enhanced.toJson()).enhancedEncryption, true);
+    expect(enhanced.withPlacement(position: 4).enhancedEncryption, true);
+
+    final malformed = ChatChannel.fromJson({
+      ..._channelJson(encryptionMode: 'e2ee', encryptionVersion: 1),
+      'enhancedEncryption': 'true',
+    });
+    expect(malformed.enhancedEncryption, false);
+  });
 }

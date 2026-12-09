@@ -1,7 +1,7 @@
 # Text to Speech
 
 Reads what people type in a voice channel's chat out loud to everyone in
-that call. Added 2026-12-09 in backend schema 17 for a group that used the
+that call. Added 2026-12-09 in backend schema 18 for a group that used the
 Synopti Discord bot's TTS every day because one member has no microphone.
 Summary and status live in [PROJECT_PLAN.md](PROJECT_PLAN.md#text-to-speech);
 security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
@@ -23,8 +23,9 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    chat. Voice channel chats are end-to-end encrypted, so the server cannot
    read them; the sender's client makes a second, explicit request,
    `POST /api/tts/speak {text, channelId, hasImage}`, but only when TTS is on
-   for the server, "Read my messages aloud" is on for the account, and the
-   device is in that voice channel.
+   for the server, "Read my messages aloud" is on for the account, the
+   device is in that voice channel, and the channel does not use enhanced
+   encryption (those channels are never read aloud; the server refuses too).
 2. The backend checks the same things again (settings, the owner's
    not-read list, the account's own switch, and that one of the account's
    sockets is in that voice channel), turns the text into speech text
@@ -116,7 +117,7 @@ Environment overrides (none are needed normally): `YAPPA_TTS_PYTHON`,
 
 ## Verification
 
-- `server/test/tts_integration.js`: schema 16 to 17, the text rules, the
+- `server/test/tts_integration.js`: schema 17 to 18, the text rules, the
   worker protocol against a stand-in worker (split replies, refusals, a
   crash and restart, missing Python), MP3 fallback, and the whole HTTP and
   realtime flow with a fake engine and a fake catalogue.

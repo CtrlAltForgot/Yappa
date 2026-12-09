@@ -1,6 +1,6 @@
 'use strict';
 
-// Text to speech for voice channels (schema 17).
+// Text to speech for voice channels (schema 18).
 //
 // A member in a voice channel sends the text of a chat message here; the
 // backend turns it into speech with Piper and tells every device in that
@@ -435,6 +435,9 @@ class TtsRuntime {
     if (body?.channelId != null && Number(body.channelId) !== channelId) {
       return { spoken: false, reason: 'not_in_voice' };
     }
+    // A channel with enhanced encryption keeps its text on its members'
+    // devices, so nothing typed there is sent to be read aloud.
+    if (this.voice.enhancedEncryption?.(channelId)) return { spoken: false, reason: 'enhanced_encryption' };
     if (typeof body?.text !== 'string' || body.text.length > 8000) {
       throw ttsError(400, 'tts_invalid_text', 'That message could not be read.');
     }

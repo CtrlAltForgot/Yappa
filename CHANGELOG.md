@@ -6,7 +6,7 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
-- Text to speech for voice channels (backend schema 17). Messages typed in
+- Text to speech for voice channels (backend schema 18). Messages typed in
   a voice channel's chat by someone in that call are read aloud to everyone
   in it, using Piper on the server with one built-in English voice. Reading
   rules are ported from the Synopti bot: links, commands and code are not
@@ -21,6 +21,11 @@ a complete semantic-versioning policy.
   gains Piper; Server Updates rebuilds it. Read-aloud text is sent to the
   server by the sender's client, outside the encrypted chat (see
   SECURITY_PLAN.md).
+- Pictures that failed to load while a server was unreachable (server icon,
+  banner, avatars, chat pictures, calendar pictures, DJ covers) are fetched
+  again when the realtime connection returns, and retry on their own a few
+  times with growing waits. Before, the failed load was kept until the
+  widget was rebuilt, for example by going to Home and back.
 - Right-clicking a picture or file in chat now offers Edit and Delete next to
   Download File, for your own messages and wherever your role allows it.
   Before, the picture's own menu only had Download.
@@ -53,6 +58,12 @@ a complete semantic-versioning policy.
   people already in the deck; the other settings apply the next time the
   camera, screen share or call starts. Shared screen audio follows the
   deck's audio settings too.
+- Enhanced encryption per channel (needs the server update, schema 17).
+  Server owners can switch it on under Edit Channel for any encrypted
+  channel. A voice channel then switches to a new key every time someone
+  joins, so nobody can decode what was said before they arrived. A text
+  channel or voice side chat never copies its earlier messages to another
+  device. Enhanced channels show a small shield in the channel list.
 - Linux: Yappa comes back the way you left it. It remembers its window size
   and whether it was maximized (and its position on X11; Wayland desktops
   place windows themselves), and after an update restart it stays minimized

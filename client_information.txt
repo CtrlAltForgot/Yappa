@@ -21,7 +21,13 @@ independent review justify that claim.
   server needs the latest Yappa backend for this. Because voice chat is
   encrypted, a message that is read aloud is also sent to your server so it
   can make the audio; switch "Read my messages aloud" off if you do not
-  want that.
+  want that. Channels with enhanced encryption are never read aloud.
+
+- Pictures come back by themselves after connection trouble. If your
+  internet dropped or the server restarted for an update, the server icon,
+  banner, avatars, chat pictures and DJ covers could stay blank until you
+  went to Home and back. Yappa now loads them again as soon as it
+  reconnects.
 
 - Server Admin now looks and works like App Settings: the same sidebar with
   a short hint under each page, grouped into Server (Branding, Storage,
@@ -34,6 +40,18 @@ independent review justify that claim.
   quality voice (96 kbps, up from 48) with no added delay, and no longer
   drops the start of a word after a pause. Your server needs the latest
   Yappa backend for the settings to save.
+
+- Enhanced encryption for the channels that need it: server owners can right
+  click a channel, choose Edit Channel and switch on Enhanced encryption.
+  Calls and new text channels were already encrypted so that only the people
+  in them hold the keys; this adds stricter rules on top. In a voice channel
+  the call switches to a new key every time someone joins, so a person who
+  arrives late can never decode what was said before (you may hear a
+  split-second blip when someone joins). In a text channel or a voice
+  channel's side chat, earlier messages are never copied to another device,
+  so a new or stolen sign-in starts with an empty channel, and so do your
+  own new devices. Channels with it on show a small shield. Your server
+  owner needs to update the server first.
 
 - New app icon: a black circle with a server, a person and the "YAPPA"
   wordmark. It

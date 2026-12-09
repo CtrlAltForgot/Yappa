@@ -44,6 +44,7 @@ import '../models/server_permissions.dart';
 import '../models/voice_models.dart';
 import '../features/chat/history_recovery_notice.dart';
 import '../features/chat/slash_commands.dart';
+import '../shared/network_asset_scope.dart';
 
 class AppState extends ChangeNotifier {
   static const _serversKey = 'yappa_servers';
@@ -275,6 +276,8 @@ class AppState extends ChangeNotifier {
         }
         notifyListeners();
       },
+      freshKeyForEveryJoin: (channelId) =>
+          _channelById(channelId)?.enhancedEncryption ?? false,
     );
     _voiceTransport.onRemoteDecryptionFailure = _handleRemoteDecryptionFailure;
   }
@@ -2221,7 +2224,7 @@ class AppState extends ChangeNotifier {
     String text, {
     bool hasImage = false,
   }) {
-    if (channel.type != ChannelType.voice) return;
+    if (channel.type != ChannelType.voice || channel.enhancedEncryption) return;
     unawaited(tts.speak(text, channelId: channel.id, hasImage: hasImage));
   }
 
@@ -2638,6 +2641,7 @@ class AppState extends ChangeNotifier {
     required String channelId,
     required String name,
     String? glyph,
+    bool? enhancedEncryption,
     VoiceChannelSettings? voiceSettings,
   }) async {
     final server = _serverById(selectedServerId);
@@ -2660,9 +2664,16 @@ class AppState extends ChangeNotifier {
         channelId: channelId,
         name: name,
         glyph: glyph,
+        enhancedEncryption: enhancedEncryption,
         voiceSettings: voiceSettings,
       );
 
+      if (enhancedEncryption != null &&
+          result.channel.enhancedEncryption != enhancedEncryption) {
+        throw ApiException(
+          'This server needs updating before it can change enhanced encryption.',
+        );
+      }
       _replaceChannelsForServer(server.id, result.channels);
       _lastError = null;
       notifyListeners();
@@ -3922,8 +3933,12 @@ class AppState extends ChangeNotifier {
   MlsChannelStartup? encryptedChannelStartup(String channelId) =>
       _mlsStartupByChannelId[channelId];
 
+  /// Null in a channel with enhanced encryption: its history stays on the
+  /// devices that received it, so there is nothing to offer or accept.
   HistoryRecoveryUiState? encryptedHistoryRecoveryState(String channelId) =>
-      _historyRecoveryByChannelId[channelId]?.state;
+      _channelById(channelId)?.enhancedEncryption ?? false
+      ? null
+      : _historyRecoveryByChannelId[channelId]?.state;
 
   Future<void> performEncryptedHistoryRecoveryAction(
     String channelId,
@@ -3933,6 +3948,12 @@ class AppState extends ChangeNotifier {
     final runtime = _mlsChannelsByChannelId[channelId];
     if (controller == null || runtime == null) {
       throw StateError('Encrypted-history recovery is not ready.');
+    }
+    if (_channelById(channelId)?.enhancedEncryption ?? false) {
+      _lastError =
+          'This channel uses enhanced encryption, so its history stays on the devices that received it.';
+      notifyListeners();
+      throw StateError('History transfer is off for this channel.');
     }
     try {
       final operation = controller.perform(destinationDeviceId);
@@ -4215,6 +4236,8 @@ class AppState extends ChangeNotifier {
         );
       },
       onConnected: () {
+        // Pictures that failed while the server was unreachable try again.
+        NetworkAssetRetry.connectionRestored();
         if (_activeServerId != serverId) return;
         _unreachableServerId = null;
         _lastError = null;
