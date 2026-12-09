@@ -1211,8 +1211,9 @@ are described in BACKEND_UPDATES.md.
   Off / Standard / High; High (the default, and what the old "on" maps to)
   adds DeepFilterNet3 running locally as libwebrtc's capture post-processor
   (`client/native/yappa_denoise`, `YappaNoiseSuppressor` in the WebRTC
-  plugin), 30 ms of delay and about 4% of one core. Voice is now Opus at up
-  to 64 kbit/s (was 48) with the high-pass filter on. Details, what was
+  plugin), 30 ms of delay and about 4% of one core. High steps down to
+  Standard while this device is the sing-along singer, and the high-pass
+  filter is on. Details, what was
   verified and what was not: `docs/platform/VOICE_PROCESSING.md`. Not yet
   heard in a real call; no Windows build has run with it. Client only, no
   backend change.

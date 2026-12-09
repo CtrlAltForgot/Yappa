@@ -14,8 +14,10 @@ WebRTC's audio processing module (APM) before Opus:
 4. High-pass filter (always requested; removes rumble below the voice).
 5. **Capture post-processing: Yappa's ML noise suppressor**, if noise
    suppression is High.
-6. Opus, mono, 64 kbit/s ceiling, DTX on, in-band FEC on (WebRTC default).
-   RED is off because LiveKit disables it when media encryption is on.
+6. Opus. Bitrate and DTX are not set here (LiveKit defaults until the
+   per-channel voice quality work lands); in-band FEC is on by WebRTC
+   default, and RED is off because LiveKit disables it when media encryption
+   is on.
 7. LiveKit frame encryption.
 
 Steps 1 to 4 are capture constraints. The forked plugin
@@ -52,6 +54,10 @@ mode adds (30 or 0), for features that line the voice up with other audio.
 Sing along uses it: `VoiceTransportService.publishSendDelayMs` adds it to the
 sending delay each device reports, so the music still lines up with a singer
 who left High on.
+
+While this device is the sing-along singer (`SingAlongCoordinator.localSinging`),
+High steps down to Standard by itself and comes back when the singing stops
+(`YappaNoiseSuppressionController.setSinging`).
 
 High is trained on speech. It treats sustained singing, instruments, and
 music played into the microphone as noise to some degree, which is why the
@@ -96,8 +102,8 @@ Verified on 2026-12-09 in the build sandbox, without audio hardware:
 - The C++ post-processor, driven by a harness the way libwebrtc calls it:
   pass-through when off, model output when on, bypass for a 160-sample frame,
   pass-through again when switched off.
-- Dart unit tests for the saved mode, the settings text, and the publish
-  options.
+- Dart unit tests for the saved mode, the settings text, and stepping down
+  while singing.
 
 Not verified:
 

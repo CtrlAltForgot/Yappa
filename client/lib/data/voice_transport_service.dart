@@ -444,15 +444,6 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     if (delay != null) _singSendDelays[_participantUserId(participant)] = delay;
   }
 
-  /// How the microphone is encoded: mono Opus at 64 kbit/s, where speech is
-  /// transparent, with silence not transmitted (DTX). Opus in-band error
-  /// correction is on by default in WebRTC; RED is unavailable with media
-  /// encryption.
-  static const voiceAudioPublishOptions = livekit.AudioPublishOptions(
-    encoding: livekit.AudioEncoding(maxBitrate: 64000),
-    dtx: true,
-  );
-
   livekit.AudioCaptureOptions _audioCaptureOptions() {
     final preferredInputDeviceId = YappaAudioPreferences.preferredInputDeviceId;
 
@@ -565,7 +556,6 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
         adaptiveStream: true,
         dynacast: true,
         defaultAudioCaptureOptions: _audioCaptureOptions(),
-        defaultAudioPublishOptions: voiceAudioPublishOptions,
         encryption: livekit.E2EEOptions(keyProvider: e2eeKeyProvider),
       ),
     );

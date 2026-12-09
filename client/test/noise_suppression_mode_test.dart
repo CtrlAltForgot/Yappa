@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/yappa_noise_suppression.dart';
 import 'package:yappa/data/audio_preferences.dart';
-import 'package:yappa/data/voice_transport_service.dart';
+import 'package:yappa/data/noise_suppression_controller.dart';
 import 'package:yappa/features/settings/yappa_settings_dialog.dart';
 
 void main() {
@@ -95,9 +95,27 @@ void main() {
     );
   });
 
-  test('voice is published at 64 kbit/s with silence suppression', () {
-    const options = VoiceTransportService.voiceAudioPublishOptions;
-    expect(options.encoding?.maxBitrate, 64000);
-    expect(options.dtx, isTrue);
+  test('High steps down while this person sings along', () {
+    expect(
+      YappaNoiseSuppressionController.wantsModel(
+        mode: YappaNoiseSuppressionMode.high,
+        singing: false,
+      ),
+      isTrue,
+    );
+    expect(
+      YappaNoiseSuppressionController.wantsModel(
+        mode: YappaNoiseSuppressionMode.high,
+        singing: true,
+      ),
+      isFalse,
+    );
+    expect(
+      YappaNoiseSuppressionController.wantsModel(
+        mode: YappaNoiseSuppressionMode.standard,
+        singing: false,
+      ),
+      isFalse,
+    );
   });
 }

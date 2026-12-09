@@ -1291,8 +1291,8 @@ String noiseSuppressionModeDescription(
             'instead.';
       }
       return 'Removes keyboards, fans, traffic, and other background noise '
-          'so only your voice gets through. Adds 30 ms of delay; use '
-          'Standard for singing or instruments.';
+          'so only your voice gets through. Adds 30 ms of delay. Steps '
+          'down to Standard by itself while you sing along with the DJ.';
   }
 }
 

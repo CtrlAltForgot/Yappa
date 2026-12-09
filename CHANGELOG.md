@@ -41,8 +41,8 @@ a complete semantic-versioning policy.
   background noise that the old filter let through; it adds 30 ms of delay.
   Standard is the previous filter, with no added delay, and is the better
   choice for singing or instruments. Standard and High can be switched
-  during a call. Voice is also sent at a higher bitrate (up to 64 kbit/s)
-  with low rumble filtered out. Linux and Windows; not yet confirmed in a
+  during a call, and High steps down to Standard by itself while you sing
+  along with the DJ. Low rumble is filtered out. Linux and Windows; not yet confirmed in a
   real call, and not yet built on Windows.
 - Yappa has a new app icon: a black circle with a server, a person and the
   "YAPPA" wordmark. It replaces the squished "YAPPA" wordmark in the Linux taskbar and

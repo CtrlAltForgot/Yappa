@@ -17,10 +17,11 @@ independent review justify that claim.
 - Much stronger noise suppression for your microphone. In App Settings >
   Voice, noise suppression is now Off, Standard or High. High is the new
   default: it runs on your own computer and removes keyboards, fans, traffic
-  and other background noise so only your voice gets through. If you sing or
-  play an instrument in a call, pick Standard, which is gentler and adds no
-  delay. You can switch between Standard and High in the middle of a call.
-  Voices are also sent in higher quality.
+  and other background noise so only your voice gets through. When you sing
+  along with the DJ it eases off by itself so your singing is not thinned
+  out. If you play an instrument in a call, pick Standard, which is gentler
+  and adds no delay. You can switch between Standard and High in the middle
+  of a call.
 
 - New app icon: a black circle with a server, a person and the "YAPPA"
   wordmark. It

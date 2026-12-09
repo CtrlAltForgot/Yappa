@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/yappa_noise_suppression.dart';
 
@@ -24,14 +26,32 @@ class YappaNoiseSuppressionController {
       (defaultTargetPlatform == TargetPlatform.linux ||
           defaultTargetPlatform == TargetPlatform.windows);
 
+  static bool _singing = false;
+
+  /// Whether the ML stage should run: High is chosen and this person is not
+  /// singing along with the DJ. The model is trained on speech and thins out
+  /// held notes, so High steps down to Standard for as long as they sing.
+  static bool wantsModel({
+    required YappaNoiseSuppressionMode mode,
+    required bool singing,
+  }) => mode == YappaNoiseSuppressionMode.high && !singing;
+
+  /// Sing along reports when this device becomes or stops being the singer.
+  static void setSinging(bool singing) {
+    if (_singing == singing) return;
+    _singing = singing;
+    unawaited(apply());
+  }
+
   /// Switches the ML stage to match the saved mode.
   static Future<YappaNoiseSuppressionStatus> apply() async {
     if (!_supported) return status.value;
     await YappaAudioPreferences.load();
     status.value = await YappaNoiseSuppression.configure(
-      enabled:
-          YappaAudioPreferences.noiseSuppressionMode ==
-          YappaNoiseSuppressionMode.high,
+      enabled: wantsModel(
+        mode: YappaAudioPreferences.noiseSuppressionMode,
+        singing: _singing,
+      ),
     );
     return status.value;
   }
