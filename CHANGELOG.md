@@ -11,6 +11,8 @@ a complete semantic-versioning policy.
   the song file endpoint refused relative paths, so every download failed.
   The app now also shows the real reason when a download or the audio player
   fails, and a stuck player no longer freezes playback.
+- DJ: a Play button appears when the room is stopped with songs waiting
+  (`POST /api/dj/start`, anyone who can queue).
 - DJ: owners get play/pause, next and back (restarts the song, or goes to the
   one before) and can click or drag the progress bar to seek.
 - DJ: Spotify songs that the strict Synopti rules can't confirm now fall back

@@ -833,6 +833,17 @@ class DjRuntime {
     this.retryTimer.unref?.();
   }
 
+  // Play button: starts the queue (or autoplay) when the room is idle.
+  start() {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    if (!this.settings().enabled) throw djError(409, 'dj_disabled', 'The DJ is turned off.');
+    if (this.current) return this.current.pausedAt != null ? this.setPaused(false) : Promise.resolve();
+    // With nobody listening yet, the next dj:listen starts it.
+    if (this.listeners.size === 0) return Promise.resolve();
+    return this.enqueueWork(() => this.advance(null));
+  }
+
   kick() {
     if (this.status === 'idle' && this.listeners.size > 0) this.enqueueWork(() => this.advance(null));
   }
@@ -1189,6 +1200,10 @@ function registerDjRoutes({
 
   app.post('/api/dj/skip', authRequired, requireAccess('view'), contentRateLimit, handle(async (req) => {
     await runtime.skip(req.auth.user);
+  }));
+
+  app.post('/api/dj/start', authRequired, requireAccess('queue'), contentRateLimit, handle(async () => {
+    await runtime.start();
   }));
 
   app.post('/api/dj/pause', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
