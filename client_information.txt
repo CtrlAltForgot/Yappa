@@ -73,6 +73,16 @@ independent review justify that claim.
 - Fixed calls breaking with "Encryption failed" after someone left or
   rejoined a voice deck. The person left behind could no longer hear anyone,
   be heard, or share their screen until they rejoined themselves.
+- The call screen is new. Everyone in a voice deck gets an equal tile that
+  fills the space, with their name in the corner and a green ring while they
+  talk. When someone shares their screen, or you click a person, they fill
+  the view and everyone else moves to a strip underneath; click them again
+  to go back.
+- Microphone sensitivity now has Automatic and Manual. Automatic follows the
+  background noise in your room and only sends your voice; Manual lets you
+  set the level yourself. The meter shows what your microphone is really
+  picking up, with a marker where your voice starts being sent, and says
+  Talking or Quiet as you test it. Automatic is the default.
 - If call encryption does fail, the badge now offers Rejoin and shows the
   reason when you hover over it.
 - Leaving a voice deck while sharing your screen now removes you from the

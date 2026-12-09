@@ -20,6 +20,10 @@ a complete semantic-versioning policy.
 - Leaving a voice deck notifies the server alongside local media teardown,
   and the server clears camera, screen share and speaking flags on leave.
 - Media key slots now wrap inside the native 16-slot key ring.
+- Redesigned call view: an even grid of participant tiles, with a spotlight
+  plus strip when someone shares a screen or is clicked.
+- Microphone voice gate with automatic (noise-following) and manual
+  sensitivity, an unprocessed level meter, and a longer release.
 - Slash command helper above the message box: lists available commands, shows
   the command's syntax with the current part highlighted, and completes
   commands, amounts and `@name` with Tab or Enter.

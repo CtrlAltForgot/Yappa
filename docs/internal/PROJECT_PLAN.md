@@ -1083,6 +1083,19 @@ rollback, already-current); it has not yet been run on the Unraid host.
   the server concurrently with media teardown, native teardown steps have
   timeouts, and the server clears camera/screen/speaking flags on leave.
   None of this has been confirmed in a real two-client call yet.
+- Call view and voice gate, 2026-12-09 (owner feedback from the same call:
+  the call UI "looks terrible" and the mic gate is "awful"). The stage plus
+  "Other people" strip is replaced by `_VoiceTileGrid` (columns from
+  `voiceGridColumns`) and a spotlight layout used only for a live screen
+  share or a person the viewer clicked (`_pinnedVoiceMemberId`). Muted people
+  no longer get a red ring; only speaking draws a ring. `VoiceActivityGate`
+  (`lib/data/voice_activity_gate.dart`) replaces the fixed 0.12/0.06
+  thresholds and the double-applied manual threshold: automatic mode tracks
+  the noise floor (fast down, slow up, very slow while open) and opens 0.12
+  above it; manual mode opens at the chosen level; both close slightly lower.
+  `MicInputService` now reports the unthresholded level, and the release
+  delay is 420 ms. Sliders no longer restart microphone capture. Layout and
+  gate have automated tests; neither has been seen or heard on real hardware.
 
 ## Current Release Priorities
 

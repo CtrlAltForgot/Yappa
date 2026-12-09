@@ -124,10 +124,8 @@ class AppState extends ChangeNotifier {
   int _calendarRevision = 0;
   final Set<String> _voiceOfferInFlightPeerIds = {};
 
-  static const double _defaultVoiceActivityStartThreshold = 0.12;
-  static const double _defaultVoiceActivityStopThreshold = 0.06;
   static const Duration _voiceActivityReleaseDelay = Duration(
-    milliseconds: 240,
+    milliseconds: 420,
   );
 
   String? _currentUsername;
@@ -344,6 +342,8 @@ class AppState extends ChangeNotifier {
   bool get micCaptureActive => _micInput.isCapturing;
   double get micInputLevel => _micInput.level;
   double get micInputPeak => _micInput.peak;
+  double get micInputThreshold => _micInput.threshold;
+  bool get micVoiceDetected => _micInput.voiceDetected;
   String? get micInputError => _micInput.error;
 
   VoiceTransportSnapshot get voiceTransportSnapshot => _voiceTransport.snapshot;
@@ -4097,31 +4097,15 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    final level = _micInput.level;
-    final currentlySpeaking = selectedSpeaking;
-
-    final startThreshold = YappaAudioPreferences.automaticSensitivity
-        ? _defaultVoiceActivityStartThreshold
-        : YappaAudioPreferences.manualSensitivity.clamp(0.0, 0.95);
-
-    final stopThreshold = YappaAudioPreferences.automaticSensitivity
-        ? _defaultVoiceActivityStopThreshold
-        : (startThreshold - 0.04).clamp(0.0, startThreshold);
-
-    if (!currentlySpeaking && level >= startThreshold) {
+    // The microphone's voice gate has already decided whether this is
+    // speech; here that only has to be held briefly so the ends of words
+    // are not clipped.
+    if (_micInput.voiceDetected) {
       _voiceActivityReleaseTimer?.cancel();
-      _setSelectedSpeakingSilently(true);
+      if (!selectedSpeaking) _setSelectedSpeakingSilently(true);
       return;
     }
-
-    if (currentlySpeaking && level <= stopThreshold) {
-      _scheduleVoiceActivityStop();
-      return;
-    }
-
-    if (currentlySpeaking && level > stopThreshold) {
-      _voiceActivityReleaseTimer?.cancel();
-    }
+    if (selectedSpeaking) _scheduleVoiceActivityStop();
   }
 
   void _scheduleVoiceActivityStop({bool immediate = false}) {
