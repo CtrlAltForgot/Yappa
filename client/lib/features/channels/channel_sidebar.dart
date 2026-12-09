@@ -6,6 +6,8 @@ import '../../app/theme.dart';
 import '../../models/channel_layout_model.dart';
 import 'channel_emoji_catalog.dart';
 import '../../models/channel_model.dart';
+import '../../models/voice_channel_settings.dart';
+import 'voice_channel_settings_editor.dart';
 import '../../models/member_model.dart';
 import '../../models/server_model.dart';
 import '../../models/voice_models.dart';
@@ -30,6 +32,7 @@ class ChannelSidebar extends StatefulWidget {
     required String channelId,
     required String name,
     String? glyph,
+    VoiceChannelSettings? voiceSettings,
   })?
   onUpdateChannel;
 
@@ -788,6 +791,8 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     final controller = TextEditingController(text: _channelLabel(channel));
     var selectedGlyph = channel.glyph;
     var isSaving = false;
+    final isVoice = channel.type == ChannelType.voice;
+    var voiceSettings = channel.voiceSettings;
 
     await showDialog<void>(
       context: context,
@@ -798,77 +803,91 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
               backgroundColor: NewChatColors.panel,
               title: Text('Edit Channel • ${channel.name}'),
               content: SizedBox(
-                width: 460,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TextField(
-                      controller: controller,
-                      decoration: const InputDecoration(
-                        labelText: 'Channel name',
+                width: isVoice ? 520 : 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: controller,
+                        decoration: const InputDecoration(
+                          labelText: 'Channel name',
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Icon or Emoji',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        _ChannelGlyphPreview(
-                          channel: channel,
-                          glyph: selectedGlyph,
-                          selected: true,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            selectedGlyph == null
-                                ? 'Using the default channel icon.'
-                                : 'Custom picker selection applied.',
-                            style: TextStyle(color: NewChatColors.textMuted),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Icon or Emoji',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _ChannelGlyphPreview(
+                            channel: channel,
+                            glyph: selectedGlyph,
+                            selected: true,
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        FilledButton.tonalIcon(
-                          onPressed: () async {
-                            final picked = await _showChannelGlyphPicker(
-                              context,
-                              initialValue: selectedGlyph,
-                              channelType: channel.type,
-                            );
-                            if (!mounted || !context.mounted) return;
-                            if (picked != null) {
-                              setStateDialog(() {
-                                selectedGlyph = picked;
-                              });
-                            }
-                          },
-                          icon: const Icon(Icons.emoji_emotions_outlined),
-                          label: const Text('Choose Icon / Emoji'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: selectedGlyph == null
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              selectedGlyph == null
+                                  ? 'Using the default channel icon.'
+                                  : 'Custom picker selection applied.',
+                              style: TextStyle(color: NewChatColors.textMuted),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () async {
+                              final picked = await _showChannelGlyphPicker(
+                                context,
+                                initialValue: selectedGlyph,
+                                channelType: channel.type,
+                              );
+                              if (!mounted || !context.mounted) return;
+                              if (picked != null) {
+                                setStateDialog(() {
+                                  selectedGlyph = picked;
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.emoji_emotions_outlined),
+                            label: const Text('Choose Icon / Emoji'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: selectedGlyph == null
+                                ? null
+                                : () {
+                                    setStateDialog(() {
+                                      selectedGlyph = null;
+                                    });
+                                  },
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            label: const Text('Clear'),
+                          ),
+                        ],
+                      ),
+                      if (isVoice) ...[
+                        const SizedBox(height: 14),
+                        const Divider(),
+                        VoiceChannelSettingsEditor(
+                          value: voiceSettings,
+                          onChanged: isSaving
                               ? null
-                              : () {
-                                  setStateDialog(() {
-                                    selectedGlyph = null;
-                                  });
-                                },
-                          icon: const Icon(Icons.delete_outline_rounded),
-                          label: const Text('Clear'),
+                              : (next) => setStateDialog(() {
+                                  voiceSettings = next;
+                                }),
                         ),
                       ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               actions: [
@@ -906,6 +925,13 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                               channelId: channel.id,
                               name: normalizedName,
                               glyph: normalizedGlyph,
+                              // Only when changed, so editing a name on an
+                              // older server keeps working.
+                              voiceSettings:
+                                  isVoice &&
+                                      voiceSettings != channel.voiceSettings
+                                  ? voiceSettings
+                                  : null,
                             );
                             if (!mounted || !context.mounted) return;
                             Navigator.of(context).pop();
