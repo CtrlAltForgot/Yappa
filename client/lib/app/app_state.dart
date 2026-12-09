@@ -134,6 +134,7 @@ class AppState extends ChangeNotifier {
   String? _activeServerId;
   String? _selectedServerId;
   String? _unreachableServerId;
+  DateTime? _lastSessionCheckAt;
   String? _selectedChannelId;
   String? _lastError;
   bool _isBusy = false;
@@ -3550,6 +3551,28 @@ class AppState extends ChangeNotifier {
         unawaited(refreshSelectedServerCalendar());
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
+      onSessionEnded: (reason, message) {
+        if (!_tokensByServerId.containsKey(serverId)) return;
+        _handleSessionRestoreFailure(
+          serverId,
+          ApiException(message, statusCode: 401, code: 'session_ended'),
+        );
+        notifyListeners();
+        unawaited(_persist());
+      },
+      onSessionCheckNeeded: () {
+        // The server ended or refused this connection itself. Ask it whether
+        // the session is still good: that signs this device out when it is
+        // not, and reconnects when it is.
+        if (_activeServerId != serverId) return;
+        final now = DateTime.now();
+        final last = _lastSessionCheckAt;
+        if (last != null && now.difference(last) < const Duration(seconds: 10)) {
+          return;
+        }
+        _lastSessionCheckAt = now;
+        unawaited(resumeSavedSession(serverId));
+      },
       onError: (_) {
         if (_activeServerId != serverId) return;
         _lastError =

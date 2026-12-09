@@ -2151,9 +2151,22 @@ Added 2026-12-09 (`server/src/moderation.js`, no schema change):
   seven days. It always confirms first. Any other text beginning with `/` is
   still sent as an ordinary message; there is no command picker yet.
 - `POST /api/admin/members/:userId/kick` (owner only) deletes the member's
-  sessions and disconnects their sockets. The account remains and can sign in
-  again. The member list's right-click menu offers Kick and Ban to the owner
-  for everyone except the owner and themselves.
+  sessions, disconnects their sockets and sets `users.kicked_at` (schema 8),
+  which hides them from the member list until their next sign-in clears it.
+  The account remains and can sign in again. The member list's right-click
+  menu offers Kick and Ban to the owner for everyone except the owner and
+  themselves.
+- Kick and ban send the affected member's own sockets `session:ended`
+  (`reason`, `message`) before disconnecting them, and the client returns to
+  sign-in with that message. As a fallback for a missed event, a server-side
+  disconnect or a reconnect refused for an invalid or banned session makes
+  the client re-check its session over HTTP (at most once per ten seconds).
+  The first build (`c15d135`) left a kicked client on "server unreachable"
+  and left the member listed as offline; reported by the owner on 2026-12-09.
+- `/clear` did not run in ordinary feeds in `c15d135`: the message box sends
+  through `onSendWithAttachments` there, and only the text-only path parsed
+  commands. Both paths now share one interception point, and the widget tests
+  type `/clear` into a real `ChatArea` wired the way the shell wires it.
 - Server Admin → Bans lists active bans with Unban, using the existing ban
   routes. Before this there was no way to lift a ban from the client.
 - Channel deletion now removes the channel's MLS state, delivery messages,

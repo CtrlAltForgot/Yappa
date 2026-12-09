@@ -154,8 +154,13 @@ server calendar. Both are new tables; no existing table or row changes. Event
 titles, descriptions, locations, and times are stored as plaintext. The
 calendar integration test rebuilds a schema-6 database, reopens it, and
 confirms schema 7, preserved users and channels, an empty event table, and a
-calendar that starts switched off. Schema 7 has not been deployed to Unraid as
-of 2026-12-09.
+calendar that starts switched off.
+
+Schema 8 adds the nullable `users.kicked_at` column. A kick sets it and the
+member's next successful sign-in clears it; while set, the account is left out
+of the member list. No existing row changes. The moderation integration test
+rebuilds a schema-7 database, reopens it, and confirms schema 8 with accounts
+preserved and nobody marked as kicked.
 
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next

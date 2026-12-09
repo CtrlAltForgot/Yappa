@@ -2,9 +2,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
+import 'package:yappa/data/realtime_client.dart';
+import 'package:yappa/features/chat/chat_area.dart';
 import 'package:yappa/features/chat/slash_commands.dart';
 import 'package:yappa/features/members/member_sidebar.dart';
 import 'package:yappa/models/ban_model.dart';
+import 'package:yappa/models/channel_model.dart';
 import 'package:yappa/models/member_model.dart';
 import 'package:yappa/models/voice_models.dart';
 
@@ -124,6 +127,194 @@ void main() {
         clear('/clear all').confirmationFor('ideas'),
         'Delete every message in ideas?',
       );
+    });
+  });
+
+  group('/clear typed into the message box', () {
+    // The shell always gives an ordinary feed both send callbacks, and the
+    // message box then sends everything through the attachment one. Both
+    // ways of wiring the box have to treat /clear as a command.
+    Future<({List<String> sent, List<ClearCommand> cleared})> pumpChat(
+      WidgetTester tester, {
+      required bool withAttachmentSend,
+      bool owner = true,
+    }) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final sent = <String>[];
+      final cleared = <ClearCommand>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildYappaTheme(),
+          home: Scaffold(
+            body: ChatArea(
+              channel: const ChatChannel(
+                id: 'general',
+                serverId: 'server',
+                name: 'general',
+                type: ChannelType.text,
+              ),
+              messages: const [],
+              members: members,
+              currentUserId: '1',
+              onSend: sent.add,
+              onSendWithAttachments: withAttachmentSend
+                  ? (content, attachmentIds) async => sent.add(content)
+                  : null,
+              onClearMessages: owner
+                  ? (command) async {
+                      cleared.add(command);
+                      return (deleted: 3, more: false);
+                    }
+                  : null,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (sent: sent, cleared: cleared);
+    }
+
+    Future<void> send(WidgetTester tester, String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.tap(find.byIcon(Icons.send_rounded));
+      await tester.pumpAndSettle();
+    }
+
+    for (final withAttachmentSend in [true, false]) {
+      final wiring = withAttachmentSend ? 'ordinary feed' : 'text-only';
+
+      testWidgets('$wiring: /clear all asks first and is never sent', (
+        tester,
+      ) async {
+        final chat = await pumpChat(
+          tester,
+          withAttachmentSend: withAttachmentSend,
+        );
+
+        await send(tester, '/clear all');
+        expect(chat.sent, isEmpty);
+        expect(chat.cleared, isEmpty);
+        expect(find.text('Delete every message in general?'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('clear-messages-confirm')));
+        await tester.pumpAndSettle();
+        expect(chat.sent, isEmpty);
+        expect(chat.cleared.single.scope, ClearScope.all);
+        expect(find.text('Deleted 3 messages.'), findsOneWidget);
+        expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '');
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('$wiring: cancelling /clear deletes nothing', (tester) async {
+        final chat = await pumpChat(
+          tester,
+          withAttachmentSend: withAttachmentSend,
+        );
+
+        await send(tester, '/clear 50 @lexi');
+        expect(
+          find.text('Delete the newest 50 messages from Lexi in general?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(chat.sent, isEmpty);
+        expect(chat.cleared, isEmpty);
+      });
+
+      testWidgets('$wiring: a mistyped /clear explains itself', (tester) async {
+        final chat = await pumpChat(
+          tester,
+          withAttachmentSend: withAttachmentSend,
+        );
+
+        await send(tester, '/clear everything');
+        expect(chat.sent, isEmpty);
+        expect(chat.cleared, isEmpty);
+        expect(find.text(clearCommandUsage), findsOneWidget);
+      });
+
+      testWidgets('$wiring: ordinary messages are still sent', (tester) async {
+        final chat = await pumpChat(
+          tester,
+          withAttachmentSend: withAttachmentSend,
+        );
+
+        await send(tester, 'hello there');
+        await send(tester, '/shrug');
+        expect(chat.sent, ['hello there', '/shrug']);
+        expect(chat.cleared, isEmpty);
+      });
+
+      testWidgets('$wiring: a member is told only the owner can clear', (
+        tester,
+      ) async {
+        final chat = await pumpChat(
+          tester,
+          withAttachmentSend: withAttachmentSend,
+          owner: false,
+        );
+
+        await send(tester, '/clear all');
+        expect(chat.sent, isEmpty);
+        expect(
+          find.text('Only the server owner can clear messages.'),
+          findsOneWidget,
+        );
+      });
+    }
+  });
+
+  group('being signed out by the server', () {
+    test('a kick or ban carries its reason', () {
+      final kicked = parseSessionEnded({
+        'reason': 'kicked',
+        'message': "You were kicked from mishka's lair.",
+      });
+      expect(kicked.reason, 'kicked');
+      expect(kicked.message, "You were kicked from mishka's lair.");
+
+      expect(
+        parseSessionEnded({'reason': 'banned'}).message,
+        'You were banned from this server.',
+      );
+      expect(
+        parseSessionEnded({'reason': 'kicked', 'message': 7}).message,
+        'You were kicked from this server.',
+      );
+      expect(
+        parseSessionEnded({'reason': 'kicked', 'message': 'x' * 500}).message,
+        'You were kicked from this server.',
+      );
+      for (final odd in [null, 'kicked', 12, <String>[], <String, dynamic>{}]) {
+        final ended = parseSessionEnded(odd);
+        expect(ended.reason, '');
+        expect(ended.message, 'You were signed out of this server.');
+      }
+    });
+
+    test('a refused session is told apart from a network problem', () {
+      expect(
+        isSessionRejectedConnectError({'message': 'Invalid auth token.'}),
+        isTrue,
+      );
+      expect(isSessionRejectedConnectError('Missing auth token.'), isTrue);
+      expect(
+        isSessionRejectedConnectError({
+          'message': 'This account or YUID is banned from this server.',
+        }),
+        isTrue,
+      );
+      for (final other in [
+        null,
+        'timeout',
+        {'message': 'Too many realtime connection attempts.'},
+        {'message': 12},
+        Exception('Connection refused'),
+      ]) {
+        expect(isSessionRejectedConnectError(other), isFalse, reason: '$other');
+      }
     });
   });
 

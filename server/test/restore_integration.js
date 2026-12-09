@@ -240,7 +240,7 @@ function makeScaleBackup() {
       .prepare('SELECT COALESCE(MAX(version), 0) FROM schema_migrations')
       .pluck()
       .get(),
-    7,
+    8,
   );
   database.close();
 
@@ -536,7 +536,7 @@ cat > "$output"
   );
 
   for (const [name, invalidBackup, expectedError] of [
-    ['future-schema', makeBackup('future-schema', 8), /schema is not supported/],
+    ['future-schema', makeBackup('future-schema', 9), /schema is not supported/],
     [
       'escaped-database',
       makeBackup('escaped-database', 3, '../outside.db'),

@@ -56,9 +56,15 @@ independent review justify that claim.
   Yappa asks before deleting. This works in ordinary feeds; encrypted feeds
   cannot be cleared yet.
 - Server owners can right-click someone in the member list to kick or ban
-  them. Kicking signs them out everywhere but lets them sign back in; banning
-  keeps them out until the ban is lifted in Server Admin → Bans, which now
-  lists everyone who is banned.
+  them. Kicking signs them out everywhere and takes them off the member list;
+  they return to the sign-in screen with a note that they were kicked, and
+  reappear in the list if they sign back in. Banning keeps them out until the
+  ban is lifted in Server Admin → Bans, which now lists everyone who is
+  banned.
+- Fixed /clear being sent as an ordinary message in everyday feeds instead of
+  clearing them.
+- When a server signs you out, Yappa now returns to sign-in right away instead
+  of showing the server as unreachable.
 - Deleting an encrypted text feed now works instead of failing on the server.
 - Servers can now have a shared calendar. The server owner turns it on in
   Server Admin → Calendar, picks the calendar's time zone, and chooses who can

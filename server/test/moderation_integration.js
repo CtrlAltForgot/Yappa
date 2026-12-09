@@ -155,7 +155,13 @@ async function listen(token) {
   const socket = new WebSocket(
     `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`,
   );
-  const state = { events: [], closed: false, close: () => socket.close() };
+  const state = {
+    events: [],
+    ended: [],
+    presence: [],
+    closed: false,
+    close: () => socket.close(),
+  };
   socket.on('close', () => {
     state.closed = true;
   });
@@ -179,6 +185,8 @@ async function listen(token) {
       } else if (packet.startsWith('42')) {
         const values = JSON.parse(packet.slice(2));
         if (values[0] === 'message:bulk-delete') state.events.push(values[1]);
+        if (values[0] === 'session:ended') state.ended.push(values[1]);
+        if (values[0] === 'presence:update') state.presence.push(values[1]);
       }
     });
     socket.on('error', reject);
@@ -192,6 +200,7 @@ function settle(ms = 200) {
 
 async function run() {
   checkClearParsing();
+  checkKickMigration();
   await waitForServer();
 
   const owner = identity('modowner');
@@ -387,7 +396,13 @@ async function run() {
     check.close();
   }
 
-  // Kicking signs every device of that member out; they can sign in again.
+  // Kicking signs every device of that member out and takes them off the
+  // member list; signing in again brings them back.
+  const memberNames = async (who) =>
+    (await call(who, 'GET', '/api/members')).json.members.map(
+      (item) => item.username,
+    );
+  assert.deepEqual(await memberNames(owner), ['modmember', 'modowner']);
   const kickRoute = `/api/admin/members/${member.userId}/kick`;
   assert.equal((await call(null, 'POST', kickRoute)).status, 401);
   assert.equal((await call(member, 'POST', kickRoute)).status, 403);
@@ -411,15 +426,97 @@ async function run() {
   }
 
   const memberSocket = await listen(member.token);
-  const kicked = await call(owner, 'POST', kickRoute);
-  assert.equal(kicked.status, 200);
-  assert.equal(kicked.json.userId, member.userId);
-  assert.equal(kicked.json.signedOutSessions, 1);
+  const ownerSocket = await listen(owner.token);
+  try {
+    await settle();
+    ownerSocket.presence.length = 0;
+    const kicked = await call(owner, 'POST', kickRoute);
+    assert.equal(kicked.status, 200);
+    assert.equal(kicked.json.userId, member.userId);
+    assert.equal(kicked.json.signedOutSessions, 1);
+    await settle(300);
+
+    // Their own app is told why before the connection is dropped.
+    assert.equal(memberSocket.closed, true);
+    assert.equal(memberSocket.ended.length, 1);
+    assert.equal(memberSocket.ended[0].reason, 'kicked');
+    assert.match(memberSocket.ended[0].message, /^You were kicked from .+\.$/);
+    assert.equal(ownerSocket.ended.length, 0);
+    assert.equal((await call(member, 'GET', '/api/channels')).status, 401);
+
+    // Everyone else sees them leave the member list straight away.
+    assert.deepEqual(await memberNames(owner), ['modowner']);
+    const afterKick = ownerSocket.presence.at(-1);
+    assert.ok(afterKick, 'the owner should be sent the new member list');
+    assert.deepEqual(
+      afterKick.members.map((item) => item.username),
+      ['modowner'],
+    );
+
+    // Kicking someone who is already off the list is harmless.
+    const again = await call(owner, 'POST', kickRoute);
+    assert.equal(again.status, 200);
+    assert.equal(again.json.signedOutSessions, 0);
+
+    // Signing back in is allowed and puts them back on the list.
+    await signIn(member);
+    assert.equal((await call(member, 'GET', '/api/channels')).status, 200);
+    assert.deepEqual(await memberNames(owner), ['modmember', 'modowner']);
+  } finally {
+    ownerSocket.close();
+  }
+
+  // A banned member's app is told too, and they cannot return.
+  const bannedSocket = await listen(member.token);
+  const banned = await call(owner, 'POST', '/api/admin/bans', {
+    userId: member.userId,
+    reason: 'test',
+  });
+  assert.equal(banned.status, 201);
   await settle(300);
-  assert.equal(memberSocket.closed, true);
-  assert.equal((await call(member, 'GET', '/api/channels')).status, 401);
-  await signIn(member);
-  assert.equal((await call(member, 'GET', '/api/channels')).status, 200);
+  assert.equal(bannedSocket.closed, true);
+  assert.equal(bannedSocket.ended.length, 1);
+  assert.equal(bannedSocket.ended[0].reason, 'banned');
+  assert.deepEqual(await memberNames(owner), ['modowner']);
+}
+
+// A schema 7 database gains the kick column without losing its accounts.
+function checkKickMigration() {
+  const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
+  const migrationPath = path.join(testDir, 'migration.db');
+  const defaults = {
+    serverName: 'Migration test',
+    serverDescription: 'Schema 7 to 8',
+  };
+  let db = createDb(migrationPath, defaults);
+  db.prepare(
+    `INSERT INTO users (username, username_normalized, password_hash, created_at)
+     VALUES ('keeper', 'keeper', 'x', '2026-12-01T00:00:00.000Z')`,
+  ).run();
+  db.exec(`
+    ALTER TABLE users DROP COLUMN kicked_at;
+    DELETE FROM schema_migrations WHERE version >= 8;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (7, '2026-12-09T00:00:00.000Z');
+  `);
+  db.close();
+
+  db = createDb(migrationPath, defaults);
+  try {
+    assert.equal(CURRENT_SCHEMA_VERSION, 8);
+    assert.equal(
+      db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
+        .value,
+      8,
+    );
+    const keeper = db
+      .prepare("SELECT username, kicked_at FROM users WHERE username = 'keeper'")
+      .get();
+    assert.equal(keeper.username, 'keeper');
+    assert.equal(keeper.kicked_at, null);
+  } finally {
+    db.close();
+  }
 }
 
 run()
