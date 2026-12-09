@@ -1294,11 +1294,18 @@ class _ChatAreaState extends State<ChatArea> {
             load: widget.onLoadNewerMessages,
           ),
         ),
-      if (widget.channel.encryptionMode == ChannelEncryptionMode.e2ee)
+      // Only setup that is still in progress or waiting gets a notice; a
+      // ready feed needs no banner.
+      if (widget.channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+          widget.textE2eeStartup?.readiness != MlsChannelReadiness.ready)
         _EncryptedTextLifecycleNotice(startup: widget.textE2eeStartup),
+      // "History begins when this device joined" is the normal case and has
+      // nothing to act on, so it stays hidden; recovery steps still show.
       if (widget.channel.encryptionMode == ChannelEncryptionMode.e2ee &&
           widget.textE2eeStartup?.readiness == MlsChannelReadiness.ready &&
-          widget.historyRecovery != null)
+          widget.historyRecovery != null &&
+          widget.historyRecovery!.phase !=
+              HistoryRecoveryUiPhase.beginsOnThisDevice)
         HistoryRecoveryNotice(
           state: widget.historyRecovery!,
           onAction: widget.onHistoryRecoveryAction,

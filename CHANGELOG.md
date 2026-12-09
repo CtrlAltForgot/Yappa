@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Encrypted chats no longer show the "End-to-end encrypted messaging is
+  synchronized" and "History begins when this device joined" banners once
+  they are ready. Notices still appear while setup is waiting or when history
+  recovery needs you.
 - Fixed encrypted feeds (voice deck chats and new encrypted text feeds)
   staying on "Preparing encrypted messaging…" forever: a freshly created
   encrypted group acknowledged a delivery before the server had recorded one,
