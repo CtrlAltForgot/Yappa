@@ -1362,6 +1362,9 @@ class _ServerAdminDialogState extends State<_ServerAdminDialog> {
   }
 }
 
+/// The height of both admin headings, above their 1 px divider.
+const double _adminHeaderHeight = 83;
+
 class _AdminContentHeader extends StatelessWidget {
   final _AdminSection section;
 
@@ -1371,8 +1374,11 @@ class _AdminContentHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final meta = _sectionMeta(section);
 
+    // Same height as the sidebar heading plus its divider, so the two
+    // dividers form one line.
     return Container(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+      height: _adminHeaderHeight + 1,
+      padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: NewChatColors.outline)),
       ),
@@ -1391,12 +1397,20 @@ class _AdminContentHeader extends StatelessWidget {
           const SizedBox(width: 14),
           Expanded(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(meta.label, style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  meta.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
                 const SizedBox(height: 4),
                 Text(
                   meta.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: NewChatColors.textMuted,
                     fontSize: 13,
@@ -1437,12 +1451,14 @@ class _AdminSidebar extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 14, 16),
+          Container(
+            height: _adminHeaderHeight,
+            padding: const EdgeInsets.fromLTRB(18, 0, 14, 0),
             child: Row(
               children: [
                 Expanded(
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(

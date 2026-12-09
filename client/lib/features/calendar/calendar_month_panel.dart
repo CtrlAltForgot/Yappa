@@ -28,6 +28,9 @@ class CalendarMonthPanel extends StatelessWidget {
   final ValueChanged<CalendarEvent> onOpenEvent;
   final VoidCallback onRetry;
 
+  /// Double-clicking a day. The first click has already selected it.
+  final ValueChanged<CalendarDay>? onDoubleTapDay;
+
   /// Shows a close button when set.
   final VoidCallback? onClose;
 
@@ -50,6 +53,7 @@ class CalendarMonthPanel extends StatelessWidget {
     required this.onOpenEvent,
     required this.onRetry,
     this.onClose,
+    this.onDoubleTapDay,
   });
 
   /// The Sunday on or before the first of [month]; the grid shows six weeks
@@ -278,14 +282,20 @@ class CalendarMonthPanel extends StatelessWidget {
   }
 
   Widget _buildCell(CalendarDay day) {
-    return _DayCell(
-      key: ValueKey('calendar-day-${day.toIso()}'),
-      day: day,
-      inMonth: day.month == month.month && day.year == month.year,
-      isToday: day == today,
-      isSelected: day == selectedDay,
-      events: _eventsOn(day),
+    final onDoubleTap = onDoubleTapDay;
+    return _DoubleTapCounter(
+      key: ValueKey('calendar-day-tap-${day.toIso()}'),
       onTap: () => onSelectDay(day),
+      onDoubleTap: onDoubleTap == null ? null : () => onDoubleTap(day),
+      builder: (onTap) => _DayCell(
+        key: ValueKey('calendar-day-${day.toIso()}'),
+        day: day,
+        inMonth: day.month == month.month && day.year == month.year,
+        isToday: day == today,
+        isSelected: day == selectedDay,
+        events: _eventsOn(day),
+        onTap: onTap,
+      ),
     );
   }
 }
@@ -660,4 +670,44 @@ class _MonthSlideState extends State<_MonthSlide> {
       ),
     );
   }
+}
+
+/// Tells a double click from a single one without delaying the single click,
+/// which a double-tap gesture recognizer would do: every click runs [onTap],
+/// and a second click within [window] also runs [onDoubleTap].
+class _DoubleTapCounter extends StatefulWidget {
+  final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
+  final Widget Function(VoidCallback onTap) builder;
+  static const window = Duration(milliseconds: 400);
+
+  const _DoubleTapCounter({
+    super.key,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.builder,
+  });
+
+  @override
+  State<_DoubleTapCounter> createState() => _DoubleTapCounterState();
+}
+
+class _DoubleTapCounterState extends State<_DoubleTapCounter> {
+  DateTime? _lastTap;
+
+  void _handleTap() {
+    final now = DateTime.now();
+    final last = _lastTap;
+    final isDouble =
+        last != null && now.difference(last) <= _DoubleTapCounter.window;
+    _lastTap = isDouble ? null : now;
+    if (isDouble && widget.onDoubleTap != null) {
+      widget.onDoubleTap!();
+    } else {
+      widget.onTap();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_handleTap);
 }
