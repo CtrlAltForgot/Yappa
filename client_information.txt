@@ -213,6 +213,11 @@ independent review justify that claim.
   new version, checks it, replaces the old one, and restarts. Your saved
   servers and sign-ins are kept. If the update cannot be installed, Yappa
   keeps the version you have and offers the download page instead.
+- Yappa remembers how you left it. On Linux the window comes back at the same
+  size and maximized state (and the same place on X11 desktops; Wayland
+  desktops decide placement themselves). When Yappa restarts for an update
+  while minimized it stays minimized, and it does not jump in front of the
+  app you are using. It reopens the server, channel or app tab you were on.
 - If your connection to the server drops while you are in a voice deck, Yappa
   now rejoins that deck automatically when the connection returns and keeps
   your mute and deafen choices. Your microphone stays closed until a muted
