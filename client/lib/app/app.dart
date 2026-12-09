@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
+import '../data/window_restart.dart';
 import '../features/connect/connect_screen.dart';
 import '../features/shell/shell_screen.dart';
 import '../features/updates/app_update_banner.dart';
@@ -30,6 +31,8 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
     _appStateFuture = _bootstrap();
     _updates = AppUpdateController(
       beforeRestart: () async {
+        // Note how the window looks so the new build comes back the same.
+        await WindowRestart.prepare();
         await _appState?.prepareForAppExit();
       },
       // Automatic updates restart Yappa, so never do it mid-call.

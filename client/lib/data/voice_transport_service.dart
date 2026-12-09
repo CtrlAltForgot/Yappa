@@ -11,6 +11,7 @@ import 'package:livekit_client/livekit_client.dart' as livekit;
 import 'audio_preferences.dart';
 import 'media_e2ee_coordinator.dart';
 import 'secure_lan_http_overrides.dart';
+import 'sing_along.dart';
 import 'video_preferences.dart';
 
 enum VoiceTransportQualityPreset { lowLatency, balanced, highQuality }
@@ -209,7 +210,7 @@ class VoiceTransportSnapshot {
   }
 }
 
-class VoiceTransportService extends ChangeNotifier {
+class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
   VoiceTransportSnapshot _snapshot = const VoiceTransportSnapshot.idle();
   livekit.Room? _room;
   livekit.EventsListener<livekit.RoomEvent>? _roomEventsListener;
@@ -341,6 +342,103 @@ class VoiceTransportService extends ChangeNotifier {
 
   bool hasPeer(String peerId) => _snapshot.peers.containsKey(peerId);
 
+  // ---- Sing along (see sing_along.dart) ----
+
+  final Map<String, int> _singSendDelays = <String, int>{};
+  final Map<String, VoicePathStats> _singReceiveStats =
+      <String, VoicePathStats>{};
+
+  @override
+  String? get localId => _room == null ? null : _snapshot.localPeerId;
+
+  @override
+  Set<String> get remoteIds {
+    final room = _room;
+    if (room == null) return const <String>{};
+    return {
+      for (final participant in room.remoteParticipants.values)
+        _participantUserId(participant),
+    };
+  }
+
+  @override
+  Set<String> get voicingIds {
+    final room = _room;
+    if (room == null) return const <String>{};
+    final local = _snapshot.localPeerId;
+    return {
+      if (local != null && (room.localParticipant?.isSpeaking ?? false)) local,
+      for (final participant in room.remoteParticipants.values)
+        if (participant.isSpeaking) _participantUserId(participant),
+    };
+  }
+
+  static VoicePathStats _pathStats(List<StatsReport> reports) =>
+      VoicePathStats.fromReports([
+        for (final report in reports)
+          (type: report.type, values: report.values),
+      ]);
+
+  @override
+  Future<double?> measureUplinkRoundTripMs() async {
+    final participant = _room?.localParticipant;
+    if (participant == null) return null;
+    for (final publication in participant.audioTrackPublications) {
+      if (publication.source != livekit.TrackSource.microphone) continue;
+      final sender = publication.track?.sender;
+      if (sender == null) continue;
+      return _pathStats(await sender.getStats()).roundTripMs;
+    }
+    return null;
+  }
+
+  @override
+  Future<double?> measureReceiveDelayMs(String peerId) async {
+    final room = _room;
+    if (room == null) return null;
+    for (final participant in room.remoteParticipants.values) {
+      if (_participantUserId(participant) != peerId) continue;
+      for (final publication in participant.audioTrackPublications) {
+        if (publication.source != livekit.TrackSource.microphone) continue;
+        final receiver = publication.track?.receiver;
+        if (receiver == null) continue;
+        final stats = _pathStats(await receiver.getStats());
+        final jitterBufferMs = stats.jitterBufferMsSince(
+          _singReceiveStats[peerId],
+        );
+        _singReceiveStats[peerId] = stats;
+        return receiveDelayMs(
+          roundTripMs: stats.roundTripMs,
+          jitterBufferMs: jitterBufferMs,
+        );
+      }
+    }
+    return null;
+  }
+
+  @override
+  int? publishedSendDelayMs(String peerId) => _singSendDelays[peerId];
+
+  @override
+  Future<void> publishSendDelayMs(int value) async {
+    final participant = _room?.localParticipant;
+    if (participant == null || _room?.remoteParticipants.isEmpty != false) {
+      return;
+    }
+    await participant.publishData(
+      utf8.encode(encodeSingDelay(value)),
+      reliable: false,
+      topic: singDelayTopic,
+    );
+  }
+
+  void _handleDataReceived(livekit.DataReceivedEvent event) {
+    final participant = event.participant;
+    if (participant == null || event.topic != singDelayTopic) return;
+    final delay = decodeSingDelay(event.data);
+    if (delay != null) _singSendDelays[_participantUserId(participant)] = delay;
+  }
+
   livekit.AudioCaptureOptions _audioCaptureOptions() {
     final preferredInputDeviceId = YappaAudioPreferences.preferredInputDeviceId;
 
@@ -456,6 +554,7 @@ class VoiceTransportService extends ChangeNotifier {
     _roomEventsListener = room.createListener()
       ..on<livekit.LocalTrackUnpublishedEvent>(_handleLocalTrackUnpublished)
       ..on<livekit.TrackE2EEStateEvent>(_handleTrackE2eeState)
+      ..on<livekit.DataReceivedEvent>(_handleDataReceived)
       ..on<livekit.RoomDisconnectedEvent>((_) {
         unawaited(_clearManualScreenShareTrack());
         _refreshSnapshotFromRoom(clearError: true);
@@ -1334,6 +1433,8 @@ class VoiceTransportService extends ChangeNotifier {
       _gate.reset();
       _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = null;
+      _singSendDelays.clear();
+      _singReceiveStats.clear();
 
       _roomEventsListener?.dispose();
       _roomEventsListener = null;
