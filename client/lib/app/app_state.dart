@@ -43,6 +43,7 @@ import '../models/server_permissions.dart';
 import '../models/voice_models.dart';
 import '../features/chat/history_recovery_notice.dart';
 import '../features/chat/slash_commands.dart';
+import '../shared/network_asset_scope.dart';
 
 class AppState extends ChangeNotifier {
   static const _serversKey = 'yappa_servers';
@@ -4193,6 +4194,8 @@ class AppState extends ChangeNotifier {
         );
       },
       onConnected: () {
+        // Pictures that failed while the server was unreachable try again.
+        NetworkAssetRetry.connectionRestored();
         if (_activeServerId != serverId) return;
         _unreachableServerId = null;
         _lastError = null;
