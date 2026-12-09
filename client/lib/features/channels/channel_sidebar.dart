@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../models/channel_layout_model.dart';
+import 'channel_emoji_catalog.dart';
 import '../../models/channel_model.dart';
 import '../../models/member_model.dart';
 import '../../models/server_model.dart';
@@ -945,6 +946,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
         ? _GlyphTab.emojis
         : _GlyphTab.icons;
     String? pendingValue = initialValue;
+    var query = '';
 
     return showDialog<String?>(
       context: context,
@@ -954,6 +956,20 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
             final iconOptions = channelType == ChannelType.voice
                 ? _voiceIconOptions
                 : _textIconOptions;
+            final terms = query
+                .toLowerCase()
+                .split(RegExp(r'\s+'))
+                .where((term) => term.isNotEmpty)
+                .toList();
+            bool matches(String words) =>
+                terms.every((term) => words.contains(term));
+            final visibleIcons = iconOptions
+                .where((option) => matches(option.searchWords))
+                .toList();
+            final visibleEmojis = channelEmojiCatalog
+                .where((entry) => matches(entry.$2))
+                .map((entry) => entry.$1)
+                .toList();
 
             return AlertDialog(
               backgroundColor: NewChatColors.panel,
@@ -992,14 +1008,19 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      activeTab == _GlyphTab.icons
-                          ? 'Choose from a channel-friendly icon set.'
-                          : 'Choose from the full emoji list below.',
-                      style: TextStyle(color: NewChatColors.textMuted),
+                    const SizedBox(height: 14),
+                    TextField(
+                      autofocus: true,
+                      onChanged: (value) => setStateDialog(() => query = value),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        hintText: activeTab == _GlyphTab.icons
+                            ? 'Search icons, for example "game" or "music"'
+                            : 'Search emojis, for example "heart" or "cat"',
+                        isDense: true,
+                      ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     Expanded(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -1009,7 +1030,19 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(12),
-                          child: activeTab == _GlyphTab.icons
+                          child:
+                              (activeTab == _GlyphTab.icons
+                                  ? visibleIcons.isEmpty
+                                  : visibleEmojis.isEmpty)
+                              ? Center(
+                                  child: Text(
+                                    'Nothing matches "${query.trim()}".',
+                                    style: TextStyle(
+                                      color: NewChatColors.textMuted,
+                                    ),
+                                  ),
+                                )
+                              : activeTab == _GlyphTab.icons
                               ? GridView.builder(
                                   gridDelegate:
                                       const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1018,9 +1051,9 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                                         crossAxisSpacing: 10,
                                         childAspectRatio: 1.2,
                                       ),
-                                  itemCount: iconOptions.length,
+                                  itemCount: visibleIcons.length,
                                   itemBuilder: (context, index) {
-                                    final option = iconOptions[index];
+                                    final option = visibleIcons[index];
                                     final value = 'icon:${option.keyName}';
                                     final isSelected = pendingValue == value;
                                     return _GlyphGridButton(
@@ -1046,9 +1079,9 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                                         crossAxisSpacing: 10,
                                         childAspectRatio: 1.08,
                                       ),
-                                  itemCount: _emojiOptions.length,
+                                  itemCount: visibleEmojis.length,
                                   itemBuilder: (context, index) {
-                                    final emoji = _emojiOptions[index];
+                                    final emoji = visibleEmojis[index];
                                     final value = 'emoji:$emoji';
                                     final isSelected = pendingValue == value;
                                     return _GlyphGridButton(
@@ -1134,6 +1167,34 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     );
   }
 
+  /// Opens the category settings: its name today, and the place where its
+  /// role permissions (and syncing them to its channels) will live.
+  Future<void> _showCategorySettings(ChannelCategory category) async {
+    final rename = widget.onRenameCategory;
+    if (rename == null) {
+      _showInfoSnack('Categories are unavailable.');
+      return;
+    }
+    final channelCount = _layout.sections
+        .where((section) => section.category?.id == category.id)
+        .expand((section) => section.items)
+        .whereType<SidebarChannelItem>()
+        .length;
+    final deleteRequested = await showDialog<bool>(
+      context: context,
+      builder: (context) => _CategorySettingsDialog(
+        category: category,
+        channelCount: channelCount,
+        onRename: (name) => rename(category.id, name),
+        canDelete: widget.onDeleteCategory != null,
+        onError: _showInfoSnack,
+      ),
+    );
+    if (deleteRequested == true && mounted) {
+      await _confirmDeleteCategory(category);
+    }
+  }
+
   Future<void> _showCategoryNameDialog({ChannelCategory? existing}) async {
     final create = widget.onCreateCategory;
     final rename = widget.onRenameCategory;
@@ -1214,8 +1275,8 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
           child: Text('Create Channel'),
         ),
         PopupMenuItem(
-          value: _CategoryAction.rename,
-          child: Text('Rename Category'),
+          value: _CategoryAction.edit,
+          child: Text('Edit Category'),
         ),
         PopupMenuItem(
           value: _CategoryAction.delete,
@@ -1235,8 +1296,8 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
           categoryId: category.id,
           categoryName: category.name,
         );
-      case _CategoryAction.rename:
-        _showCategoryNameDialog(existing: category);
+      case _CategoryAction.edit:
+        _showCategorySettings(category);
       case _CategoryAction.delete:
         _confirmDeleteCategory(category);
       case _CategoryAction.createCategory:
@@ -1397,6 +1458,9 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                   categoryId: category.id,
                   categoryName: category.name,
                 )
+              : null,
+          onEdit: category != null && _canEditCategories
+              ? () => _showCategorySettings(category)
               : null,
         );
         widgets.add(
@@ -1672,6 +1736,284 @@ class _ChannelListAdminContextRegion extends StatelessWidget {
   }
 }
 
+enum _CategorySettingsPage { overview, permissions }
+
+/// Category settings, laid out like a small settings window: pages on the
+/// left, the selected page on the right. Overview holds the name. The
+/// Permissions page is where role permissions and syncing them to the
+/// category's channels will go once roles exist; until then it says so.
+/// Pops `true` when the owner asks to delete the category.
+class _CategorySettingsDialog extends StatefulWidget {
+  final ChannelCategory category;
+  final int channelCount;
+  final Future<void> Function(String name) onRename;
+  final bool canDelete;
+  final ValueChanged<String> onError;
+
+  const _CategorySettingsDialog({
+    required this.category,
+    required this.channelCount,
+    required this.onRename,
+    required this.canDelete,
+    required this.onError,
+  });
+
+  @override
+  State<_CategorySettingsDialog> createState() =>
+      _CategorySettingsDialogState();
+}
+
+class _CategorySettingsDialogState extends State<_CategorySettingsDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.category.name,
+  );
+  late String _savedName = widget.category.name;
+  _CategorySettingsPage _page = _CategorySettingsPage.overview;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _name.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  bool get _dirty => _name.text.trim() != _savedName;
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    if (name.isEmpty || name.length > 40) {
+      widget.onError('Category name must be 1-40 characters.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.onRename(name);
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _savedName = name;
+      });
+      widget.onError('Category saved.');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      widget.onError(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Widget _navItem(_CategorySettingsPage page, String label, IconData icon) {
+    final selected = _page == page;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: selected ? const Color(0xFF23151B) : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => setState(() => _page = page),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 17,
+                  color: selected ? Colors.white : NewChatColors.textMuted,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: selected ? Colors.white : NewChatColors.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _overview() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Overview', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 18),
+        TextField(
+          controller: _name,
+          maxLength: 40,
+          enabled: !_saving,
+          decoration: const InputDecoration(labelText: 'Category name'),
+          onSubmitted: (_) {
+            if (_dirty && !_saving) _save();
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(
+          widget.channelCount == 1
+              ? '1 channel in this category.'
+              : '${widget.channelCount} channels in this category.',
+          style: TextStyle(color: NewChatColors.textMuted),
+        ),
+        const Spacer(),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (_dirty)
+              TextButton(
+                onPressed: _saving ? null : () => _name.text = _savedName,
+                child: const Text('Reset'),
+              ),
+            FilledButton(
+              onPressed: _dirty && !_saving ? _save : null,
+              child: const Text('Save Changes'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _permissions() {
+    return SingleChildScrollView(child: _permissionsBody());
+  }
+
+  Widget _permissionsBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Permissions', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: NewChatColors.panelAlt,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: NewChatColors.outline),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.lock_outline_rounded, color: NewChatColors.textMuted),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Roles and permissions are not in Yappa yet. When they '
+                  'arrive, this is where you choose what each role can see '
+                  'and do in this category, and its channels can stay synced '
+                  'with these settings or keep their own.',
+                  style: TextStyle(color: NewChatColors.textMuted, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: NewChatColors.panel,
+      insetPadding: const EdgeInsets.all(24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 760,
+        height: 460,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              width: MediaQuery.sizeOf(context).width < 700 ? 150 : 220,
+              color: NewChatColors.panelAlt,
+              padding: const EdgeInsets.fromLTRB(14, 22, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: Text(
+                      _savedName.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: NewChatColors.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.9,
+                      ),
+                    ),
+                  ),
+                  _navItem(
+                    _CategorySettingsPage.overview,
+                    'Overview',
+                    Icons.tune_rounded,
+                  ),
+                  _navItem(
+                    _CategorySettingsPage.permissions,
+                    'Permissions',
+                    Icons.shield_outlined,
+                  ),
+                  const Spacer(),
+                  if (widget.canDelete)
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(true),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFE5484D),
+                      ),
+                      child: const Text('Delete Category'),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Stack(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 24, 28, 22),
+                    child: switch (_page) {
+                      _CategorySettingsPage.overview => _overview(),
+                      _CategorySettingsPage.permissions => _permissions(),
+                    },
+                  ),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.of(context).pop(false),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Asks for a category name and saves it. It owns its text controller so the
 /// controller outlives the closing animation.
 class _CategoryNameDialog extends StatefulWidget {
@@ -1757,12 +2099,16 @@ class _CategoryHeader extends StatefulWidget {
   final ValueChanged<TapDownDetails>? onSecondaryTapDown;
   final VoidCallback? onCreateChannel;
 
+  /// Opens the category's settings; shown as a gear while hovering.
+  final VoidCallback? onEdit;
+
   const _CategoryHeader({
     required this.label,
     required this.collapsed,
     required this.onToggle,
     this.onSecondaryTapDown,
     this.onCreateChannel,
+    this.onEdit,
   });
 
   @override
@@ -1806,6 +2152,22 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
                   ),
                 ),
               ),
+              if (widget.onEdit != null && _hovering)
+                Tooltip(
+                  message: 'Edit Category',
+                  child: InkWell(
+                    onTap: widget.onEdit,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        Icons.settings_rounded,
+                        size: 15,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ),
               if (widget.onCreateChannel != null)
                 Tooltip(
                   message: 'Create Channel',
@@ -2633,7 +2995,7 @@ class _ChannelNotificationSettings {
 
 enum _BlankAreaAction { createChannel, createCategory }
 
-enum _CategoryAction { createChannel, rename, delete, createCategory }
+enum _CategoryAction { createChannel, edit, delete, createCategory }
 
 enum _ChannelAction { mute, notifications, edit, duplicate, move, delete }
 
@@ -2658,6 +3020,13 @@ class _IconOption {
   final IconData icon;
 
   const _IconOption(this.keyName, this.icon);
+
+  /// The words an icon is found by: its name without the style suffix,
+  /// plus a few everyday synonyms.
+  String get searchWords {
+    final base = keyName.replaceAll('_rounded', '').replaceAll('_', ' ');
+    return '$base ${_iconSynonyms[keyName] ?? ''}'.toLowerCase();
+  }
 }
 
 _ParsedGlyph? _parseChannelGlyph(String? value) {
@@ -2775,113 +3144,45 @@ const Map<String, IconData> _iconLookup = {
   'groups_rounded': Icons.groups_rounded,
 };
 
-const List<String> _emojiOptions = [
-  '😀',
-  '😁',
-  '😂',
-  '🤣',
-  '😅',
-  '😊',
-  '😍',
-  '🥳',
-  '😎',
-  '🤖',
-  '👾',
-  '🔥',
-  '✨',
-  '💫',
-  '⭐',
-  '🌙',
-  '☀️',
-  '⚡',
-  '❄️',
-  '🌈',
-  '🎉',
-  '🎊',
-  '🎈',
-  '🎵',
-  '🎮',
-  '🕹️',
-  '🎬',
-  '🎨',
-  '🧠',
-  '💡',
-  '📢',
-  '📸',
-  '💬',
-  '🛠️',
-  '📌',
-  '📎',
-  '📚',
-  '📅',
-  '🧪',
-  '🧰',
-  '🛰️',
-  '🚀',
-  '🛡️',
-  '🏆',
-  '👑',
-  '❤️',
-  '🖤',
-  '💙',
-  '💚',
-  '💜',
-  '💛',
-  '🧡',
-  '🩷',
-  '🐍',
-  '🐉',
-  '🦊',
-  '🐺',
-  '🐻',
-  '🐸',
-  '🐙',
-  '🦈',
-  '🦇',
-  '🕷️',
-  '🌹',
-  '🍀',
-  '🌵',
-  '🌊',
-  '🏴',
-  '🎯',
-  '🔒',
-  '🔔',
-  '🔕',
-  '💣',
-  '☕',
-  '🍕',
-  '🍜',
-  '🍓',
-  '🍄',
-  '🌶️',
-  '🧃',
-  '🧊',
-  '💀',
-  '👻',
-  '😈',
-  '🤍',
-  '🤝',
-  '👏',
-  '🙌',
-  '🤌',
-  '👌',
-  '🫡',
-  '🫶',
-  '👍',
-  '👎',
-  '🫠',
-  '🥶',
-  '😴',
-  '🤯',
-  '🥲',
-  '🫣',
-  '😤',
-  '🤠',
-  '🛸',
-  '🪐',
-  '🌌',
-  '🎤',
-  '📻',
-  '🎻',
-];
+const Map<String, String> _iconSynonyms = {
+  'alternate_email_rounded': 'at mention email',
+  'announcement_rounded': 'news announce megaphone',
+  'article_rounded': 'post document text',
+  'auto_awesome_rounded': 'sparkle magic new stars',
+  'bug_report_rounded': 'bug issue report debug',
+  'build_rounded': 'tools wrench fix',
+  'camera_alt_rounded': 'photo picture screenshot',
+  'campaign_rounded': 'news announce megaphone',
+  'code_rounded': 'programming dev developer',
+  'description_rounded': 'document file docs',
+  'event_rounded': 'calendar date schedule',
+  'explore_rounded': 'compass discover',
+  'favorite_rounded': 'heart love like',
+  'flag_rounded': 'report goal',
+  'forum_rounded': 'chat talk discussion',
+  'graphic_eq_rounded': 'voice audio sound',
+  'groups_rounded': 'people team community',
+  'headset_mic_rounded': 'voice headphones call',
+  'image_rounded': 'photo picture art',
+  'lightbulb_rounded': 'idea suggestion',
+  'live_tv_rounded': 'stream television watch',
+  'mic_rounded': 'voice microphone talk',
+  'movie_rounded': 'film video cinema',
+  'music_note_rounded': 'song audio',
+  'notes_rounded': 'text general',
+  'palette_rounded': 'art design paint',
+  'place_rounded': 'location map pin',
+  'podcasts_rounded': 'podcast audio show',
+  'radio_rounded': 'music broadcast',
+  'record_voice_over_rounded': 'voice speaking talk',
+  'rocket_launch_rounded': 'launch space ship',
+  'school_rounded': 'study education learn',
+  'shield_rounded': 'security protect mod',
+  'shopping_bag_rounded': 'shop store buy trade',
+  'sports_esports_rounded': 'game gaming controller',
+  'star_rounded': 'favorite featured',
+  'tag_rounded': 'hash text channel',
+  'terminal_rounded': 'console shell code',
+  'theaters_rounded': 'movie film cinema',
+  'videocam_rounded': 'video camera stream',
+};

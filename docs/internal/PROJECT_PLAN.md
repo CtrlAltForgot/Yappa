@@ -2283,7 +2283,11 @@ Added 2026-12-09 (backend schema 9, `server/src/channel-layout.js`):
   builds the sidebar and computes moves. The owner drags channels, apps and
   category headings (or uses Move to Category), and the move is shown at once
   and undone if the server refuses it. Collapsed categories are local to the
-  device. Opening an app replaces the chat area (`_MainAreaSlot` in
+  device. Edit Category (`_CategorySettingsDialog` in `channel_sidebar.dart`)
+  has Overview (name) and Permissions pages; Permissions is a placeholder
+  where per-role category permissions and syncing them to the category's
+  channels belong once roles exist, which will need new backend fields on
+  `channel_categories` and a sync flag per channel. Opening an app replaces the chat area (`_MainAreaSlot` in
   `shell_screen.dart`). A backend without `layout` gets the old fixed Text
   Feeds / Voice Decks grouping with no category editing.
 - Adding an app later: add its id to `KNOWN_APPS` (backend) and
