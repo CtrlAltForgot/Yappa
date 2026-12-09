@@ -3040,6 +3040,22 @@ class ApiClient {
     );
   }
 
+  /// Gives a member the `admin` or `member` role. Owner only.
+  Future<void> setMemberRole({
+    required String baseUrl,
+    required String token,
+    required String userId,
+    required String role,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'PATCH',
+      '$normalized/api/admin/members/${Uri.encodeComponent(userId)}/role',
+      token: token,
+      body: {'role': role},
+    );
+  }
+
   List<ServerBan> _parseBans(Map<String, dynamic> json) {
     final bans = json['bans'];
     if (bans is! List) return const <ServerBan>[];
