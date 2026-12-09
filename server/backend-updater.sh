@@ -31,7 +31,7 @@ umask 022
 export LC_ALL=C
 export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-HELPER_VERSION=1
+HELPER_VERSION=2
 REPOSITORY="${YAPPA_UPDATE_REPOSITORY:-CtrlAltForgot/Yappa}"
 GITHUB_API="${YAPPA_UPDATE_GITHUB_API:-https://api.github.com}"
 CODELOAD="${YAPPA_UPDATE_CODELOAD:-https://codeload.github.com}"
@@ -207,22 +207,28 @@ github_get() {
 
 # Sets TARGET_TAG and TARGET_COMMIT to the newest published release, after
 # confirming that the release's tag points at the commit the release names.
+# GitHub's release list is not in release order (".9" comes before ".10"), so
+# the newest is chosen by version-sorting the tags.
 resolve_latest_release() {
-  local releases ref_json object_type object_sha
-  releases="$(github_get "$GITHUB_API/repos/$REPOSITORY/releases?per_page=1")" \
+  local releases release ref_json object_type object_sha
+  releases="$(github_get "$GITHUB_API/repos/$REPOSITORY/releases?per_page=100")" \
     || { ERROR="GitHub could not be reached to look up the newest release."; return 1; }
   TARGET_TAG="$(printf '%s' "$releases" | grep -oE '"tag_name": *"[^"]*"' \
-    | head -n 1 | sed -E 's/^"tag_name": *"//; s/"$//' || true)"
+    | sed -E 's/^"tag_name": *"//; s/"$//' | grep -E "$TAG_PATTERN" \
+    | awk '{ key = $0; if (key !~ /-dev\./) key = key "-dev.99999999"; print key "\t" $0 }' \
+    | sort -V -k1,1 | tail -n 1 | cut -f 2 || true)"
   if [[ ! "$TARGET_TAG" =~ $TAG_PATTERN ]]; then
-    ERROR="The newest release has an unexpected tag name."
+    ERROR="No published release with a valid tag was found."
     TARGET_TAG=""
     return 1
   fi
-  if printf '%s' "$releases" | grep -qE '"draft": *true'; then
+  release="$(github_get "$GITHUB_API/repos/$REPOSITORY/releases/tags/$TARGET_TAG")" \
+    || { ERROR="The newest release could not be read."; return 1; }
+  if printf '%s' "$release" | grep -qE '"draft": *true'; then
     ERROR="The newest release is still a draft."
     return 1
   fi
-  TARGET_COMMIT="$(printf '%s' "$releases" \
+  TARGET_COMMIT="$(printf '%s' "$release" \
     | grep -oE 'Exact source commit: `[a-f0-9]{40}`' | head -n 1 \
     | grep -oE '[a-f0-9]{40}' || true)"
   if [[ ! "$TARGET_COMMIT" =~ $COMMIT_PATTERN ]]; then

@@ -13,6 +13,7 @@ const { spawn, spawnSync } = require('child_process');
 const nacl = require('tweetnacl');
 
 const {
+  compareTags,
   createBackendUpdater,
   parseLatestRelease,
   REQUEST_FILE,
@@ -59,6 +60,15 @@ function checkReleaseParsing() {
   draft[0].draft = true;
   assert.equal(parseLatestRelease(draft, 'CtrlAltForgot/Yappa'), null);
   assert.equal(parseLatestRelease({}, 'CtrlAltForgot/Yappa'), null);
+  // GitHub's list order is not release order; the highest version wins.
+  const listed = [
+    ...releaseJson('v0.1.0-dev.20261209.9', COMMIT_A),
+    ...releaseJson('v0.1.0-dev.20261209.10', COMMIT_B),
+    ...releaseJson('v0.1.0-dev.20261208.12', COMMIT_C),
+  ];
+  assert.equal(parseLatestRelease(listed, 'CtrlAltForgot/Yappa').tag, 'v0.1.0-dev.20261209.10');
+  assert.ok(compareTags('v0.1.0', 'v0.1.0-dev.20261209.10') > 0);
+  assert.ok(compareTags('v0.1.0-dev.20261210', 'v0.1.0-dev.20261209.10') > 0);
 }
 
 async function checkUpdaterModule() {
@@ -239,7 +249,8 @@ done
 echo "$url" >> "${fixtures}/curl.log"
 case "$url" in
   file://*) src="\${url#file://}" ;;
-  */releases\\?per_page=1) src="${fixtures}/releases.json" ;;
+  */releases\\?per_page=100) src="${fixtures}/releases.json" ;;
+  */releases/tags/*) src="${fixtures}/release-\${url##*/}.json" ;;
   */git/ref/tags/*) src="${fixtures}/ref.json" ;;
   */tar.gz/*) src="${fixtures}/source-\${url##*/}.tar.gz" ;;
   *) exit 22 ;;
@@ -274,10 +285,20 @@ esac
 }
 
 function setLatest(env, tag, commit, refCommit = commit) {
+  // GitHub lists ".9" before ".10"; an older release is listed first so the
+  // helper has to pick the newest by version.
+  const older = releaseJson('v0.1.0-dev.20261209.1', COMMIT_A)[0];
+  const listed = [older, ...releaseJson(tag, commit)];
   fs.writeFileSync(
     path.join(env.fixtures, 'releases.json'),
-    JSON.stringify(releaseJson(tag, commit), null, 2),
+    JSON.stringify(listed, null, 2),
   );
+  for (const release of listed) {
+    fs.writeFileSync(
+      path.join(env.fixtures, `release-${release.tag_name}.json`),
+      JSON.stringify(release, null, 2),
+    );
+  }
   fs.writeFileSync(
     path.join(env.fixtures, 'ref.json'),
     JSON.stringify(
@@ -333,7 +354,7 @@ function checkHostHelper() {
   const env = setUpHost();
   makeSourceTarball(path.join(env.fixtures, `source-${COMMIT_B}.tar.gz`), COMMIT_B, 'release-b');
   makeSourceTarball(path.join(env.fixtures, `source-${COMMIT_C}.tar.gz`), COMMIT_C, 'release-c');
-  setLatest(env, 'v0.1.0-dev.20261209.6', COMMIT_B);
+  setLatest(env, 'v0.1.0-dev.20261209.10', COMMIT_B);
 
   // A heartbeat run never writes through a link the container planted.
   const victim = path.join(env.host, 'victim');
@@ -356,7 +377,7 @@ function checkHostHelper() {
   status = runHelper(env);
   assert.equal(status.state, 'succeeded', JSON.stringify(status));
   assert.equal(status.requestId, 'manualrequest01');
-  assert.equal(status.installedTag, 'v0.1.0-dev.20261209.6');
+  assert.equal(status.installedTag, 'v0.1.0-dev.20261209.10');
   assert.equal(status.installedCommit, COMMIT_B);
   assert.equal(deployed(env, 'src/server.js'), '// release-b\n');
   assert.equal(deployed(env, '.env'), 'SECRET=keep\n');
@@ -378,7 +399,7 @@ function checkHostHelper() {
   assert.equal(status.state, 'up_to_date');
 
   // A tag that does not point at the commit the release names is refused.
-  setLatest(env, 'v0.1.0-dev.20261209.7', COMMIT_C, COMMIT_A);
+  setLatest(env, 'v0.1.0-dev.20261209.11', COMMIT_C, COMMIT_A);
   request(env);
   status = runHelper(env);
   assert.equal(status.state, 'failed');
@@ -386,7 +407,7 @@ function checkHostHelper() {
   assert.equal(deployed(env, 'src/server.js'), '// release-b\n');
 
   // A release whose backend does not become healthy is rolled back.
-  setLatest(env, 'v0.1.0-dev.20261209.7', COMMIT_C);
+  setLatest(env, 'v0.1.0-dev.20261209.11', COMMIT_C);
   fs.writeFileSync(path.join(env.fixtures, 'health'), 'flaky\n');
   request(env, 'auto');
   status = runHelper(env);
