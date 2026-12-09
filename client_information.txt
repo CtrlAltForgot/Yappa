@@ -1,4 +1,4 @@
-📝 Yappa Update — September 29, 2026 📝
+📝 Yappa Update — December 8, 2026 📝
 
 This release brings Yappa’s client and self-hosted server back into sync and
 makes major progress toward a dependable first public release.
@@ -46,6 +46,10 @@ independent review justify that claim.
   avoiding unnecessary signing setup when you are alone in a voice deck.
   Encryption errors now identify the setup stage that failed instead of only
   showing a generic stack-overflow message.
+- If your connection to the server drops while you are in a voice deck, Yappa
+  now rejoins that deck automatically when the connection returns and keeps
+  your mute and deafen choices. Your microphone stays closed until a muted
+  call has been restored. This still needs a real two-person test.
 - Fixed a separate Linux call-join stack overflow in the secure local network
   connection. A real Nobara call stayed connected through the trusted HTTPS
   route without falling out of the deck during signaling.

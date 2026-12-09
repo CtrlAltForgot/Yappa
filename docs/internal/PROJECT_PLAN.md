@@ -183,6 +183,17 @@ instead of retaining a stale encrypted-media epoch. A recovered socket clears
 the warning without requiring the user to leave the server. Client lifecycle
 coverage exercises repeated connection failure and intentional disposal.
 
+As of 2026-12-08 a realtime outage no longer ends a call for good. When the
+socket becomes unavailable, the client records the current voice deck and the
+local mute/deafen state before the existing fail-closed teardown runs. After
+realtime reconnects (including a manual retry for the same server) it performs
+an ordinary fresh encrypted join of that deck, with up to three attempts, then
+reapplies the remembered mute state; the microphone stays closed until that
+has happened. Leaving, joining another deck, switching servers, signing out,
+or closing the app cancels the pending rejoin. No key or media state is kept
+across the outage. This is implemented in `AppState` and has passed static
+analysis only; a real interrupted two-client call has not been tested.
+
 The backend applies defensive HTTP headers, a configurable JSON body limit,
 and in-memory per-address rate limits to sign-in and YUID challenge endpoints.
 Browser CORS origins accept a comma-separated allowlist; wildcard mode remains
