@@ -9,7 +9,7 @@ a complete semantic-versioning policy.
 - Edit Category: a category settings window (right-click a category, or its
   gear on hover) with the name on Overview, a Permissions page that is a
   placeholder until roles exist, and Delete. It replaces Rename Category.
-- The channel icon and emoji picker has a search box and about 270 emojis
+- The channel icon and emoji picker has a search box and about 260 emojis
   that can be found by name or keyword.
 - DJ: a shared listening room for servers, like plug.dj. The owner turns it
   on in Server Admin > DJ and it appears in the channel list. Everyone with
