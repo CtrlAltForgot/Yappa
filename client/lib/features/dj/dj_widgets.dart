@@ -259,6 +259,9 @@ class DjTransportControls extends StatelessWidget {
   /// The sidebar size. The DJ tab uses the larger default.
   final bool compact;
 
+  /// Between the two, for sitting on a line with other buttons.
+  final bool medium;
+
   const DjTransportControls({
     super.key,
     required this.paused,
@@ -266,12 +269,31 @@ class DjTransportControls extends StatelessWidget {
     required this.onPlayPause,
     required this.onNext,
     this.compact = false,
+    this.medium = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final target = compact ? 34.0 : 48.0;
-    final disc = compact ? 28.0 : 40.0;
+    final target = compact
+        ? 34.0
+        : medium
+        ? 40.0
+        : 48.0;
+    final disc = compact
+        ? 28.0
+        : medium
+        ? 34.0
+        : 40.0;
+    final skipSize = compact
+        ? 22.0
+        : medium
+        ? 26.0
+        : 30.0;
+    final gap = compact
+        ? 2.0
+        : medium
+        ? 4.0
+        : 10.0;
     Widget button({
       required String key,
       required String tooltip,
@@ -296,9 +318,9 @@ class DjTransportControls extends StatelessWidget {
           key: 'dj-previous',
           tooltip: 'Back (restart, or the song before)',
           onPressed: onPrevious,
-          icon: Icon(Icons.skip_previous_rounded, size: compact ? 22 : 30),
+          icon: Icon(Icons.skip_previous_rounded, size: skipSize),
         ),
-        SizedBox(width: compact ? 2 : 10),
+        SizedBox(width: gap),
         button(
           key: 'dj-play-pause',
           tooltip: paused ? 'Play' : 'Pause',
@@ -317,18 +339,22 @@ class DjTransportControls extends StatelessWidget {
               child: Icon(
                 paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
                 key: ValueKey(paused),
-                size: compact ? 20 : 28,
+                size: compact
+                    ? 20
+                    : medium
+                    ? 24
+                    : 28,
                 color: const Color(0xFF101217),
               ),
             ),
           ),
         ),
-        SizedBox(width: compact ? 2 : 10),
+        SizedBox(width: gap),
         button(
           key: 'dj-next',
           tooltip: 'Next song',
           onPressed: onNext,
-          icon: Icon(Icons.skip_next_rounded, size: compact ? 22 : 30),
+          icon: Icon(Icons.skip_next_rounded, size: skipSize),
         ),
       ],
     );

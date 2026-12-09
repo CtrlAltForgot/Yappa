@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ: the now-playing card is more compact. Back, play/pause and next sit on
+  the same line as like, dislike, voteskip, add to playlist, stop and
+  volume. The idle list of the server's favourite songs shows five.
 - DJ: the small player above the voice controls now has media controls.
   Everyone gets like, dislike and voteskip plus their own volume; people who
   run the room also get back, play/pause, next and a timeline they can drag
