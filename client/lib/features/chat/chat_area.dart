@@ -2182,6 +2182,7 @@ class _VoiceDeckRoom extends StatelessWidget {
                 right: 10,
                 child: _MediaEncryptionBadge(
                   status: mediaE2eeStatus,
+                  enhanced: channel.enhancedEncryption,
                   failureReason: mediaE2eeFailureReason,
                   onRejoin: onRejoinVoiceDeck,
                 ),
@@ -2299,11 +2300,15 @@ class _VoiceDeckEmptyState extends StatelessWidget {
 
 class _MediaEncryptionBadge extends StatelessWidget {
   final MediaE2eeStatus status;
+
+  /// The channel takes a fresh key whenever someone joins.
+  final bool enhanced;
   final String? failureReason;
   final Future<void> Function()? onRejoin;
 
   const _MediaEncryptionBadge({
     required this.status,
+    this.enhanced = false,
     this.failureReason,
     this.onRejoin,
   });
@@ -2312,8 +2317,10 @@ class _MediaEncryptionBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final (label, icon, color) = switch (status) {
       MediaE2eeStatus.encrypted => (
-        'End-to-end encrypted',
-        Icons.lock_rounded,
+        enhanced
+            ? 'End-to-end encrypted • new key on every join'
+            : 'End-to-end encrypted',
+        enhanced ? Icons.shield_rounded : Icons.lock_rounded,
         const Color(0xFF54D17A),
       ),
       MediaE2eeStatus.establishing => (

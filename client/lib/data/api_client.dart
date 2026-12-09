@@ -1851,6 +1851,7 @@ class ApiClient {
     required String channelId,
     required String name,
     String? glyph,
+    bool? enhancedEncryption,
     VoiceChannelSettings? voiceSettings,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
@@ -1861,6 +1862,8 @@ class ApiClient {
       body: {
         'name': name,
         'glyph': glyph,
+        // Left out when unchanged, so an older server never sees the field.
+        'enhancedEncryption': ?enhancedEncryption,
         // Sent only when the editor changed them, so an older server (which
         // has no voice settings) is never asked to store any.
         if (voiceSettings != null) 'voiceSettings': voiceSettings.toJson(),

@@ -48,6 +48,12 @@ a complete semantic-versioning policy.
   people already in the deck; the other settings apply the next time the
   camera, screen share or call starts. Shared screen audio follows the
   deck's audio settings too.
+- Enhanced encryption per channel (needs the server update, schema 17).
+  Server owners can switch it on under Edit Channel for any encrypted
+  channel. A voice channel then switches to a new key every time someone
+  joins, so nobody can decode what was said before they arrived. A text
+  channel or voice side chat never copies its earlier messages to another
+  device. Enhanced channels show a small shield in the channel list.
 - Linux: Yappa comes back the way you left it. It remembers its window size
   and whether it was maximized (and its position on X11; Wayland desktops
   place windows themselves), and after an update restart it stays minimized
