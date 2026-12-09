@@ -265,10 +265,14 @@ function accessFor(user, settings) {
 // learn nothing about its configuration.
 function describeCalendarFor(user, settings) {
   const access = accessFor(user, settings);
+  // The current date on the calendar's own clock, so clients can mark today
+  // without a time-zone database.
+  const today = formatDate(wallPartsAt(Date.now(), settings.timezone));
   if (access.canManage) {
     return {
       enabled: settings.enabled,
       timezone: settings.timezone,
+      today,
       viewRoles: settings.viewRoles,
       editRoles: settings.editRoles,
       availableRoles: [...CALENDAR_ROLES],
@@ -276,7 +280,7 @@ function describeCalendarFor(user, settings) {
     };
   }
   if (access.canView) {
-    return { enabled: true, timezone: settings.timezone, ...access };
+    return { enabled: true, timezone: settings.timezone, today, ...access };
   }
   return { enabled: false, canManage: false, canView: false, canEdit: false };
 }

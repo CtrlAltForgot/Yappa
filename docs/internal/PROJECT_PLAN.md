@@ -2135,6 +2135,45 @@ The design must resolve and implement:
 
 ### Integrated Server Calendar
 
+First slice implemented on 2026-12-09 (backend schema 7, client UI):
+
+- Server Admin → Calendar lets the owner turn the calendar on, choose its IANA
+  time zone from the server's own list, and choose which roles can view it and
+  which can add and edit events. Only `owner` and `member` exist today; the
+  settings store role-name lists so real roles can slot in later. Edit access
+  is always a subset of view access, and the owner always has both.
+- Events have a title, optional place and details, and either a start/end
+  date and time or an all-day date range. Anyone with edit access can change
+  or delete any event.
+- Backend: `server/src/calendar.js`, mounted from `server.js`. Routes are
+  `GET /api/calendar`, `GET /api/calendar/timezones`,
+  `PATCH /api/calendar/settings`, and `GET/POST/PATCH/DELETE
+  /api/calendar/events`. Timed events are stored as UTC instants and all-day
+  events as dates. The client sends and receives wall-clock times on the
+  calendar's own clock and the server converts them, so the client needs no
+  time-zone database. A wall time that occurs twice resolves to its first
+  occurrence; one that never occurs moves forward by the gap.
+- Realtime: `calendar:changed` carries no content. Event changes are sent only
+  to sockets whose account can currently view the calendar; settings changes
+  are sent to everyone because they grant or remove access. Clients refetch.
+- Client: `CalendarMonthPanel` (month grid with the selected day's events),
+  `CalendarEventEditor`, `CalendarAdminSection`, and a Calendar button in the
+  top bar that appears only when the account can view the calendar. A client
+  talking to an older backend hides the calendar and tells the owner the
+  backend needs updating.
+- Verified by `server/test/calendar_integration.js` (time-zone maths including
+  daylight-saving gaps and overlaps, the schema 6→7 migration, authorization
+  for signed-out, member and owner accounts, hidden and disabled calendars,
+  input limits, range queries, and realtime signal scoping) and
+  `client/test/calendar_test.dart` (models, layout at several window sizes,
+  and the editor). It has not been run in a real client against a real server
+  and is not deployed to Unraid.
+
+Not in this slice: recurrence, RSVP and attendance, reminders and
+notifications, agenda/day/week views, links to channels or voice decks,
+search, per-event ownership rules, audit history, import/export, and any
+end-to-end encryption of calendar content.
+
 Each server should have a first-class calendar that works equally well for a
 small friend group and for organized, large-scale community events. It should
 not feel like an embedded third-party calendar or an isolated administration

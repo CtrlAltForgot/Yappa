@@ -13,8 +13,10 @@ const {
   formatWall,
   isValidTimeZone,
   listTimeZones,
+  readSettings,
   wallToUtcMs,
 } = require('../src/calendar');
+const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
 
 const port = 4186;
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -62,6 +64,67 @@ function checkTimeZoneMath() {
   assert.equal(isValidTimeZone(7), false);
   assert.ok(listTimeZones().includes('UTC'));
   assert.ok(listTimeZones().includes('Europe/London'));
+}
+
+// A database written by the previous schema gains the calendar tables, keeps
+// its existing rows, and starts with the calendar switched off.
+function checkMigrationFromSchema6() {
+  const migrationPath = path.join(testDir, 'schema6.db');
+  const defaults = {
+    serverName: 'Migration test',
+    serverDescription: 'Schema 6 fixture',
+  };
+  let db = createDb(migrationPath, defaults);
+  db.prepare(`
+    INSERT INTO users (username, username_normalized, password_hash, role, created_at)
+    VALUES ('keeper', 'keeper', 'not-a-real-hash', 'owner', ?)
+  `).run(new Date().toISOString());
+  const channelsBefore = db
+    .prepare('SELECT COUNT(*) AS value FROM channels')
+    .get().value;
+  db.exec(`
+    DROP TABLE calendar_events;
+    DROP TABLE calendar_settings;
+    DELETE FROM schema_migrations WHERE version >= 7;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (6, '2026-09-29T00:00:00.000Z');
+  `);
+  assert.equal(
+    db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
+      .value,
+    6,
+  );
+  db.close();
+
+  db = createDb(migrationPath, defaults);
+  try {
+    assert.equal(CURRENT_SCHEMA_VERSION, 7);
+    assert.equal(
+      db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
+        .value,
+      7,
+    );
+    assert.equal(
+      db.prepare("SELECT username FROM users WHERE username = 'keeper'").get()
+        .username,
+      'keeper',
+    );
+    assert.equal(
+      db.prepare('SELECT COUNT(*) AS value FROM channels').get().value,
+      channelsBefore,
+    );
+    assert.equal(
+      db.prepare('SELECT COUNT(*) AS value FROM calendar_events').get().value,
+      0,
+    );
+    const settings = readSettings(db);
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.timezone, 'UTC');
+    assert.deepEqual(settings.viewRoles, ['owner', 'member']);
+    assert.deepEqual(settings.editRoles, ['owner']);
+  } finally {
+    db.close();
+  }
 }
 
 function identity(username) {
@@ -202,6 +265,7 @@ function settle() {
 
 async function run() {
   checkTimeZoneMath();
+  checkMigrationFromSchema6();
   await waitForServer();
 
   const owner = identity('calowner');
@@ -226,6 +290,8 @@ async function run() {
   // Off by default. The owner sees its configuration; a member sees nothing.
   let ownerView = await call(owner, 'GET', '/api/calendar');
   assert.equal(ownerView.status, 200);
+  assert.match(ownerView.json.calendar.today, /^\d{4}-\d{2}-\d{2}$/);
+  delete ownerView.json.calendar.today;
   assert.deepEqual(ownerView.json.calendar, {
     enabled: false,
     timezone: 'UTC',
@@ -280,6 +346,8 @@ async function run() {
 
   // By default members can look but not change anything.
   memberView = await call(member, 'GET', '/api/calendar');
+  assert.match(memberView.json.calendar.today, /^\d{4}-\d{2}-\d{2}$/);
+  delete memberView.json.calendar.today;
   assert.deepEqual(memberView.json.calendar, {
     enabled: true,
     timezone: 'America/Chicago',

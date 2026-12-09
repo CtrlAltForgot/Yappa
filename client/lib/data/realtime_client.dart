@@ -96,6 +96,9 @@ class RealtimeClient {
   final RealtimeMlsDeliveryCallback? onMlsDelivery;
   final RealtimeHistoryRecoveryReadyCallback? onHistoryRecoveryReady;
 
+  /// The server calendar or this account's access to it changed.
+  final RealtimeLifecycleCallback? onCalendarChanged;
+
   io.Socket? _socket;
   Timer? _presencePingTimer;
   bool _disposed = false;
@@ -118,6 +121,7 @@ class RealtimeClient {
     this.onMediaEnvelope,
     this.onMlsDelivery,
     this.onHistoryRecoveryReady,
+    this.onCalendarChanged,
   });
 
   bool get isConnected => _socket?.connected == true;
@@ -353,6 +357,10 @@ class RealtimeClient {
       } catch (error) {
         onError('Failed to parse encrypted-history recovery update: $error');
       }
+    });
+
+    socket.on('calendar:changed', (_) {
+      onCalendarChanged?.call();
     });
 
     _socket = socket;

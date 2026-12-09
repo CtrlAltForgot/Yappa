@@ -877,6 +877,31 @@ first full public release, but their detailed designs are not yet approved.
 They extend Yappa's security and privacy surface and must not be treated as
 presentation-only client features.
 
+Calendar status, 2026-12-09: a first slice of the server calendar is
+implemented and makes these decisions. Calendar content (titles, details,
+places, times, and the creator's account) is stored as plaintext in the server
+database and is readable by the server operator and anyone with database or
+backup access; it is not end-to-end encrypted and must never be described as
+such. Authorization is enforced on every request from the account's current
+role: the owner manages settings; viewing requires the calendar to be enabled
+and the role to be in the view list; adding, editing, and deleting require the
+edit list, which the server keeps a subset of the view list. An account that
+cannot view the calendar receives the same `calendar_unavailable` answer
+whether the calendar is off or hidden, and `GET /api/calendar` tells it only
+that no calendar is available. Banned and signed-out accounts are rejected by
+the existing session middleware. Text fields are length-limited and stripped
+of control characters, time zones are validated against the runtime's IANA
+data, ranges and event spans are bounded, the calendar holds at most 5,000
+events, writes use the existing per-account content and account mutation rate
+limits and the durable-storage guard, and realtime sends only a content-free
+`calendar:changed` signal (to viewers for event changes, to everyone for
+settings changes). Calendar data is inside `data/` and therefore inside the
+existing backup and restore boundary. Integration tests cover these paths.
+Still undefined and unimplemented: recurrence, invitations and attendee
+lists, reminders, links to channels or voice decks, per-event ownership,
+audit records, retention, export, and real multi-client validation. The list
+below remains the gate for a public release.
+
 Calendar implementation must define:
 
 - Authorization for creating, editing, cancelling, deleting, inviting,

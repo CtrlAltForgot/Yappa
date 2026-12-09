@@ -26,6 +26,7 @@ import '../data/secret_storage.dart';
 import '../data/voice_transport_service.dart';
 import '../data/yuid_identity_service.dart';
 import '../data/video_preferences.dart';
+import '../models/calendar_model.dart';
 import '../models/channel_model.dart';
 import '../models/member_model.dart';
 import '../models/link_preview_model.dart';
@@ -116,6 +117,9 @@ class AppState extends ChangeNotifier {
   Future<void> _voiceAbortFuture = Future<void>.value();
   _VoiceRejoinIntent? _voiceRejoinIntent;
   bool _voiceRejoinRunning = false;
+  ServerCalendar _calendar = ServerCalendar.unavailable;
+  String? _calendarServerId;
+  int _calendarRevision = 0;
   final Set<String> _voiceOfferInFlightPeerIds = {};
 
   static const double _defaultVoiceActivityStartThreshold = 0.12;
@@ -344,6 +348,139 @@ class AppState extends ChangeNotifier {
 
   bool get isSelectedServerOwner =>
       permissionsForServer(selectedServerId).isOwner;
+
+  /// The selected server's calendar as this account may see it.
+  ServerCalendar get selectedServerCalendar =>
+      _calendarServerId != null && _calendarServerId == selectedServerId
+      ? _calendar
+      : ServerCalendar.unavailable;
+
+  /// Changes whenever the server reports a calendar change, so open calendar
+  /// views know to reload their events.
+  int get calendarRevision => _calendarRevision;
+
+  ({ChatServer server, String token}) _selectedCalendarContext() {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null) {
+      throw Exception('Sign in to this server to use its calendar.');
+    }
+    return (server: server, token: token);
+  }
+
+  Never _rethrowCalendarError(Object error) {
+    if (error is ApiException) {
+      if (error.statusCode == 404 && error.code == null) {
+        throw Exception(
+          'This server needs a Yappa backend update before it can use the calendar.',
+        );
+      }
+      throw Exception(error.message);
+    }
+    throw Exception('Could not reach this server\'s calendar.');
+  }
+
+  /// Reloads what this account may do with the selected server's calendar.
+  /// Servers without calendar support simply report it as unavailable.
+  Future<void> refreshSelectedServerCalendar() async {
+    final serverId = selectedServerId;
+    final server = _serverById(serverId);
+    final token = _tokensByServerId[serverId];
+    if (server == null || token == null) return;
+    ServerCalendar next;
+    try {
+      next = await _api.fetchCalendar(baseUrl: server.address, token: token);
+    } catch (_) {
+      if (_calendarServerId == serverId) return;
+      next = ServerCalendar.unavailable;
+    }
+    _calendar = next;
+    _calendarServerId = serverId;
+    notifyListeners();
+  }
+
+  Future<ServerCalendar> updateSelectedCalendarSettings(
+    Map<String, dynamic> patch,
+  ) async {
+    final context = _selectedCalendarContext();
+    try {
+      final updated = await _api.updateCalendarSettings(
+        baseUrl: context.server.address,
+        token: context.token,
+        patch: patch,
+      );
+      _calendar = updated;
+      _calendarServerId = context.server.id;
+      notifyListeners();
+      return updated;
+    } catch (error) {
+      _rethrowCalendarError(error);
+    }
+  }
+
+  Future<List<String>> fetchSelectedCalendarTimezones() async {
+    final context = _selectedCalendarContext();
+    try {
+      return await _api.fetchCalendarTimezones(
+        baseUrl: context.server.address,
+        token: context.token,
+      );
+    } catch (error) {
+      _rethrowCalendarError(error);
+    }
+  }
+
+  Future<List<CalendarEvent>> fetchSelectedCalendarEvents({
+    required CalendarDay from,
+    required CalendarDay to,
+  }) async {
+    final context = _selectedCalendarContext();
+    try {
+      return await _api.fetchCalendarEvents(
+        baseUrl: context.server.address,
+        token: context.token,
+        from: from,
+        to: to,
+      );
+    } catch (error) {
+      _rethrowCalendarError(error);
+    }
+  }
+
+  Future<CalendarEvent> saveSelectedCalendarEvent({
+    required Map<String, dynamic> event,
+    String? eventId,
+  }) async {
+    final context = _selectedCalendarContext();
+    try {
+      final saved = await _api.saveCalendarEvent(
+        baseUrl: context.server.address,
+        token: context.token,
+        event: event,
+        eventId: eventId,
+      );
+      _calendarRevision += 1;
+      notifyListeners();
+      return saved;
+    } catch (error) {
+      _rethrowCalendarError(error);
+    }
+  }
+
+  Future<void> deleteSelectedCalendarEvent(String eventId) async {
+    final context = _selectedCalendarContext();
+    try {
+      await _api.deleteCalendarEvent(
+        baseUrl: context.server.address,
+        token: context.token,
+        eventId: eventId,
+      );
+      _calendarRevision += 1;
+      notifyListeners();
+    } catch (error) {
+      _rethrowCalendarError(error);
+    }
+  }
 
   ServerSettings? get selectedServerSettings =>
       _serverSettingsByServerId[selectedServerId];
@@ -3245,6 +3382,13 @@ class AppState extends ChangeNotifier {
         _lastError = null;
         notifyListeners();
         _resumeVoiceDeckAfterReconnect(serverId);
+        unawaited(refreshSelectedServerCalendar());
+      },
+      onCalendarChanged: () {
+        if (_activeServerId != serverId) return;
+        _calendarRevision += 1;
+        notifyListeners();
+        unawaited(refreshSelectedServerCalendar());
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
       onError: (_) {
