@@ -19,6 +19,23 @@ independent review justify that claim.
   wordmark. It
   replaces the squished "YAPPA" wordmark in the taskbar and app launcher.
 
+- Talk over music: when someone in your voice channel speaks, the DJ music
+  on your device dips so you can hear them, and comes back when they stop.
+  Only you hear the change, and people listening outside the channel are
+  not affected. Your own voice does not dip your own music, and for someone
+  singing along the music only dips halfway. Settings > Audio > Talk over
+  music has the switches (voices, text to speech) and how far the music
+  drops.
+
+- Sing along: in a voice channel with the DJ playing, Yappa now keeps
+  everyone's music on the same beat (within a few hundredths of a second,
+  where before it could be more than half a second apart). When one person
+  sings, everyone else's music plays a touch later so the singer's voice
+  lands in time with it. Nothing to switch on. Voice still takes time to
+  travel, so the person singing hears the others a little late; headphones
+  help. Settings > Audio > Sing along has a fine-tune slider and an off
+  switch.
+
 - New DJ room: server owners can turn on DJ under Server Admin > DJ, and it
   shows up in the channel list. Everyone who has the server open hears the
   same song at the same moment, no voice channel needed, and you set your

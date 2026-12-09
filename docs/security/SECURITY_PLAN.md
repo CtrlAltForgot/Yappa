@@ -1044,6 +1044,12 @@ Current shared-music state (DJ app, schema 15, 2026-12-09; design in
   (250 songs per request, 5,000 queued in total) and still matches through its
   own allowlisted lookups, so a client cannot make the server fetch an
   arbitrary URL.
+- Sing along: each device in a voice deck sends the others its estimated
+  sending delay (one integer, milliseconds) every five seconds as a LiveKit
+  data message on topic `yappa.sing.delay`. It is not end-to-end encrypted,
+  so the media server sees it; it carries nothing else. Received values are
+  size-checked and clamped to 0-1500 ms, and only shift the receiver's own
+  music playback.
 - Authorization: every DJ route requires a session and the view or queue role
   check (`accessFor`); settings, queue reordering, clearing and stopping are
   owner-only; members remove only their own queue entries and change only their

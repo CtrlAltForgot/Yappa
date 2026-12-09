@@ -2659,6 +2659,11 @@ Added 2026-12-09 (backend schema 15, `server/src/dj.js`, `dj-match.js`,
 and `client/lib/features/dj/`). Details and operating notes:
 [DJ.md](DJ.md).
 
+- Sing along (2026-12-09, client only, no backend change): in a voice deck
+  the DJ player is held within 35 ms of the server clock, and when one
+  person is singing every other device delays its music by that person's
+  measured voice delay. Automatic, with an off switch and fine-tune in
+  Settings > Audio. Not yet checked with real audio. See DJ.md "Sing along".
 - A plug.dj-style shared listening room. Off by default; the owner turns it
   on in Server Admin > DJ and picks who can listen (`viewRoles`) and who can
   queue and make playlists (`queueRoles`), the longest song (default 15 min),

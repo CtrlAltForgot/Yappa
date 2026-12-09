@@ -11,6 +11,8 @@ import 'dart:convert';
 
 import '../models/dj_model.dart';
 import 'api_client.dart';
+import 'audio_preferences.dart';
+import 'sing_along.dart';
 
 /// The DJ app on the client: what the selected server's DJ room is doing,
 /// and the local player that keeps this device in sync with it.
@@ -27,7 +29,6 @@ import 'api_client.dart';
 class DjController extends ChangeNotifier {
   static const _volumeKey = 'yappa_dj_volume';
   static const _listeningKey = 'yappa_dj_listening';
-  static const _driftToleranceMs = 600;
 
   final ApiClient _api;
 
@@ -57,6 +58,16 @@ class DjController extends ChangeNotifier {
   int? _loadedStartedAt;
   bool _playing = false;
   int _lastSeekAt = 0;
+  // In a voice call the music is held much closer to the clock, so people
+  // singing along are on the same beat (see sing_along.dart).
+  final PlaybackAligner _aligner = PlaybackAligner();
+  int _musicDelayMs = 0;
+  // Ducking: what is asking for quieter music (a voice in the call, text to
+  // speech) and the level each wants, as a share of this device's volume.
+  final Map<String, double> _duckRequests = {};
+  double _duckGain = 1;
+  Timer? _duckTimer;
+  bool _calibrating = false;
   bool _syncing = false;
   bool _syncAgain = false;
   Timer? _syncTimer;
@@ -84,6 +95,47 @@ class DjController extends ChangeNotifier {
 
   /// True when sound is coming out right now.
   bool get audible => shouldListen && _playing;
+
+  /// How far behind the room this device plays, to line the music up with
+  /// someone singing in the voice call. Zero most of the time.
+  int get musicDelayMs => _musicDelayMs;
+
+  /// True while the music is being held tight to the clock for a call.
+  bool get tightSync => _aligner.tight;
+
+  /// Called by sing along. [tight] while this device is in a voice call;
+  /// [musicDelayMs] is how much later than the room to play.
+  void setVoiceSync({required bool tight, required int musicDelayMs}) {
+    final delay = tight ? musicDelayMs.clamp(0, 1500) : 0;
+    if (tight == _aligner.tight && delay == _musicDelayMs) return;
+    final becameTight = tight && !_aligner.tight;
+    _aligner.tight = tight;
+    _musicDelayMs = delay;
+    _aligner.targetMoved();
+    // Move now instead of waiting out the pause between corrections.
+    _lastSeekAt = 0;
+    if (becameTight) unawaited(_calibrateClock());
+    notifyListeners();
+    _sync();
+  }
+
+  /// Several quick round trips; the fastest gives the best clock reading.
+  Future<void> _calibrateClock() async {
+    if (_calibrating) return;
+    _calibrating = true;
+    try {
+      for (var i = 0; i < 5 && _aligner.tight && _serverId != null; i += 1) {
+        await refreshState();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+    } finally {
+      _calibrating = false;
+    }
+  }
+
+  /// Where the player should be in the current song, in milliseconds.
+  int _expectedMs(DjNowPlaying current) =>
+      serverNow - current.startedAt - _musicDelayMs;
 
   /// Milliseconds since the epoch on the server's clock.
   int get serverNow => DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
@@ -129,6 +181,7 @@ class DjController extends ChangeNotifier {
       _room = DjRoomState.empty;
       _clockOffsetMs = 0;
       _bestRttMs = 1 << 30;
+      _aligner.reset();
       _downloads.clear();
       _downloadFailedAt.clear();
       _cacheDir = null;
@@ -161,6 +214,10 @@ class DjController extends ChangeNotifier {
     _calibrateTimer = null;
     _startTimer?.cancel();
     _startTimer = null;
+    _duckTimer?.cancel();
+    _duckTimer = null;
+    _duckRequests.clear();
+    _duckGain = 1;
     unawaited(_stopPlayer());
     notifyListeners();
   }
@@ -247,7 +304,9 @@ class DjController extends ChangeNotifier {
       );
       final rtt = receivedAt - sentAt;
       // The fastest round trip gives the best clock estimate.
-      if (rtt <= _bestRttMs + 50) {
+      // A reading is off by at most half its round trip, so in a call only
+      // one about as fast as the best so far may replace it.
+      if (rtt <= _bestRttMs + (_aligner.tight ? 5 : 50)) {
         _bestRttMs = rtt < _bestRttMs ? rtt : _bestRttMs;
         _clockOffsetMs = state.serverTime + rtt ~/ 2 - receivedAt;
       }
@@ -308,7 +367,68 @@ class DjController extends ChangeNotifier {
   }
 
   // A squared curve feels more even than a linear one.
-  double get _playerVolume => _volume * _volume;
+  double get _playerVolume {
+    final level = _volume * _duckGain;
+    return level * level;
+  }
+
+  // ---- Ducking ----
+
+  /// The music's level right now as a share of this device's volume: 1
+  /// normally, lower while speech is being kept clear of it.
+  double get duckGain => _duckGain;
+
+  /// Text to speech (or anything else that speaks on this device) calls
+  /// this when it starts and stops, and the music drops out of its way if
+  /// the person has that switched on. [source] names the caller, so two
+  /// kinds of speech do not cancel each other's request.
+  void setSpeechPlaying(String source, bool playing) => setDuck(
+    'speech:$source',
+    playing && YappaAudioPreferences.duckForSpeech
+        ? YappaAudioPreferences.duckLevel
+        : null,
+  );
+
+  /// Asks for the music at [level] (0 to 1) on this device only, or
+  /// withdraws the request with null. The lowest level asked for wins.
+  /// The change is a short fade, quick down and slower back up.
+  void setDuck(String source, double? level) {
+    if (level == null) {
+      if (_duckRequests.remove(source) == null) return;
+    } else {
+      final safe = level.clamp(0.0, 1.0);
+      if (_duckRequests[source] == safe) return;
+      _duckRequests[source] = safe;
+    }
+    _duckTimer ??= Timer.periodic(
+      const Duration(milliseconds: _duckStepMs),
+      (_) => _stepDuck(),
+    );
+  }
+
+  static const _duckStepMs = 30;
+  static const _duckDownMs = 150;
+  static const _duckUpMs = 600;
+
+  double get _duckTarget =>
+      _duckRequests.values.fold(1.0, (lowest, level) => min(lowest, level));
+
+  void _stepDuck() {
+    final target = _duckTarget;
+    if (target < _duckGain) {
+      _duckGain = max(target, _duckGain - _duckStepMs / _duckDownMs);
+    } else {
+      _duckGain = min(target, _duckGain + _duckStepMs / _duckUpMs);
+    }
+    if (_duckGain == target) {
+      _duckTimer?.cancel();
+      _duckTimer = null;
+    }
+    final player = _player;
+    if (player != null && _playing) {
+      unawaited(player.setVolume(_playerVolume).catchError((_) {}));
+    }
+  }
 
   Future<Directory> _cacheDirectory() async {
     final existing = _cacheDir;
@@ -477,7 +597,7 @@ class DjController extends ChangeNotifier {
         _setProblem(null);
         return;
       }
-      var expected = serverNow - current.startedAt;
+      var expected = _expectedMs(current);
       if (expected >= current.durationMs - 250) {
         await _stopPlayer();
         return;
@@ -496,22 +616,26 @@ class DjController extends ChangeNotifier {
       // The owner moved the song (seek, restart or resume): jump right away.
       final moved = _loadedStartedAt != current.startedAt;
       if (!_playing || moved) {
-        await player.seek(Duration(milliseconds: expected)).timeout(step);
+        await _seekTo(player, current, step);
         if (!_playing) await player.resume().timeout(step);
         _playing = true;
         _loadedStartedAt = current.startedAt;
-        _lastSeekAt = now;
+        _lastSeekAt = DateTime.now().millisecondsSinceEpoch;
+        _aligner.targetMoved();
         _setProblem(null);
         notifyListeners();
         return;
       }
+      if (now - _lastSeekAt < _aligner.minIntervalMs) return;
+      // Reading the position takes a moment; compare it with where the
+      // song should have been halfway through the read.
+      final before = _expectedMs(current);
       final actual = await player.getCurrentPosition().timeout(step);
-      if (actual == null || now - _lastSeekAt < 3000) return;
-      expected = serverNow - current.startedAt;
-      if ((actual.inMilliseconds - expected).abs() > _driftToleranceMs) {
-        await player.seek(Duration(milliseconds: expected)).timeout(step);
-        _lastSeekAt = now;
-      }
+      if (actual == null) return;
+      expected = (before + _expectedMs(current)) ~/ 2;
+      if (!_aligner.shouldCorrect(actual.inMilliseconds - expected)) return;
+      await _seekTo(player, current, step);
+      _lastSeekAt = DateTime.now().millisecondsSinceEpoch;
     } catch (error) {
       _playing = false;
       _loadedPlayId = null;
@@ -529,6 +653,18 @@ class DjController extends ChangeNotifier {
       _player = null;
       if (stuck != null) unawaited(stuck.dispose().catchError((_) {}));
     }
+  }
+
+  Future<void> _seekTo(
+    AudioPlayer player,
+    DjNowPlaying current,
+    Duration step,
+  ) async {
+    final target = (_expectedMs(current) + _aligner.seekBiasMs).clamp(
+      0,
+      current.durationMs,
+    );
+    await player.seek(Duration(milliseconds: target)).timeout(step);
   }
 
   void _setProblem(String? problem) {
@@ -797,6 +933,7 @@ class DjController extends ChangeNotifier {
     _syncTimer?.cancel();
     _calibrateTimer?.cancel();
     _startTimer?.cancel();
+    _duckTimer?.cancel();
     final player = _player;
     _player = null;
     if (player != null) unawaited(player.dispose());
