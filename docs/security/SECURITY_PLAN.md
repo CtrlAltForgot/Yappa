@@ -321,6 +321,16 @@ model; future private-channel roles must extend the matrix before release.
 
 ## Priority 2: Session and Account Hardening
 
+Account creation is open by default: any client that reaches the server and
+presents a valid YUID proof can create a member account, and a public server's
+address appears in certificate-transparency records. As of 2026-12-08 the
+backend accepts `ACCOUNT_REGISTRATION=closed`, which refuses new accounts with
+HTTP 403 `registration_closed` once the owner account exists while leaving
+existing sign-ins unchanged. A disposable-server integration test covers
+closed bootstrap, the open default, and closing again with existing accounts.
+There is no in-app toggle or invitation flow yet, and the setting has not been
+deployed to Unraid.
+
 1. Store server-side session-token hashes rather than reusable raw tokens.
    Implemented on 2026-07-23 with transparent migration of active legacy
    sessions; logout, ban revocation, HTTP auth, and Socket.IO auth all use the

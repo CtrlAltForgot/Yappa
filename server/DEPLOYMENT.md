@@ -313,6 +313,14 @@ certificate-transparency records. If the ISP changes it, rerun
 `./start-yappa.sh`; automatic mode updates the address fields and obtains a new
 IP certificate while preserving all server secrets and application data.
 
+By default anyone who can reach a Yappa server can create an account on it,
+and the address of a public server is discoverable. Once everyone you expect
+has joined, set `ACCOUNT_REGISTRATION=closed` in `.env` and restart the
+stack. Existing accounts keep signing in; requests that would create a new
+account are refused with `registration_closed`. Set it back to `open` to let
+someone new join. A brand-new server still creates its first (owner) account
+while closed.
+
 Routers without NAT loopback may prevent a host on the same LAN from reaching
 its own public IP even while outside users can connect. Yappa packages a
 hardened, unprivileged LAN-only discovery relay on UDP `41200`; do not forward

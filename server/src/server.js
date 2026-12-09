@@ -109,6 +109,11 @@ const NEW_ACCOUNT_PASSWORD_MIN_LENGTH = integerEnvironmentValue(
   10,
   { min: 10, max: 64 },
 );
+// "closed" stops new accounts from being created once the owner account
+// exists. Existing accounts keep signing in normally. Anything else is "open".
+const ACCOUNT_REGISTRATION_CLOSED =
+  String(process.env.ACCOUNT_REGISTRATION || 'open').trim().toLowerCase() ===
+  'closed';
 const CHALLENGE_RATE_LIMIT_WINDOW_MS = integerEnvironmentValue(
   'CHALLENGE_RATE_LIMIT_WINDOW_MS',
   60 * 1000,
@@ -3533,6 +3538,16 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
   }
 
   if (!user) {
+    const existingCount = db.prepare('SELECT COUNT(*) AS value FROM users').get().value;
+    if (ACCOUNT_REGISTRATION_CLOSED && Number(existingCount) > 0) {
+      return apiError(
+        res,
+        403,
+        'registration_closed',
+        'This server is not accepting new accounts.',
+      );
+    }
+
     if (password.length < NEW_ACCOUNT_PASSWORD_MIN_LENGTH) {
       return apiError(
         res,
@@ -3542,7 +3557,6 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
       );
     }
 
-    const existingCount = db.prepare('SELECT COUNT(*) AS value FROM users').get().value;
     const role = Number(existingCount) === 0 ? 'owner' : 'member';
     const existingYuidUser = getUserByYuid(db, yuidVerification.yuid);
     if (existingYuidUser) {
@@ -3603,7 +3617,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
     const presentedYuidPublicKey = yuidVerification.yuidPublicKey;
     const currentYuid = String(user.yuid || '').trim();
     const currentYuidPublicKey = String(user.yuid_public_key || '').trim();
-    const needsInitialBinding = currentYuid.isEmpty || currentYuidPublicKey.isEmpty;
+    const needsInitialBinding = !currentYuid || !currentYuidPublicKey;
     const needsRebind =
       (!needsInitialBinding && currentYuid !== presentedYuid) ||
       (!needsInitialBinding && currentYuidPublicKey !== presentedYuidPublicKey);
