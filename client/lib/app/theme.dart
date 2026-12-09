@@ -40,12 +40,17 @@ class YappaAppearance {
   static const _accentKey = 'yappa_accent_preset';
   static const _fontKey = 'yappa_font_preset';
   static const _customAccentKey = 'yappa_custom_accent_hex';
+  static const _fontFamilyKey = 'yappa_font_family';
 
   static final ValueNotifier<int> notifier = ValueNotifier<int>(0);
 
   static YappaAccentPreset accentPreset = YappaAccentPreset.crimson;
   static YappaFontPreset fontPreset = YappaFontPreset.system;
   static Color customAccentGlow = const Color(0xFFDA5368);
+
+  /// An installed system font family chosen by name. When set it wins over
+  /// [fontPreset].
+  static String? fontFamily;
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -66,6 +71,11 @@ class YappaAppearance {
 
     customAccentGlow =
         _colorFromHex(savedCustomAccent) ?? const Color(0xFFDA5368);
+
+    final savedFamily = prefs.getString(_fontFamilyKey)?.trim();
+    fontFamily = savedFamily == null || savedFamily.isEmpty
+        ? null
+        : savedFamily;
 
     _applyAccentPreset(accentPreset);
   }
@@ -94,14 +104,47 @@ class YappaAppearance {
 
   static Future<void> setFontPreset(YappaFontPreset preset) async {
     fontPreset = preset;
+    fontFamily = null;
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_fontKey, preset.name);
+    await prefs.remove(_fontFamilyKey);
 
     notifier.value = notifier.value + 1;
   }
 
+  /// Uses an installed font family by name, or the built-in presets when
+  /// [family] is null or blank.
+  static Future<void> setFontFamily(String? family) async {
+    final trimmed = family?.trim();
+    final prefs = await SharedPreferences.getInstance();
+    if (trimmed == null || trimmed.isEmpty) {
+      fontFamily = null;
+      await prefs.remove(_fontFamilyKey);
+    } else {
+      fontFamily = trimmed;
+      await prefs.setString(_fontFamilyKey, trimmed);
+    }
+    notifier.value = notifier.value + 1;
+  }
+
+  /// Human-readable name of the font in use.
+  static String get currentFontLabel {
+    final family = fontFamily;
+    if (family != null) return family;
+    switch (fontPreset) {
+      case YappaFontPreset.system:
+        return 'Default';
+      case YappaFontPreset.serif:
+        return 'Serif';
+      case YappaFontPreset.monospace:
+        return 'Monospace';
+    }
+  }
+
   static String? get currentFontFamily {
+    final family = fontFamily;
+    if (family != null) return family;
     switch (fontPreset) {
       case YappaFontPreset.system:
         return null;
@@ -145,7 +188,10 @@ class YappaAppearance {
     }
   }
 
-  static void _applyCustomAccentColor(Color color) {
+  /// The glow, soft and dark accent shades Yappa derives from [color].
+  static ({Color accent, Color accentSoft, Color accentGlow}) accentShades(
+    Color color,
+  ) {
     final hsl = HSLColor.fromColor(color);
     final accent = hsl
         .withSaturation((hsl.saturation * 0.88).clamp(0.35, 1.0))
@@ -160,9 +206,33 @@ class YappaAppearance {
         .withLightness(hsl.lightness.clamp(0.42, 0.72))
         .toColor();
 
-    NewChatColors.accent = accent;
-    NewChatColors.accentSoft = accentSoft;
-    NewChatColors.accentGlow = accentGlow;
+    return (accent: accent, accentSoft: accentSoft, accentGlow: accentGlow);
+  }
+
+  static void _applyCustomAccentColor(Color color) {
+    final shades = accentShades(color);
+    NewChatColors.accent = shades.accent;
+    NewChatColors.accentSoft = shades.accentSoft;
+    NewChatColors.accentGlow = shades.accentGlow;
+  }
+
+  /// `#RRGGBB` for [color].
+  static String colorToRgbHex(Color color) {
+    final rgb = color.toARGB32() & 0xFFFFFF;
+    return '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  }
+
+  /// Parses `#RGB`, `#RRGGBB` or `#AARRGGBB` (the `#` is optional).
+  static Color? parseColorHex(String input) {
+    var hex = input.trim().replaceFirst('#', '');
+    if (hex.length == 3) {
+      hex = hex.split('').map((c) => '$c$c').join();
+    }
+    if (hex.length == 6) hex = 'FF$hex';
+    if (hex.length != 8 || !RegExp(r'^[0-9a-fA-F]{8}$').hasMatch(hex)) {
+      return null;
+    }
+    return Color(int.parse(hex, radix: 16)).withAlpha(0xFF);
   }
 
   static String _colorToHex(Color color) {

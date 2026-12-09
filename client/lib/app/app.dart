@@ -32,6 +32,8 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
       beforeRestart: () async {
         await _appState?.prepareForAppExit();
       },
+      // Automatic updates restart Yappa, so never do it mid-call.
+      isBusy: () => _appState?.voiceTransportJoined ?? false,
     );
     unawaited(_updates.start().catchError((_) {}));
   }
@@ -94,13 +96,16 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
               title: 'Yappa',
               debugShowCheckedModeBanner: false,
               theme: buildYappaTheme(),
-              builder: (context, child) => NetworkAssetScope(
-                loader: appState.downloadNetworkAsset,
-                child: Column(
-                  children: [
-                    AppUpdateBanner(controller: _updates),
-                    Expanded(child: child ?? const SizedBox.shrink()),
-                  ],
+              builder: (context, child) => AppUpdateScope(
+                controller: _updates,
+                child: NetworkAssetScope(
+                  loader: appState.downloadNetworkAsset,
+                  child: Column(
+                    children: [
+                      AppUpdateBanner(controller: _updates),
+                      Expanded(child: child ?? const SizedBox.shrink()),
+                    ],
+                  ),
                 ),
               ),
               home: appState.hasActiveSession

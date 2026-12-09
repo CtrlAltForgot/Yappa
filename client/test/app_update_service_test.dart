@@ -64,6 +64,18 @@ Map<String, Object?> _release({
 class _FakeUpdateService extends AppUpdateService {
   AppUpdateRelease? next;
   int checks = 0;
+  int prepares = 0;
+
+  @override
+  Future<PreparedAppUpdate> prepare({
+    required AppUpdateRelease release,
+    required AppUpdatePlatform platform,
+    Directory? installDirectory,
+    void Function(double fraction)? onProgress,
+  }) async {
+    prepares += 1;
+    throw const AppUpdateException('test: download refused');
+  }
 
   @override
   Future<AppUpdateRelease?> check({
@@ -233,11 +245,14 @@ void main() {
         ),
         isNull,
       );
-      expect(selectAppUpdate(
-        releases: 'unexpected',
-        platform: AppUpdatePlatform.linuxX64,
-        build: _runningBuild,
-      ), isNull);
+      expect(
+        selectAppUpdate(
+          releases: 'unexpected',
+          platform: AppUpdatePlatform.linuxX64,
+          build: _runningBuild,
+        ),
+        isNull,
+      );
     });
 
     test('uses the asset digest when GitHub supplies one', () {
@@ -329,6 +344,89 @@ void main() {
 
       await controller.checkNow();
       expect(service.checks, 2);
+      expect(controller.stage, AppUpdateStage.available);
+    });
+
+    test('installs on its own when automatic updates are on', () async {
+      final service = _FakeUpdateService()..next = offered();
+      final controller = AppUpdateController(
+        service: service,
+        readBuild: () async => _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+        loadAutoInstall: () async => true,
+        saveAutoInstall: (_) async {},
+      );
+      addTearDown(controller.dispose);
+
+      await controller.start();
+      expect(controller.autoInstall, isTrue);
+      expect(service.prepares, 1);
+      // The fake download fails, which must not loop on later checks.
+      expect(controller.stage, AppUpdateStage.failed);
+      await controller.checkNow();
+      expect(service.prepares, 1);
+    });
+
+    test('automatic updates wait while the person is busy', () async {
+      var busy = true;
+      final service = _FakeUpdateService()..next = offered();
+      final controller = AppUpdateController(
+        service: service,
+        readBuild: () async => _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+        isBusy: () => busy,
+        loadAutoInstall: () async => true,
+        saveAutoInstall: (_) async {},
+      );
+      addTearDown(controller.dispose);
+
+      await controller.start();
+      expect(service.prepares, 0);
+      expect(controller.stage, AppUpdateStage.available);
+
+      busy = false;
+      await controller.checkNow();
+      expect(service.prepares, 1);
+    });
+
+    test('turning automatic updates on saves it and installs', () async {
+      final saved = <bool>[];
+      final service = _FakeUpdateService()..next = offered();
+      final controller = AppUpdateController(
+        service: service,
+        readBuild: () async => _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+        loadAutoInstall: () async => false,
+        saveAutoInstall: (value) async => saved.add(value),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.start();
+      expect(controller.stage, AppUpdateStage.available);
+      expect(service.prepares, 0);
+
+      await controller.setAutoInstall(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(saved, [true]);
+      expect(service.prepares, 1);
+    });
+
+    test('checking from settings re-offers a dismissed release', () async {
+      final service = _FakeUpdateService()..next = offered();
+      final controller = AppUpdateController(
+        service: service,
+        readBuild: () async => _runningBuild,
+        platform: AppUpdatePlatform.linuxX64,
+        loadAutoInstall: () async => false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.start();
+      controller.dismiss();
+      await controller.checkNow();
+      expect(controller.stage, AppUpdateStage.hidden);
+
+      await controller.checkNowFromSettings();
       expect(controller.stage, AppUpdateStage.available);
     });
 
@@ -441,7 +539,9 @@ void main() {
         final app = Directory(_path(source.path, folder));
         await app.create(recursive: true);
         await File(_path(app.path, 'Yappa')).writeAsString('new app');
-        await File(_path(app.path, 'run-yappa.sh')).writeAsString('#!/bin/sh\n');
+        await File(
+          _path(app.path, 'run-yappa.sh'),
+        ).writeAsString('#!/bin/sh\n');
         await File(_path(app.path, 'marker.txt')).writeAsString('new');
         await File(_path(app.path, YappaBuildInfo.fileName)).writeAsString(
           '{"version":"0.1.0-dev","commit":"$commit",'
@@ -563,10 +663,7 @@ void main() {
         );
         // Nothing in the running installation changes until the swap.
         expect(await File(_path(install.path, 'old.txt')).exists(), isTrue);
-        expect(
-          await File(_path(install.path, 'marker.txt')).exists(),
-          isFalse,
-        );
+        expect(await File(_path(install.path, 'marker.txt')).exists(), isFalse);
 
         final running = platform == AppUpdatePlatform.windowsX64
             ? await Process.start(systemTool('PING.EXE'), [
@@ -615,9 +712,12 @@ void main() {
         );
         final installed = await YappaBuildInfo.readFromDirectory(install);
         expect(installed!.commit, _newCommit);
-        expect(utf8.decode(await File(
-          _path(install.path, 'marker.txt'),
-        ).readAsBytes()), 'new');
+        expect(
+          utf8.decode(
+            await File(_path(install.path, 'marker.txt')).readAsBytes(),
+          ),
+          'new',
+        );
       },
       skip: skip,
       timeout: const Timeout(Duration(minutes: 3)),

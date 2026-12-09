@@ -209,6 +209,23 @@ newer one, because clients compare publication time. See
 `docs/installation/CLIENT_INSTALLATION.md` and the supply-chain note in
 `docs/security/SECURITY_PLAN.md`.
 
+App Settings was reorganized on 2026-12-09 into five pages (Appearance, Voice
+& audio, Screen share, Updates, About) with one sidebar entry each; the
+placeholder Plugins page was removed. The Updates page exposes an opt-in
+"Install updates automatically" switch (local `SharedPreferences` key
+`yappa_auto_update`, default off). When it is on, `AppUpdateController`
+installs a found release by itself unless `isBusy` reports a joined voice
+call, in which case the banner stays up and the next check (20 minutes, or
+returning to the window) tries again. A failed install is not retried for the
+same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance now
+uses an HSV color wheel, brightness slider and hex field for the custom accent
+(still stored as `yappa_custom_accent_hex`) and a searchable font picker over
+installed families (`SystemFonts`: `fc-list : family` on Linux, PowerShell
+`InstalledFontCollection` with a registry fallback on Windows), stored as
+`yappa_font_family`. All of these remain local device state. Verified with
+widget tests at the dialog's normal size; not yet tried on a real Windows
+install.
+
 Pretests are now published by pushing a `v*-dev.*` tag after the manual Linux
 and Windows build workflows succeed on that commit; see
 `docs/maintainers/RELEASING.md`. The `claude/discord-ready` work (the
