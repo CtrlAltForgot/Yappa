@@ -37,8 +37,7 @@ Future<PickedAdjustedImage?> pickAndAdjustImage({
     return null;
   }
 
-  final bytes =
-      picked.bytes ??
+  final bytes = picked.bytes ??
       (picked.path != null ? await File(picked.path!).readAsBytes() : null);
   if (bytes == null || bytes.isEmpty) {
     return null;

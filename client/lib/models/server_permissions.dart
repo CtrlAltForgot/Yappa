@@ -23,13 +23,13 @@ class ServerPermissions {
       canManageMedia;
 
   Map<String, dynamic> toJson() => {
-    'isOwner': isOwner,
-    'canManageServer': canManageServer,
-    'canManageChannels': canManageChannels,
-    'canManageInvites': canManageInvites,
-    'canManageBranding': canManageBranding,
-    'canManageMedia': canManageMedia,
-  };
+        'isOwner': isOwner,
+        'canManageServer': canManageServer,
+        'canManageChannels': canManageChannels,
+        'canManageInvites': canManageInvites,
+        'canManageBranding': canManageBranding,
+        'canManageMedia': canManageMedia,
+      };
 
   factory ServerPermissions.fromJson(Map<String, dynamic> json) {
     return ServerPermissions(

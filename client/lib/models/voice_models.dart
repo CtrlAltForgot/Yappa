@@ -14,11 +14,11 @@ class VoicePresenceState {
   });
 
   const VoicePresenceState.defaults()
-    : micMuted = false,
-      audioMuted = false,
-      cameraEnabled = false,
-      screenShareEnabled = false,
-      speaking = false;
+      : micMuted = false,
+        audioMuted = false,
+        cameraEnabled = false,
+        screenShareEnabled = false,
+        speaking = false;
 
   factory VoicePresenceState.fromJson(Map<String, dynamic> json) {
     return VoicePresenceState(

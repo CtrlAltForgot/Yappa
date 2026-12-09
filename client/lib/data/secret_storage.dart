@@ -27,7 +27,9 @@ class OsSecretStorage implements SecretStorage {
             'Linux secure storage is unavailable. Unlock your wallet and restart Yappa.',
           );
         }
-        await Future<void>.delayed(Duration(milliseconds: 300 * (attempt + 1)));
+        await Future<void>.delayed(
+          Duration(milliseconds: 300 * (attempt + 1)),
+        );
       }
     }
     throw StateError('Linux secure storage is unavailable.');

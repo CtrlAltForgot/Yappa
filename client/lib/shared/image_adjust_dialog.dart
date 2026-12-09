@@ -17,6 +17,7 @@ class AdjustedImageResult {
   });
 }
 
+
 class _CropSelection {
   final int cropX;
   final int cropY;
@@ -35,7 +36,10 @@ class _OutputSize {
   final int targetWidth;
   final int targetHeight;
 
-  const _OutputSize({required this.targetWidth, required this.targetHeight});
+  const _OutputSize({
+    required this.targetWidth,
+    required this.targetHeight,
+  });
 }
 
 Future<AdjustedImageResult?> showImageAdjustDialog({
@@ -108,8 +112,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
         _previewBytes = null;
         _error = 'That image could not be decoded.';
       } else {
-        final previewFrame =
-            _decodePreviewFrame(widget.sourceBytes, _isGif) ?? _decoded;
+        final previewFrame = _decodePreviewFrame(widget.sourceBytes, _isGif) ?? _decoded;
         _previewBytes = Uint8List.fromList(img.encodePng(previewFrame));
       }
     } catch (_) {
@@ -177,9 +180,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
   }
 
   void _handlePointerScroll(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent ||
-        _lastCropRect == Rect.zero ||
-        _decoded == null) {
+    if (event is! PointerScrollEvent || _lastCropRect == Rect.zero || _decoded == null) {
       return;
     }
     final nextZoom = (_zoom * (event.scrollDelta.dy > 0 ? 0.93 : 1.07))
@@ -198,11 +199,10 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
     });
   }
 
-  _CropSelection _resolveCropPixels(img.Image reference) {
-    final sourceSize = Size(
-      reference.width.toDouble(),
-      reference.height.toDouble(),
-    );
+  _CropSelection _resolveCropPixels(
+    img.Image reference,
+  ) {
+    final sourceSize = Size(reference.width.toDouble(), reference.height.toDouble());
     final baseScale = math.max(
       _lastCropRect.width / sourceSize.width,
       _lastCropRect.height / sourceSize.height,
@@ -260,15 +260,13 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
   _OutputSize _resolveOutputSize() {
     final targetWidth = widget.aspectRatio >= 1
         ? widget.maxOutputDimension
-        : (widget.maxOutputDimension * widget.aspectRatio).round().clamp(
-            1,
-            widget.maxOutputDimension,
-          );
+        : (widget.maxOutputDimension * widget.aspectRatio)
+            .round()
+            .clamp(1, widget.maxOutputDimension);
     final targetHeight = widget.aspectRatio >= 1
-        ? (widget.maxOutputDimension / widget.aspectRatio).round().clamp(
-            1,
-            widget.maxOutputDimension,
-          )
+        ? (widget.maxOutputDimension / widget.aspectRatio)
+            .round()
+            .clamp(1, widget.maxOutputDimension)
         : widget.maxOutputDimension;
     return _OutputSize(targetWidth: targetWidth, targetHeight: targetHeight);
   }
@@ -312,10 +310,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
     try {
       final referenceFrame = _quarterTurns == 0
           ? decoded.clone(noAnimation: true)
-          : img.copyRotate(
-              decoded.clone(noAnimation: true),
-              angle: _quarterTurns * 90,
-            );
+          : img.copyRotate(decoded.clone(noAnimation: true), angle: _quarterTurns * 90);
       final crop = _resolveCropPixels(referenceFrame);
       final outputSize = _resolveOutputSize();
 
@@ -415,10 +410,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                   children: [
                     Text(
                       widget.title,
-                      style: const TextStyle(
-                        fontSize: 26,
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -436,9 +428,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                               decoration: BoxDecoration(
                                 color: const Color(0xFF0C0E13),
                                 borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: const Color(0xFF232834),
-                                ),
+                                border: Border.all(color: const Color(0xFF232834)),
                               ),
                               clipBehavior: Clip.antiAlias,
                               child: LayoutBuilder(
@@ -447,10 +437,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                     constraints.maxWidth,
                                     constraints.maxHeight,
                                   );
-                                  final cropRect = _cropRectFor(
-                                    viewportSize,
-                                    widget.aspectRatio,
-                                  );
+                                  final cropRect = _cropRectFor(viewportSize, widget.aspectRatio);
                                   final sourceSize = _sourceSize;
                                   final baseScale = _baseScaleFor(cropRect);
                                   final displayedScale = baseScale * _zoom;
@@ -474,24 +461,19 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                       onScaleStart: (details) {
                                         _gestureStartZoom = _zoom;
                                         _gestureStartOffset = _offset;
-                                        _gestureStartFocalPoint =
-                                            details.focalPoint;
+                                        _gestureStartFocalPoint = details.focalPoint;
                                       },
                                       onScaleUpdate: (details) {
-                                        final nextZoom =
-                                            (_gestureStartZoom * details.scale)
-                                                .clamp(1.0, 8.0)
-                                                .toDouble();
+                                        final nextZoom = (_gestureStartZoom * details.scale)
+                                            .clamp(1.0, 8.0)
+                                            .toDouble();
                                         final nextScale = baseScale * nextZoom;
-                                        final dragDelta =
-                                            details.focalPoint -
-                                            _gestureStartFocalPoint;
+                                        final dragDelta = details.focalPoint - _gestureStartFocalPoint;
                                         final nextOffset = _clampOffsetFor(
                                           cropRect: cropRect,
                                           sourceSize: sourceSize,
                                           displayedScale: nextScale,
-                                          proposed:
-                                              _gestureStartOffset + dragDelta,
+                                          proposed: _gestureStartOffset + dragDelta,
                                         );
                                         setState(() {
                                           _zoom = nextZoom;
@@ -509,8 +491,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                                 child: Image.memory(
                                                   previewBytes,
                                                   fit: BoxFit.fill,
-                                                  filterQuality:
-                                                      FilterQuality.high,
+                                                  filterQuality: FilterQuality.high,
                                                   gaplessPlayback: true,
                                                 ),
                                               ),
@@ -518,9 +499,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                           ),
                                           Positioned.fill(
                                             child: CustomPaint(
-                                              painter: _CropOverlayPainter(
-                                                cropRect: cropRect,
-                                              ),
+                                              painter: _CropOverlayPainter(cropRect: cropRect),
                                             ),
                                           ),
                                         ],
@@ -539,10 +518,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                               children: [
                                 const Text(
                                   'Final crop',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 15,
-                                  ),
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                                 ),
                                 const SizedBox(height: 10),
                                 AspectRatio(
@@ -551,9 +527,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF0C0E13),
                                       borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(
-                                        color: const Color(0xFF2A2F3A),
-                                      ),
+                                      border: Border.all(color: const Color(0xFF2A2F3A)),
                                     ),
                                     clipBehavior: Clip.antiAlias,
                                     child: _lastCropRect == Rect.zero
@@ -562,26 +536,14 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                             previewBytes: previewBytes,
                                             cropRect: _lastCropRect,
                                             imageRect: Rect.fromCenter(
-                                              center:
-                                                  _lastCropRect.center +
-                                                  _clampOffsetFor(
-                                                    cropRect: _lastCropRect,
-                                                    sourceSize: _sourceSize,
-                                                    displayedScale:
-                                                        _baseScaleFor(
-                                                          _lastCropRect,
-                                                        ) *
-                                                        _zoom,
-                                                    proposed: _offset,
-                                                  ),
-                                              width:
-                                                  _sourceSize.width *
-                                                  _baseScaleFor(_lastCropRect) *
-                                                  _zoom,
-                                              height:
-                                                  _sourceSize.height *
-                                                  _baseScaleFor(_lastCropRect) *
-                                                  _zoom,
+                                              center: _lastCropRect.center + _clampOffsetFor(
+                                                cropRect: _lastCropRect,
+                                                sourceSize: _sourceSize,
+                                                displayedScale: _baseScaleFor(_lastCropRect) * _zoom,
+                                                proposed: _offset,
+                                              ),
+                                              width: _sourceSize.width * _baseScaleFor(_lastCropRect) * _zoom,
+                                              height: _sourceSize.height * _baseScaleFor(_lastCropRect) * _zoom,
                                             ),
                                             quarterTurns: _quarterTurns,
                                           ),
@@ -601,8 +563,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                   max: 8.0,
                                   divisions: 70,
                                   onChanged: (value) {
-                                    final nextScale =
-                                        _baseScaleFor(_lastCropRect) * value;
+                                    final nextScale = _baseScaleFor(_lastCropRect) * value;
                                     final nextOffset = _clampOffsetFor(
                                       cropRect: _lastCropRect,
                                       sourceSize: _sourceSize,
@@ -623,39 +584,28 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                                     OutlinedButton.icon(
                                       onPressed: () {
                                         setState(() {
-                                          _quarterTurns =
-                                              (_quarterTurns - 1) % 4;
+                                          _quarterTurns = (_quarterTurns - 1) % 4;
                                           _offset = Offset.zero;
                                           _zoom = 1.0;
                                         });
                                       },
-                                      icon: const Icon(
-                                        Icons.rotate_left_rounded,
-                                        size: 18,
-                                      ),
+                                      icon: const Icon(Icons.rotate_left_rounded, size: 18),
                                       label: const Text('Rotate left'),
                                     ),
                                     OutlinedButton.icon(
                                       onPressed: () {
                                         setState(() {
-                                          _quarterTurns =
-                                              (_quarterTurns + 1) % 4;
+                                          _quarterTurns = (_quarterTurns + 1) % 4;
                                           _offset = Offset.zero;
                                           _zoom = 1.0;
                                         });
                                       },
-                                      icon: const Icon(
-                                        Icons.rotate_right_rounded,
-                                        size: 18,
-                                      ),
+                                      icon: const Icon(Icons.rotate_right_rounded, size: 18),
                                       label: const Text('Rotate right'),
                                     ),
                                     OutlinedButton.icon(
                                       onPressed: _resetAdjustments,
-                                      icon: const Icon(
-                                        Icons.refresh_rounded,
-                                        size: 18,
-                                      ),
+                                      icon: const Icon(Icons.refresh_rounded, size: 18),
                                       label: const Text('Reset'),
                                     ),
                                   ],
@@ -689,9 +639,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         TextButton(
-                          onPressed: _exporting
-                              ? null
-                              : () => Navigator.of(context).pop(),
+                          onPressed: _exporting ? null : () => Navigator.of(context).pop(),
                           child: const Text('Cancel'),
                         ),
                         const SizedBox(width: 10),
@@ -701,9 +649,7 @@ class _ImageAdjustDialogState extends State<_ImageAdjustDialog> {
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
+                                  child: CircularProgressIndicator(strokeWidth: 2),
                                 )
                               : const Icon(Icons.check_rounded, size: 18),
                           label: const Text('Use crop'),
@@ -818,7 +764,10 @@ class _ErrorPane extends StatelessWidget {
   final String title;
   final String message;
 
-  const _ErrorPane({required this.title, required this.message});
+  const _ErrorPane({
+    required this.title,
+    required this.message,
+  });
 
   @override
   Widget build(BuildContext context) {

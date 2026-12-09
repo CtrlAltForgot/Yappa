@@ -11,24 +11,21 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  test(
-    'retries a temporary Linux keyring read without losing the session',
-    () async {
-      var reads = 0;
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            if (call.method == 'read') {
-              reads++;
-              if (reads == 1) {
-                throw PlatformException(code: 'Libsecret error');
-              }
-              return 'saved-session';
+  test('retries a temporary Linux keyring read without losing the session', () async {
+    var reads = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'read') {
+            reads++;
+            if (reads == 1) {
+              throw PlatformException(code: 'Libsecret error');
             }
-            return null;
-          });
+            return 'saved-session';
+          }
+          return null;
+        });
 
-      expect(await const OsSecretStorage().read('session'), 'saved-session');
-      expect(reads, 2);
-    },
-  );
+    expect(await const OsSecretStorage().read('session'), 'saved-session');
+    expect(reads, 2);
+  });
 }

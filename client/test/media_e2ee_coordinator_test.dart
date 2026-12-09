@@ -256,124 +256,133 @@ void main() {
     },
   );
 
-  test('someone joining later is covered by the key on every device', () async {
-    SharedPreferences.setMockInitialValues({});
-    const serverId = 'node_late_join_test';
-    const channelId = '12';
-    final firstDeviceService = MediaDeviceIdentityService(
-      secretStorage: _MemorySecretStorage(),
-    );
-    final secondDeviceService = MediaDeviceIdentityService(
-      secretStorage: _MemorySecretStorage(),
-    );
-    final firstYuidService = YuidIdentityService(
-      secretStorage: _MemorySecretStorage(),
-    );
-    final secondYuidService = YuidIdentityService(
-      secretStorage: _MemorySecretStorage(),
-    );
-    final firstPublic = await _publicIdentity(
-      serverId: serverId,
-      username: 'first',
-      nonce: 'EEEEEEEEEEEEEEEEEEEEEE',
-      deviceService: firstDeviceService,
-      yuidService: firstYuidService,
-    );
-    final secondPublic = await _publicIdentity(
-      serverId: serverId,
-      username: 'second',
-      nonce: 'FFFFFFFFFFFFFFFFFFFFFF',
-      deviceService: secondDeviceService,
-      yuidService: secondYuidService,
-    );
-    final devices = [firstPublic, secondPublic]
-      ..sort((first, second) => first.id.compareTo(second.id));
-    // The leader is whoever sorts first; they are in the room alone, and
-    // the other person joins afterwards without the epoch changing.
-    final leaderIsFirst = devices.first.id == firstPublic.id;
-    final leaderPublic = devices.first;
+  test(
+    'someone joining later is covered by the key on every device',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      const serverId = 'node_late_join_test';
+      const channelId = '12';
+      final firstDeviceService = MediaDeviceIdentityService(
+        secretStorage: _MemorySecretStorage(),
+      );
+      final secondDeviceService = MediaDeviceIdentityService(
+        secretStorage: _MemorySecretStorage(),
+      );
+      final firstYuidService = YuidIdentityService(
+        secretStorage: _MemorySecretStorage(),
+      );
+      final secondYuidService = YuidIdentityService(
+        secretStorage: _MemorySecretStorage(),
+      );
+      final firstPublic = await _publicIdentity(
+        serverId: serverId,
+        username: 'first',
+        nonce: 'EEEEEEEEEEEEEEEEEEEEEE',
+        deviceService: firstDeviceService,
+        yuidService: firstYuidService,
+      );
+      final secondPublic = await _publicIdentity(
+        serverId: serverId,
+        username: 'second',
+        nonce: 'FFFFFFFFFFFFFFFFFFFFFF',
+        deviceService: secondDeviceService,
+        yuidService: secondYuidService,
+      );
+      final devices = [firstPublic, secondPublic]
+        ..sort((first, second) => first.id.compareTo(second.id));
+      // The leader is whoever sorts first; they are in the room alone, and
+      // the other person joins afterwards without the epoch changing.
+      final leaderIsFirst = devices.first.id == firstPublic.id;
+      final leaderPublic = devices.first;
 
-    late MediaE2eeCoordinator leader;
-    late MediaE2eeCoordinator joiner;
-    final errors = <Object>[];
-    final leaderInstalls = <List<String>>[];
-    final joinerInstalls = <List<String>>[];
-    Future<void> deliver(MediaKeyEnvelope envelope) async {
-      if (envelope.recipientDeviceId == leaderPublic.id) {
-        leader.handleEnvelope(envelope);
-      } else {
-        joiner.handleEnvelope(envelope);
+      late MediaE2eeCoordinator leader;
+      late MediaE2eeCoordinator joiner;
+      final errors = <Object>[];
+      final leaderInstalls = <List<String>>[];
+      final joinerInstalls = <List<String>>[];
+      Future<void> deliver(MediaKeyEnvelope envelope) async {
+        if (envelope.recipientDeviceId == leaderPublic.id) {
+          leader.handleEnvelope(envelope);
+        } else {
+          joiner.handleEnvelope(envelope);
+        }
       }
-    }
 
-    leader = MediaE2eeCoordinator(
-      deviceIdentity: leaderIsFirst ? firstDeviceService : secondDeviceService,
-      yuidIdentity: leaderIsFirst ? firstYuidService : secondYuidService,
-      sendEnvelope: deliver,
-      onKeyChanged: (_, participants) async => leaderInstalls.add(participants),
-      onKeyUnavailable: (_, _) async {},
-      onError: errors.add,
-      onStatusChanged: (_) {},
-    );
-    joiner = MediaE2eeCoordinator(
-      deviceIdentity: leaderIsFirst ? secondDeviceService : firstDeviceService,
-      yuidIdentity: leaderIsFirst ? secondYuidService : firstYuidService,
-      sendEnvelope: deliver,
-      onKeyChanged: (_, participants) async => joinerInstalls.add(participants),
-      onKeyUnavailable: (_, _) async {},
-      onError: errors.add,
-      onStatusChanged: (_) {},
-    );
+      leader = MediaE2eeCoordinator(
+        deviceIdentity: leaderIsFirst
+            ? firstDeviceService
+            : secondDeviceService,
+        yuidIdentity: leaderIsFirst ? firstYuidService : secondYuidService,
+        sendEnvelope: deliver,
+        onKeyChanged: (_, participants) async =>
+            leaderInstalls.add(participants),
+        onKeyUnavailable: (_, _) async {},
+        onError: errors.add,
+        onStatusChanged: (_) {},
+      );
+      joiner = MediaE2eeCoordinator(
+        deviceIdentity: leaderIsFirst
+            ? secondDeviceService
+            : firstDeviceService,
+        yuidIdentity: leaderIsFirst ? secondYuidService : firstYuidService,
+        sendEnvelope: deliver,
+        onKeyChanged: (_, participants) async =>
+            joinerInstalls.add(participants),
+        onKeyUnavailable: (_, _) async {},
+        onError: errors.add,
+        onStatusChanged: (_) {},
+      );
 
-    await leader.begin(serverId: serverId, channelId: channelId);
-    leader.handleRoomState(
-      MediaRoomState(
+      await leader.begin(serverId: serverId, channelId: channelId);
+      leader.handleRoomState(
+        MediaRoomState(
+          protocol: 'yappa-media-room-v1',
+          serverId: serverId,
+          channelId: channelId,
+          epoch: 1,
+          membershipSequence: 1,
+          leaderDeviceId: leaderPublic.id,
+          devices: [leaderPublic],
+        ),
+      );
+      final leaderKey = await leader.waitForKey();
+      expect(leaderInstalls, [
+        [leaderPublic.id],
+      ]);
+
+      // The joiner starts waiting before its copy of the room state lands,
+      // exactly as a real join does.
+      await joiner.begin(serverId: serverId, channelId: channelId);
+      final joinerWaiting = joiner.waitForKey(
+        timeout: const Duration(seconds: 3),
+      );
+      final shared = MediaRoomState(
         protocol: 'yappa-media-room-v1',
         serverId: serverId,
         channelId: channelId,
         epoch: 1,
-        membershipSequence: 1,
+        membershipSequence: 2,
         leaderDeviceId: leaderPublic.id,
-        devices: [leaderPublic],
-      ),
-    );
-    final leaderKey = await leader.waitForKey();
-    expect(leaderInstalls, [
-      [leaderPublic.id],
-    ]);
+        devices: devices,
+      );
+      leader.handleRoomState(shared);
+      joiner.handleRoomState(shared);
 
-    // The joiner starts waiting before its copy of the room state lands,
-    // exactly as a real join does.
-    await joiner.begin(serverId: serverId, channelId: channelId);
-    final joinerWaiting = joiner.waitForKey(
-      timeout: const Duration(seconds: 3),
-    );
-    final shared = MediaRoomState(
-      protocol: 'yappa-media-room-v1',
-      serverId: serverId,
-      channelId: channelId,
-      epoch: 1,
-      membershipSequence: 2,
-      leaderDeviceId: leaderPublic.id,
-      devices: devices,
-    );
-    leader.handleRoomState(shared);
-    joiner.handleRoomState(shared);
+      final joinerKey = await joinerWaiting;
+      expect(joinerKey.bytes, leaderKey.bytes);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final everyone = devices.map((device) => device.id).toList();
+      // The leader now holds the key for the newcomer too.
+      expect(leaderInstalls.last, everyone);
+      expect(joinerInstalls.last, everyone);
+      expect(leader.status, MediaE2eeStatus.encrypted);
+      expect(joiner.status, MediaE2eeStatus.encrypted);
+      expect(errors, isEmpty);
 
-    final joinerKey = await joinerWaiting;
-    expect(joinerKey.bytes, leaderKey.bytes);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    final everyone = devices.map((device) => device.id).toList();
-    // The leader now holds the key for the newcomer too.
-    expect(leaderInstalls.last, everyone);
-    expect(joinerInstalls.last, everyone);
-    expect(leader.status, MediaE2eeStatus.encrypted);
-    expect(joiner.status, MediaE2eeStatus.encrypted);
-    expect(errors, isEmpty);
-
-    leader.end();
-    joiner.end();
-  });
+      leader.end();
+      joiner.end();
+    },
+  );
 
   test('key slots stay inside the native key ring', () {
     expect(mediaKeyRingSize, 16);

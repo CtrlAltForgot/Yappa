@@ -12,12 +12,7 @@ import 'package:yappa/models/channel_model.dart';
 import 'package:yappa/models/member_model.dart';
 import 'package:yappa/models/voice_models.dart';
 
-Member _member(
-  String id,
-  String username, {
-  String? name,
-  String role = 'member',
-}) {
+Member _member(String id, String username, {String? name, String role = 'member'}) {
   return Member(
     id: id,
     username: username,
@@ -208,10 +203,7 @@ void main() {
         expect(chat.sent, isEmpty);
         expect(chat.cleared.single.scope, ClearScope.all);
         expect(find.text('Deleted 3 messages.'), findsOneWidget);
-        expect(
-          tester.widget<TextField>(find.byType(TextField)).controller!.text,
-          '',
-        );
+        expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '');
         expect(tester.takeException(), isNull);
       });
 
@@ -290,14 +282,7 @@ void main() {
     ).syntax.where((part) => part.active).map((part) => part.text).toList();
 
     test('ordinary text and unknown commands show nothing', () {
-      for (final text in [
-        '',
-        'hello',
-        'a /clear',
-        '/shrug',
-        '/clearly',
-        '/x',
-      ]) {
+      for (final text in ['', 'hello', 'a /clear', '/shrug', '/clearly', '/x']) {
         expect(
           slashAssistFor(text, members: members, canClear: true),
           isNull,
@@ -346,14 +331,9 @@ void main() {
       for (final text in ['/clear today', '/clear all', '/clear 25']) {
         expect(assist(text).acceptOnEnter, isFalse, reason: text);
       }
-      expect(
-        assist('/clear 25').suggestions.single.detail,
-        'The newest 25 messages',
-      );
-      expect(
-        assist('/clear 1').suggestions.single.detail,
-        'The newest message',
-      );
+      expect(assist('/clear 25').suggestions.single.detail,
+          'The newest 25 messages');
+      expect(assist('/clear 1').suggestions.single.detail, 'The newest message');
       expect(
         assist('/clear 5000').suggestions.single.detail,
         'Between 1 and 1000 at a time',
@@ -412,8 +392,7 @@ void main() {
         for (final suggestion in assist(text).suggestions) {
           final parsed = parseSlashCommand(suggestion.completion, members);
           // A name on its own still needs its amount.
-          final needsAmount =
-              suggestion.completion.trim().split(' ').length == 2 &&
+          final needsAmount = suggestion.completion.trim().split(' ').length == 2 &&
               suggestion.completion.contains('@');
           expect(
             parsed,
@@ -742,22 +721,21 @@ void main() {
       expect(find.text('That member could not be found.'), findsOneWidget);
     });
 
-    testWidgets(
-      'the owner and yourself have no menu; members have none at all',
-      (tester) async {
-        await pumpSidebar(
-          tester,
-          onKick: (member) async {},
-          onBan: (member, reason) async {},
-        );
-        expect(find.byKey(const ValueKey('member-menu-1')), findsNothing);
-        expect(find.byKey(const ValueKey('member-menu-2')), findsOneWidget);
+    testWidgets('the owner and yourself have no menu; members have none at all', (
+      tester,
+    ) async {
+      await pumpSidebar(
+        tester,
+        onKick: (member) async {},
+        onBan: (member, reason) async {},
+      );
+      expect(find.byKey(const ValueKey('member-menu-1')), findsNothing);
+      expect(find.byKey(const ValueKey('member-menu-2')), findsOneWidget);
 
-        await pumpSidebar(tester);
-        expect(find.byKey(const ValueKey('member-menu-2')), findsNothing);
-        expect(find.byKey(const ValueKey('member-menu-3')), findsNothing);
-      },
-    );
+      await pumpSidebar(tester);
+      expect(find.byKey(const ValueKey('member-menu-2')), findsNothing);
+      expect(find.byKey(const ValueKey('member-menu-3')), findsNothing);
+    });
   });
 
   test('bans read their display fields with fallbacks', () {

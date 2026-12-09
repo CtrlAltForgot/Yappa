@@ -78,22 +78,19 @@ void main() {
       expect(gate.allowed, isTrue);
     });
 
-    test(
-      'a failure stays shut through quarantine and reopens on a real key',
-      () {
-        final gate = joined();
-        gate.fail();
-        expect(gate.allowed, isFalse);
-        expect(gate.failed, isTrue);
-        gate.quarantineKeyInstalled();
-        expect(gate.localFrameEncrypted(), isFalse);
-        expect(gate.allowed, isFalse);
-        expect(gate.failed, isTrue);
-        gate.realKeyInstalled();
-        expect(gate.allowed, isTrue);
-        expect(gate.failed, isFalse);
-      },
-    );
+    test('a failure stays shut through quarantine and reopens on a real key', () {
+      final gate = joined();
+      gate.fail();
+      expect(gate.allowed, isFalse);
+      expect(gate.failed, isTrue);
+      gate.quarantineKeyInstalled();
+      expect(gate.localFrameEncrypted(), isFalse);
+      expect(gate.allowed, isFalse);
+      expect(gate.failed, isTrue);
+      gate.realKeyInstalled();
+      expect(gate.allowed, isTrue);
+      expect(gate.failed, isFalse);
+    });
 
     test('a failure while joining ends the wait for the first frame', () {
       final gate = MediaPublicationGate()..joinStarted();

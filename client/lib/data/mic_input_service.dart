@@ -31,13 +31,13 @@ class MicInputSnapshot {
   });
 
   const MicInputSnapshot.idle()
-    : hasPermission = false,
-      isCapturing = false,
-      level = 0,
-      peak = 0,
-      voiceDetected = false,
-      threshold = VoiceActivityGate.minAutomaticThreshold,
-      error = null;
+      : hasPermission = false,
+        isCapturing = false,
+        level = 0,
+        peak = 0,
+        voiceDetected = false,
+        threshold = VoiceActivityGate.minAutomaticThreshold,
+        error = null;
 
   MicInputSnapshot copyWith({
     bool? hasPermission,
@@ -128,7 +128,9 @@ class MicInputService extends ChangeNotifier {
         (_) {},
         onError: (Object e, StackTrace stackTrace) {
           _updateSnapshot(
-            _snapshot.copyWith(error: 'Microphone stream error: $e'),
+            _snapshot.copyWith(
+              error: 'Microphone stream error: $e',
+            ),
           );
         },
         cancelOnError: false,
@@ -199,6 +201,7 @@ class MicInputService extends ChangeNotifier {
     );
   }
 
+
   Future<void> _safeCancelAmplitudeSubscription() async {
     final subscription = _amplitudeSubscription;
     _amplitudeSubscription = null;
@@ -231,10 +234,10 @@ class MicInputService extends ChangeNotifier {
     // The level is reported as heard, after gain. The voice gate decides
     // separately whether it counts as talking, so the meter always shows
     // what the microphone is really picking up.
-    final level =
-        (_normalizeDb(amplitude.current) * YappaAudioPreferences.inputGain)
-            .clamp(0.0, 1.0)
-            .toDouble();
+    final level = (_normalizeDb(amplitude.current) *
+            YappaAudioPreferences.inputGain)
+        .clamp(0.0, 1.0)
+        .toDouble();
     final voiceDetected = _gate.update(
       level,
       automatic: YappaAudioPreferences.automaticSensitivity,
@@ -259,7 +262,9 @@ class MicInputService extends ChangeNotifier {
     final decayed = (_snapshot.peak - 0.035).clamp(0.0, 1.0);
     if ((decayed - _snapshot.peak).abs() < 0.0001) return;
 
-    _updateSnapshot(_snapshot.copyWith(peak: decayed));
+    _updateSnapshot(
+      _snapshot.copyWith(peak: decayed),
+    );
   }
 
   double _normalizeDb(double db) {

@@ -1,6 +1,10 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum YappaVoiceInputMode { pushToTalk, alwaysOn, voiceActivityDetection }
+enum YappaVoiceInputMode {
+  pushToTalk,
+  alwaysOn,
+  voiceActivityDetection,
+}
 
 class YappaAudioPreferences {
   static const _preferredInputDeviceIdKey =
@@ -10,7 +14,8 @@ class YappaAudioPreferences {
   static const _voiceInputModeKey = 'yappa_audio_voice_input_mode';
   static const _pushToTalkKeyLabelKey = 'yappa_audio_push_to_talk_key_label';
   static const _inputGainKey = 'yappa_audio_input_gain';
-  static const _automaticSensitivityKey = 'yappa_audio_automatic_sensitivity';
+  static const _automaticSensitivityKey =
+      'yappa_audio_automatic_sensitivity';
   static const _manualSensitivityKey = 'yappa_audio_manual_sensitivity';
   static const _echoCancellationKey = 'yappa_audio_echo_cancellation';
   static const _noiseSuppressionKey = 'yappa_audio_noise_suppression';
@@ -46,15 +51,13 @@ class YappaAudioPreferences {
 
     pushToTalkKeyLabel =
         prefs.getString(_pushToTalkKeyLabelKey)?.trim().isNotEmpty == true
-        ? prefs.getString(_pushToTalkKeyLabelKey)!.trim()
-        : 'Mouse 4';
+            ? prefs.getString(_pushToTalkKeyLabelKey)!.trim()
+            : 'Mouse 4';
 
     inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(0.5, 3.0);
     automaticSensitivity = prefs.getBool(_automaticSensitivityKey) ?? true;
-    manualSensitivity = (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(
-      0.0,
-      0.95,
-    );
+    manualSensitivity =
+        (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(0.0, 0.95);
     echoCancellation = prefs.getBool(_echoCancellationKey) ?? true;
     noiseSuppression = prefs.getBool(_noiseSuppressionKey) ?? true;
     autoGainControl = prefs.getBool(_autoGainControlKey) ?? true;
@@ -65,9 +68,8 @@ class YappaAudioPreferences {
   static Future<void> setPreferredInputDeviceId(String? value) async {
     await load();
 
-    preferredInputDeviceId = (value == null || value.trim().isEmpty)
-        ? null
-        : value.trim();
+    preferredInputDeviceId =
+        (value == null || value.trim().isEmpty) ? null : value.trim();
 
     final prefs = await SharedPreferences.getInstance();
     if (preferredInputDeviceId == null) {
@@ -83,9 +85,8 @@ class YappaAudioPreferences {
   static Future<void> setPreferredOutputDeviceId(String? value) async {
     await load();
 
-    preferredOutputDeviceId = (value == null || value.trim().isEmpty)
-        ? null
-        : value.trim();
+    preferredOutputDeviceId =
+        (value == null || value.trim().isEmpty) ? null : value.trim();
 
     final prefs = await SharedPreferences.getInstance();
     if (preferredOutputDeviceId == null) {
