@@ -347,6 +347,65 @@ async function checkHttpFlow() {
     assert.equal(state.queue[0].id, second.id);
     assert.equal((await call('owner', 'DELETE', `/api/dj/queue/${first.id}`)).status, 200);
 
+    // Popular songs come from history: liked songs rank first, disliked-only songs drop out.
+    r = await call('member', 'GET', '/api/dj/popular');
+    assert.equal(r.status, 200);
+    assert.ok(r.body.popular.length >= 1);
+    assert.equal(r.body.popular[0].title, 'Video aaaaaaaaaaa');
+    assert.ok(r.body.popular[0].plays >= 1);
+    const popularHistoryId = r.body.popular[0].historyId;
+    r = await call('member', 'POST', '/api/dj/queue', { fromHistoryId: popularHistoryId });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal((await call('member', 'POST', '/api/dj/queue', { fromHistoryId: '999999' })).status, 404);
+
+    // Large Spotify imports: client sends metadata only, the per-person cap
+    // trims instead of refusing, and 0 means no limit.
+    const imported = Array.from({ length: 250 }, (_, i) => ({
+      title: `Imported ${i}`,
+      artist: 'Some Artist',
+      spotifyTitle: `Imported ${i}`,
+      spotifyArtists: ['Some Artist'],
+      spotifyExplicit: false,
+      duration: 180,
+      url: 'https://youtu.be/sneakyurl01',
+      artwork: 'https://evil.example/x.jpg',
+    }));
+    imported.push({ title: 'No artist' });
+    assert.equal((await call('member', 'POST', '/api/dj/queue', { tracks: imported })).status, 413);
+    assert.equal((await call('member', 'POST', '/api/dj/queue', { tracks: [{ title: 'x' }] })).status, 400);
+    await call('owner', 'PATCH', '/api/dj/settings', { maxQueuePerUser: 5 });
+    r = await call('member', 'POST', '/api/dj/queue', { tracks: imported.slice(0, 200) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(r.body.added <= 5);
+    r = await call('owner', 'PATCH', '/api/dj/settings', { maxQueuePerUser: 0 });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.dj.maxQueuePerUser, 0);
+    assert.equal((await call('owner', 'PATCH', '/api/dj/settings', { maxQueuePerUser: -1 })).status, 400);
+    r = await call('member', 'POST', '/api/dj/queue', { tracks: imported.slice(0, 249) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.added, 249);
+    state = (await call('member', 'GET', '/api/dj/state')).body.state;
+    assert.equal(state.queue.length, 100);
+    assert.ok(state.queueLength > 250);
+    const stored = db.prepare("SELECT track_json FROM dj_queue WHERE track_json LIKE '%Imported 7%' LIMIT 1").get();
+    const storedTrack = JSON.parse(stored.track_json);
+    assert.equal(storedTrack.url, undefined);
+    assert.equal(storedTrack.artwork, undefined);
+    assert.equal(storedTrack.source, 'Spotify match');
+    r = await call('member', 'POST', '/api/dj/playlists', { name: 'Import' });
+    const importId = r.body.playlist.id;
+    r = await call('member', 'POST', `/api/dj/playlists/${importId}/tracks`, { tracks: imported.slice(1) });
+    assert.equal(r.body.added, 249, JSON.stringify(r.body).slice(0, 300));
+    await call('owner', 'POST', '/api/dj/queue/clear');
+
+    // Spotify Client ID is a 32-character hex string, shared only with people who can queue.
+    assert.equal((await call('owner', 'PATCH', '/api/dj/settings', { spotifyClientId: 'nope' })).status, 400);
+    r = await call('owner', 'PATCH', '/api/dj/settings', { spotifyClientId: 'ABCDEF0123456789abcdef0123456789' });
+    assert.equal(r.status, 200);
+    assert.equal((await call('member', 'GET', '/api/dj')).body.dj.spotifyClientId, 'abcdef0123456789abcdef0123456789');
+    r = await call('owner', 'PATCH', '/api/dj/settings', { spotifyClientId: '' });
+    assert.equal(r.body.dj.spotifyClientId, null);
+
     // Turning the DJ off stops playback and hides it again.
     await call('owner', 'PATCH', '/api/dj/settings', { enabled: false });
     await runtime.chain;

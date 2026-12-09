@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
+import '../../data/spotify_import.dart';
 import '../../models/dj_model.dart';
 
 /// Server Admin controls for the DJ app: on or off, who can listen and who
@@ -24,6 +25,7 @@ class _DjAdminSectionState extends State<DjAdminSection> {
   String? _error;
   final _minutesController = TextEditingController();
   final _perUserController = TextEditingController();
+  final _spotifyController = TextEditingController();
   double? _skipPercent;
 
   @override
@@ -38,6 +40,7 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     widget.appState.dj.removeListener(_changed);
     _minutesController.dispose();
     _perUserController.dispose();
+    _spotifyController.dispose();
     super.dispose();
   }
 
@@ -49,6 +52,7 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     _minutesController.text = (dj.maxTrackSeconds / 60).round().toString();
     _perUserController.text = dj.maxQueuePerUser.toString();
     _skipPercent = dj.skipPercent.toDouble();
+    _spotifyController.text = dj.spotifyClientId ?? '';
   }
 
   Future<void> _refresh() async {
@@ -66,7 +70,10 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     });
     try {
       final updated = await widget.appState.dj.updateSettings(patch);
-      if (patch.containsKey('maxTrackSeconds')) _fill(updated);
+      if (patch.containsKey('maxTrackSeconds') ||
+          patch.containsKey('spotifyClientId')) {
+        _fill(updated);
+      }
     } catch (error) {
       _error = error.toString().replaceFirst(RegExp(r'^Exception: '), '');
     } finally {
@@ -77,8 +84,12 @@ class _DjAdminSectionState extends State<DjAdminSection> {
   void _saveLimits() {
     final minutes = int.tryParse(_minutesController.text.trim());
     final perUser = int.tryParse(_perUserController.text.trim());
-    if (minutes == null || perUser == null || minutes < 1 || perUser < 1) {
-      setState(() => _error = 'Enter the limits as whole numbers.');
+    if (minutes == null || perUser == null || minutes < 1 || perUser < 0) {
+      setState(
+        () => _error =
+            'Enter the limits as whole numbers. Use 0 songs per person for '
+            'no limit.',
+      );
       return;
     }
     unawaited(
@@ -209,12 +220,53 @@ class _DjAdminSectionState extends State<DjAdminSection> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: 'Songs per person in queue',
+                    helperText: '0 = no limit',
                   ),
                 ),
               ),
               OutlinedButton(
                 onPressed: _saving ? null : _saveLimits,
                 child: const Text('Save limits'),
+              ),
+            ],
+          ),
+          _label('Spotify playlist imports'),
+          Text(
+            'Spotify links show at most 100 songs of a playlist. To let people '
+            'import whole playlists (thousands of songs), create a free app at '
+            'developer.spotify.com, add the redirect URI '
+            '${SpotifyPlaylistImporter.redirectUri}, tick Web API, and paste '
+            'its Client ID here. While the app is in development mode, add '
+            'each person\'s Spotify account under User Management (up to 5, '
+            'and the app owner needs Spotify Premium). Spotify only lets '
+            'people import playlists they own or collaborate on.',
+            style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 340,
+                child: TextField(
+                  key: const ValueKey('dj-spotify-client-id'),
+                  controller: _spotifyController,
+                  decoration: const InputDecoration(
+                    labelText: 'Spotify Client ID',
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: _saving
+                    ? null
+                    : () => unawaited(
+                        _apply({
+                          'spotifyClientId': _spotifyController.text.trim(),
+                        }),
+                      ),
+                child: const Text('Save'),
               ),
             ],
           ),

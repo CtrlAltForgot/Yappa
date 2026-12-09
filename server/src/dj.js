@@ -33,12 +33,18 @@ const DEFAULTS = Object.freeze({
 });
 const LIMITS = Object.freeze({
   maxTrackSeconds: [60, 3 * 60 * 60],
-  maxQueuePerUser: [1, 100],
+  maxQueuePerUser: [0, 10000],
   skipPercent: [1, 100],
 });
-const MAX_QUEUE = 200;
+const MAX_QUEUE = 5000;
+const SNAPSHOT_QUEUE_ITEMS = 100;
+const MAX_CLIENT_TRACKS_PER_REQUEST = 250;
+const POPULAR_HISTORY_WINDOW = 2000;
+const POPULAR_LIMIT = 12;
+const MAX_FAILURES_IN_A_ROW = 10;
+const FAILURE_RETRY_MS = 15 * 1000;
 const MAX_PLAYLISTS = 100;
-const MAX_PLAYLIST_TRACKS = 500;
+const MAX_PLAYLIST_TRACKS = 5000;
 const MAX_PLAYLIST_NAME = 60;
 const START_LEAD_MS = 2000;
 const PREFETCH_COUNT = 2;
@@ -101,10 +107,18 @@ function createDjTables(db) {
   );
 
   CREATE INDEX IF NOT EXISTS idx_dj_queue_position ON dj_queue (position, id);
+  CREATE INDEX IF NOT EXISTS idx_dj_queue_user ON dj_queue (queued_by_user_id);
   CREATE INDEX IF NOT EXISTS idx_dj_playlist_tracks_order
     ON dj_playlist_tracks (playlist_id, position, id);
   CREATE INDEX IF NOT EXISTS idx_dj_history_started ON dj_history (id DESC);
   `);
+  // Added within schema 15 on 2026-12-09: the Spotify app Client ID members
+  // sign in with to import their own playlists. Older schema-15 code ignores
+  // the column, so it is added by structure without a version bump.
+  const columns = db.prepare('PRAGMA table_info(dj_settings)').all().map((c) => c.name);
+  if (!columns.includes('spotify_client_id')) {
+    db.exec('ALTER TABLE dj_settings ADD COLUMN spotify_client_id TEXT');
+  }
 }
 
 function nowIso() {
@@ -155,6 +169,7 @@ function readSettings(db) {
     maxQueuePerUser: Number(row.max_queue_per_user),
     skipPercent: Number(row.skip_percent),
     autoplayPlaylistId: row.autoplay_playlist_id == null ? null : Number(row.autoplay_playlist_id),
+    spotifyClientId: /^[a-f0-9]{32}$/.test(String(row.spotify_client_id || '')) ? row.spotify_client_id : null,
     updatedAt: row.updated_at,
   };
 }
@@ -174,6 +189,9 @@ function describeFor(user, settings, { toolsReady, autoplayPlaylist }) {
     maxQueuePerUser: settings.maxQueuePerUser,
     skipPercent: settings.skipPercent,
     audioBitrateKbps: 320,
+    // A Spotify app Client ID is public (PKCE needs no secret); clients use
+    // it to let members sign in and import their own playlists.
+    spotifyClientId: access.canQueue ? settings.spotifyClientId : null,
   };
   if (access.canManage) {
     return {
@@ -228,12 +246,19 @@ function applySettingsPatch(db, body) {
       next.autoplayPlaylistId = id;
     }
   }
+  if (body?.spotifyClientId !== undefined) {
+    const value = String(body.spotifyClientId ?? '').trim().toLowerCase();
+    if (value && !/^[a-f0-9]{32}$/.test(value)) {
+      throw djError(400, 'invalid_dj_spotify_client_id', 'A Spotify Client ID is 32 letters and numbers from the Spotify developer dashboard.');
+    }
+    next.spotifyClientId = value || null;
+  }
   next.queueRoles = next.queueRoles.filter((role) => next.viewRoles.includes(role));
   db.prepare(`
     UPDATE dj_settings
     SET enabled = ?, view_roles_json = ?, queue_roles_json = ?,
         max_track_seconds = ?, max_queue_per_user = ?, skip_percent = ?,
-        autoplay_playlist_id = ?, updated_at = ?
+        autoplay_playlist_id = ?, spotify_client_id = ?, updated_at = ?
     WHERE id = 1
   `).run(
     next.enabled ? 1 : 0,
@@ -243,6 +268,7 @@ function applySettingsPatch(db, body) {
     next.maxQueuePerUser,
     next.skipPercent,
     next.autoplayPlaylistId,
+    next.spotifyClientId,
     nowIso(),
   );
   return readSettings(db);
@@ -391,16 +417,20 @@ class DjRuntime {
 
   // -- queue reads
 
-  queueRows() {
+  queueRows(limit = MAX_QUEUE) {
     return this.db.prepare(`
       SELECT q.*, u.username, u.display_name
       FROM dj_queue q LEFT JOIN users u ON u.id = q.queued_by_user_id
-      ORDER BY q.position ASC, q.id ASC
-    `).all();
+      ORDER BY q.position ASC, q.id ASC LIMIT ?
+    `).all(limit);
   }
 
-  queueItems() {
-    return this.queueRows().map((row) => {
+  queueLength() {
+    return Number(this.db.prepare('SELECT COUNT(*) AS value FROM dj_queue').get().value);
+  }
+
+  queueItems(limit = SNAPSHOT_QUEUE_ITEMS) {
+    return this.queueRows(limit).map((row) => {
       const track = parseTrackJson(row.track_json);
       if (!track) return null;
       return {
@@ -443,13 +473,14 @@ class DjRuntime {
       } : null,
       upNext: this.upNextKeys(),
       queue: this.queueItems(),
+      queueLength: this.queueLength(),
     };
   }
 
   // Audio ids clients may fetch ahead of time.
   upNextKeys() {
     const keys = [];
-    for (const row of this.queueRows().slice(0, PREFETCH_COUNT)) {
+    for (const row of this.queueRows(PREFETCH_COUNT)) {
       const track = parseTrackJson(row.track_json);
       const ready = track && this.ready.get(trackKey(track));
       if (ready) keys.push(ready.audioKey);
@@ -536,7 +567,7 @@ class DjRuntime {
   }
 
   prefetch() {
-    for (const row of this.queueRows().slice(0, PREFETCH_COUNT)) {
+    for (const row of this.queueRows(PREFETCH_COUNT)) {
       const track = parseTrackJson(row.track_json);
       if (track) this.prepare(track).catch(() => {});
     }
@@ -610,7 +641,12 @@ class DjRuntime {
       } catch (error) {
         failures += 1;
         this.notice(`Skipped "${next.track.title}": ${error?.dj?.message || 'it could not be played.'}`);
-        if (failures >= 5) break;
+        if (failures >= MAX_FAILURES_IN_A_ROW) {
+          // A long import can have a run of songs with no match. Pause
+          // briefly instead of giving up on the rest of the queue.
+          this.scheduleRetry();
+          break;
+        }
         continue;
       }
       const startedAt = Date.now() + START_LEAD_MS;
@@ -701,6 +737,15 @@ class DjRuntime {
     return this.enqueueWork(() => (this.current?.playId === playId ? this.advance('skipped') : undefined));
   }
 
+  scheduleRetry() {
+    if (this.retryTimer) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.kick();
+    }, FAILURE_RETRY_MS);
+    this.retryTimer.unref?.();
+  }
+
   kick() {
     if (this.status === 'idle' && this.listeners.size > 0) this.enqueueWork(() => this.advance(null));
   }
@@ -746,7 +791,7 @@ function addToQueue(db, { tracks, user, settings }) {
   if (total + tracks.length > MAX_QUEUE) {
     throw djError(409, 'dj_queue_full', `The queue holds at most ${MAX_QUEUE} songs.`);
   }
-  if (user.role !== 'owner') {
+  if (user.role !== 'owner' && settings.maxQueuePerUser > 0) {
     const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(user.id).value);
     if (mine + tracks.length > settings.maxQueuePerUser) {
       throw djError(409, 'dj_queue_limit', `You can have at most ${settings.maxQueuePerUser} songs waiting in the queue.`);
@@ -764,6 +809,43 @@ function addToQueue(db, { tracks, user, settings }) {
   db.transaction(() => {
     for (const track of tracks) insert.run(position++, JSON.stringify(sanitizeTrack(track)), user.id, createdAt);
   })();
+}
+
+// Songs a client already looked up itself (a Spotify playlist it read with
+// the user's own sign-in). Only metadata is kept: the YouTube match happens
+// lazily on the server just before each song plays, like any Spotify link.
+function clientTracks(raw) {
+  if (!Array.isArray(raw) || !raw.length) {
+    throw djError(400, 'dj_tracks_required', 'Send at least one song.');
+  }
+  if (raw.length > MAX_CLIENT_TRACKS_PER_REQUEST) {
+    throw djError(413, 'dj_too_many_tracks', `Send at most ${MAX_CLIENT_TRACKS_PER_REQUEST} songs at a time.`);
+  }
+  const tracks = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const { url, ...rest } = item;
+    try {
+      tracks.push(sanitizeTrack({ ...rest, source: 'Spotify match' }));
+    } catch {
+      // Songs without a title and artist are skipped, not fatal.
+    }
+  }
+  if (!tracks.length) throw djError(400, 'dj_tracks_unplayable', 'None of those songs had a title and artist to match.');
+  return tracks;
+}
+
+// Trims a batch to what fits: the queue cap, the per-person cap (0 = no
+// limit) and the length limit. Used for imports where a partial add is better
+// than refusing everything.
+function fitToQueue(db, tracks, user, settings) {
+  let fitted = tracks.filter((t) => !(t.duration > settings.maxTrackSeconds));
+  if (user.role !== 'owner' && settings.maxQueuePerUser > 0) {
+    const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(user.id).value);
+    fitted = fitted.slice(0, Math.max(0, settings.maxQueuePerUser - mine));
+  }
+  const room = MAX_QUEUE - Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue').get().value);
+  return fitted.slice(0, Math.max(0, room));
 }
 
 function moveQueueItem(db, id, toIndex) {
@@ -945,14 +1027,40 @@ function registerDjRoutes({
     return { results: results.map((t) => ({ ...publicTrack(t), explicit: t.explicit === true })) };
   }));
 
-  app.post('/api/dj/queue', authRequired, requireAccess('queue'), lookupRateLimit, handle(async (req) => {
-    const { tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers);
+  // Typed requests need a catalog lookup; imports and history re-queues do not.
+  const queueRateLimit = (req, res, next) => {
+    const cheap = Array.isArray(req.body?.tracks) || req.body?.fromHistoryId != null;
+    return (cheap ? contentRateLimit : lookupRateLimit)(req, res, next);
+  };
+
+  app.post('/api/dj/queue', authRequired, requireAccess('queue'), queueRateLimit, handle(async (req) => {
+    let tracks;
+    let note = '';
+    let skipped = 0;
+    if (Array.isArray(req.body?.tracks)) {
+      const all = clientTracks(req.body.tracks);
+      tracks = fitToQueue(db, all, req.auth.user, req.djSettings);
+      skipped = req.body.tracks.length - tracks.length;
+      if (!tracks.length) throw djError(409, 'dj_queue_limit', 'The queue has no room for more of your songs right now.');
+    } else if (req.body?.fromHistoryId != null) {
+      tracks = [historyTrack(req.body.fromHistoryId)];
+    } else {
+      ({ tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers));
+    }
     addToQueue(db, { tracks, user: req.auth.user, settings: req.djSettings });
     runtime.prefetch();
     runtime.kick();
     runtime.broadcast();
-    return { added: tracks.length, note };
+    return { added: tracks.length, skipped, note };
   }));
+
+  function historyTrack(rawId) {
+    const id = parseId(rawId);
+    const history = id == null ? null : db.prepare('SELECT track_json FROM dj_history WHERE id = ?').get(id);
+    const track = history && parseTrackJson(history.track_json);
+    if (!track) throw djError(404, 'dj_history_not_found', 'That song could not be found.');
+    return track;
+  }
 
   app.patch('/api/dj/queue/:itemId', authRequired, requireAccess('view'), ownerOnly, contentRateLimit, handle(async (req) => {
     const id = parseId(req.params.itemId);
@@ -1061,6 +1169,40 @@ function registerDjRoutes({
     });
   });
 
+  // Most loved songs from recent history, for the idle DJ tab. Score is
+  // likes twice, plays once, minus dislikes; songs only disliked drop out.
+  app.get('/api/dj/popular', authRequired, requireAccess('view'), (req, res) => {
+    const rows = db.prepare('SELECT id, track_json, likes, dislikes FROM dj_history ORDER BY id DESC LIMIT ?')
+      .all(POPULAR_HISTORY_WINDOW);
+    const byKey = new Map();
+    for (const row of rows) {
+      const track = parseTrackJson(row.track_json);
+      if (!track) continue;
+      const key = trackKey(track);
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = { historyId: String(row.id), track, plays: 0, likes: 0, dislikes: 0 };
+        byKey.set(key, entry);
+      }
+      entry.plays += 1;
+      entry.likes += Number(row.likes) || 0;
+      entry.dislikes += Number(row.dislikes) || 0;
+    }
+    const popular = [...byKey.values()]
+      .map((e) => ({ ...e, score: e.likes * 2 + e.plays - e.dislikes }))
+      .filter((e) => e.score > 0)
+      .sort((a, b) => b.score - a.score || b.plays - a.plays || Number(b.historyId) - Number(a.historyId))
+      .slice(0, POPULAR_LIMIT)
+      .map((e) => ({
+        historyId: e.historyId,
+        ...publicTrack(e.track),
+        plays: e.plays,
+        likes: e.likes,
+        dislikes: e.dislikes,
+      }));
+    res.json({ ok: true, popular });
+  });
+
   // -- playlists
 
   app.get('/api/dj/playlists', authRequired, requireAccess('view'), (req, res) => {
@@ -1114,7 +1256,7 @@ function registerDjRoutes({
 
   // Adds songs from a typed request, from what is playing now, or from one
   // of the recently played songs.
-  app.post('/api/dj/playlists/:playlistId/tracks', authRequired, requireAccess('queue'), lookupRateLimit, handle(async (req) => {
+  app.post('/api/dj/playlists/:playlistId/tracks', authRequired, requireAccess('queue'), queueRateLimit, handle(async (req) => {
     const row = requirePlaylist(db, req.params.playlistId, req.auth.user);
     let tracks;
     let note = '';
@@ -1123,11 +1265,9 @@ function registerDjRoutes({
       const { duration, ...track } = runtime.current.track;
       tracks = [{ ...track, duration }];
     } else if (req.body?.fromHistoryId != null) {
-      const id = parseId(req.body.fromHistoryId);
-      const history = id == null ? null : db.prepare('SELECT track_json FROM dj_history WHERE id = ?').get(id);
-      const track = history && parseTrackJson(history.track_json);
-      if (!track) throw djError(404, 'dj_history_not_found', 'That song could not be found.');
-      tracks = [track];
+      tracks = [historyTrack(req.body.fromHistoryId)];
+    } else if (Array.isArray(req.body?.tracks)) {
+      tracks = clientTracks(req.body.tracks);
     } else {
       ({ tracks, note } = await match.resolveRequest(String(req.body?.input || ''), providers));
     }
@@ -1163,12 +1303,7 @@ function registerDjRoutes({
       }
     }
     const settings = req.djSettings;
-    if (req.auth.user.role !== 'owner') {
-      const mine = Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue WHERE queued_by_user_id = ?').get(req.auth.user.id).value);
-      tracks = tracks.slice(0, Math.max(0, settings.maxQueuePerUser - mine));
-    }
-    const room = MAX_QUEUE - Number(db.prepare('SELECT COUNT(*) AS value FROM dj_queue').get().value);
-    tracks = tracks.filter((t) => !(t.duration > settings.maxTrackSeconds)).slice(0, Math.max(0, room));
+    tracks = fitToQueue(db, tracks, req.auth.user, settings);
     if (!tracks.length) throw djError(409, 'dj_queue_limit', 'The queue has no room for more of your songs right now.');
     addToQueue(db, { tracks, user: req.auth.user, settings });
     runtime.prefetch();

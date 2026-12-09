@@ -21,7 +21,7 @@
 // matching itself is pure and testable. Providers live in dj-sources.js.
 
 const SEARCH_MAX_LENGTH = 500;
-const MAX_IMPORTED_TRACKS = 100;
+const MAX_IMPORTED_TRACKS = 1000;
 
 function parseMusicInput(input) {
   const value = String(input ?? '').trim();

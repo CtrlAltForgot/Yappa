@@ -97,8 +97,8 @@ async function metadata(target, playlist = false) {
   try {
     const stdout = await lookupLimiter.run(() => run(YTDLP, [
       ...YTDLP_ARGS, '--dump-single-json', '--skip-download', '--flat-playlist',
-      '--playlist-end', '101', ...(playlist ? [] : ['--no-playlist']), '--', target,
-    ], { timeout: 60000 }));
+      '--playlist-end', '1001', ...(playlist ? [] : ['--no-playlist']), '--', target,
+    ], { timeout: 120000, maxBuffer: 64 * 1024 * 1024 }));
     return JSON.parse(stdout);
   } catch {
     throw providerError('The music provider could not load this request. It may be unavailable or blocking this server; try another link.');

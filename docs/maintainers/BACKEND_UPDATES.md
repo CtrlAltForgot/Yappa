@@ -109,7 +109,11 @@ schedule. Set `YAPPA_DEPLOY_DIR` if the deployment is not
   a compromised maintainer account or release would be installed. Signed
   release metadata is still required before this is called a secure update
   channel.
-- Changes to `docker-compose.yml`, `Dockerfile`, `Caddyfile`, `.env` or
+- The `Dockerfile` is replaced with the release's copy (backed up and put
+  back on failure) since 2026-12-09, because the DJ app's tools live in the
+  image. Updaters installed before then skip it until their helper scripts
+  refresh after one successful update.
+- Changes to `docker-compose.yml`, `Caddyfile`, `.env` or
   `livekit.yaml` are never applied by this path; they still need the manual
   procedure in `docs/internal/PROJECT_PLAN.md`.
 

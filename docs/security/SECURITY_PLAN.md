@@ -1035,8 +1035,15 @@ Current shared-music state (DJ app, schema 15, 2026-12-09; design in
   terms do not allow it. It is off by default, an owner opt-in for their own
   self-hosted server, and it keeps this feature outside the full-public-release
   gate until a provider-by-provider legal model is decided. Spotify supplies
-  public embed metadata only; no Spotify audio, accounts or tokens are used,
-  and no provider OAuth exists.
+  public embed metadata to the server. No Spotify audio is used. The optional
+  whole-playlist import is the one Spotify sign-in: the client runs the PKCE
+  flow (public Client ID the owner configured, no secret) with a one-shot
+  listener on 127.0.0.1:43117 and a random `state`, keeps the token in memory
+  only and never sends it to the Yappa server. The server receives only song
+  metadata, drops any client-supplied `url`, sanitizes and bounds every field
+  (250 songs per request, 5,000 queued in total) and still matches through its
+  own allowlisted lookups, so a client cannot make the server fetch an
+  arbitrary URL.
 - Authorization: every DJ route requires a session and the view or queue role
   check (`accessFor`); settings, queue reordering, clearing and stopping are
   owner-only; members remove only their own queue entries and change only their
