@@ -245,8 +245,30 @@ minimized or without taking focus. Wayland does not report minimization, so
 the runner infers it from the compositor no longer delivering frames
 (verified on weston and X11/openbox; not yet on KWin). The Windows runner
 (`client/windows/runner/window_state.cpp`) does the same with the window
-placement in `%APPDATA%\Yappa\window-state.ini`; it was cross-compile
-checked only and has not been run on Windows yet.
+placement in `%APPDATA%\Yappa\window-state.ini`; it compiles with MSVC in
+CI (2026-12-10) but has not been run on Windows yet.
+
+Position on KDE Plasma Wayland (2026-12-10): Wayland has no protocol for an
+application to read or set its window position, so on KDE Wayland sessions
+only (`XDG_CURRENT_DESKTOP` contains KDE) `window_state.cc` loads a temporary
+KWin script over D-Bus (`org.kde.KWin /Scripting loadScript`, plugin name
+`yappa-window-restore`). The script matches Yappa's window by process id,
+moves it to the saved position (a maximized window is sent to the saved
+screen and placed when it is first restored), and reports every finished
+move back to the app with `callDBus` to `/com/yappa/WindowState`
+`com.yappa.WindowState.Report(x, y)` on the app's unique bus name. Nothing is
+installed: the script file lives in `$XDG_RUNTIME_DIR` only until KWin has
+read it, a previous copy is unloaded before each load, and a saved position
+that is no longer on any screen is ignored. `YAPPA_DEBUG_WINDOW=1` makes the
+script print to the KWin log. Alternatives rejected: forcing XWayland (loses
+native Wayland frame pacing and screen-share path), persistent KWin window
+rules (edits the user's KWin config), xdg session restore (not available in
+released compositors). Verified with a local release build against headless
+KWin 5.27 with two outputs (plain, maximized, after kill, after normal
+close). The Plasma 6 script API paths are written from documentation and not
+yet run on KWin 6; on Plasma 5, unloading another script while Yappa starts
+can make that one start skip the restore. GNOME and other Wayland desktops
+are unchanged.
 
 Yappa draws its own title bar (`client/lib/app/window_title_bar.dart`, state
 and requests in `client/lib/data/window_chrome.dart`) above every screen from

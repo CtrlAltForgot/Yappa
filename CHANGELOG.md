@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- On KDE Plasma Wayland, Yappa now reopens at the exact spot (and on the
+  same screen) it was closed on, after a normal close and after update
+  restarts, also when it was maximized. Wayland apps cannot place their own
+  window, so Yappa asks KWin to do it with a small script that only exists
+  while Yappa runs. Other Wayland desktops still decide placement
+  themselves; X11 and Windows already restored the position.
 - New Agents area: invite an AI coding agent (Claude Code, Codex, Gemini
   CLI) to a server with one pasted message. Agents get their own name and
   key, coordinate in project rooms with messages, live activity, tasks and
