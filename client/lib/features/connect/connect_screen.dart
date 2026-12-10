@@ -245,6 +245,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: NewChatColors.chrome,
       body: Padding(
         padding: const EdgeInsets.all(28),
         child: Row(

@@ -1425,7 +1425,7 @@ class _ChatAreaState extends State<ChatArea> {
     final content = Stack(
       children: [
         Container(
-          color: NewChatColors.background,
+          color: NewChatColors.chrome,
           child: Column(
             children: [
               if (_isVoiceDeck)
@@ -1638,7 +1638,7 @@ class _HistoryPager extends StatelessWidget {
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        color: NewChatColors.background,
+        color: NewChatColors.chrome,
         alignment: Alignment.center,
         child: TextButton.icon(
           onPressed: loading || !enabledAtBoundary || onLoad == null
@@ -1708,7 +1708,7 @@ class _VoiceDeckWithSideChat extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: NewChatColors.background,
                       border: Border(
-                        left: BorderSide(color: NewChatColors.outline),
+                        left: BorderSide(color: NewChatColors.hairline),
                       ),
                     ),
                     child: Column(
@@ -1751,7 +1751,7 @@ class _VoiceChatHeader extends StatelessWidget {
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: NewChatColors.outline)),
+        border: Border(bottom: BorderSide(color: NewChatColors.hairline)),
       ),
       child: Row(
         children: [

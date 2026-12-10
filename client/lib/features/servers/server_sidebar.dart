@@ -21,7 +21,7 @@ class ServerSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: 92,
-      color: NewChatColors.panel,
+      color: NewChatColors.chrome,
       child: Column(
         children: [
           const SizedBox(height: 16),

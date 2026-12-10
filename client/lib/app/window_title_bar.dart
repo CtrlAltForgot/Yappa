@@ -14,14 +14,13 @@ class WindowTitleBar extends StatelessWidget {
   /// Shown in the middle of the bar, such as the open server's name.
   final String title;
 
-  /// The bar's fill. Defaults to the app background; pass the color of
-  /// whatever sits right below so the two read as one surface.
+  /// The bar's fill. Clear by default, so the window's ambient background
+  /// runs up behind it and the bar reads as part of the screen below.
   final Color? color;
 
   /// Controls shown at the left of the bar, such as the logo and the
-  /// signed-in person. With them the bar is taller ([tallHeight]), gets a
-  /// faint accent wash and a line under it, and stands in for the app's own
-  /// top bar.
+  /// signed-in person. With them the bar is taller ([tallHeight]) and stands
+  /// in for the app's own top bar.
   final Widget? leading;
 
   const WindowTitleBar({
@@ -46,7 +45,7 @@ class WindowTitleBar extends StatelessWidget {
         }
         return _Bar(
           title: title,
-          color: color ?? NewChatColors.background,
+          color: color ?? NewChatColors.chrome,
           leading: leading,
           state: state,
         );
@@ -82,23 +81,8 @@ class _Bar extends StatelessWidget {
       label: 'Title bar',
       child: Material(
         color: color,
-        child: Container(
+        child: SizedBox(
           height: barHeight,
-          // The accent fades into the bar from the left, barely there.
-          decoration: tall
-              ? BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      NewChatColors.accent.withValues(alpha: 0.26),
-                      NewChatColors.accent.withValues(alpha: 0),
-                    ],
-                    stops: const [0, 0.42],
-                  ),
-                  border: Border(
-                    bottom: BorderSide(color: NewChatColors.outline),
-                  ),
-                )
-              : null,
           child: Stack(
             children: [
               // The whole strip moves the window; the buttons sit on top.

@@ -11,6 +11,7 @@ import '../features/shell/shell_screen.dart';
 import '../features/updates/app_update_banner.dart';
 import '../features/updates/app_update_controller.dart';
 import '../shared/network_asset_scope.dart';
+import 'ambient_background.dart';
 import 'app_state.dart';
 import 'theme.dart';
 import 'window_title_bar.dart';
@@ -76,10 +77,23 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
 
   /// Puts Yappa's title bar above a screen that has nothing else on top.
   static Widget _withTitleBar(BuildContext context, Widget? child) {
-    return Column(
+    return _withBackdrop(
+      Column(
+        children: [
+          const WindowTitleBar(),
+          Expanded(child: child ?? const SizedBox.shrink()),
+        ],
+      ),
+    );
+  }
+
+  /// Puts the ambient background behind everything in the window.
+  static Widget _withBackdrop(Widget child) {
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        const WindowTitleBar(),
-        Expanded(child: child ?? const SizedBox.shrink()),
+        AmbientBackground(moving: YappaAppearance.movingBackground),
+        child,
       ],
     );
   }
@@ -129,34 +143,36 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
                 controller: _updates,
                 child: NetworkAssetScope(
                   loader: appState.downloadNetworkAsset,
-                  child: Column(
-                    children: [
-                      ListenableBuilder(
-                        listenable: Listenable.merge([
-                          _routes.covered,
-                          _routes.dimmed,
-                        ]),
-                        builder: (context, _) => WindowTitleBar(
-                          title: appState.hasActiveSession
-                              ? _windowTitle(appState)
-                              : 'Yappa',
-                          // On the main screen the title bar is the app's
-                          // top bar too: logo, profile and settings.
-                          color: appState.hasActiveSession
-                              ? NewChatColors.panel
-                              : null,
-                          leading: appState.hasActiveSession
-                              ? ShellBarControls(
-                                  appState: appState,
-                                  blocked: _routes.covered.value,
-                                  dimmed: _routes.dimmed.value,
-                                )
-                              : null,
+                  child: _withBackdrop(
+                    Column(
+                      children: [
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            _routes.covered,
+                            _routes.dimmed,
+                          ]),
+                          builder: (context, _) => WindowTitleBar(
+                            title: appState.hasActiveSession
+                                ? _windowTitle(appState)
+                                : 'Yappa',
+                            // Under a dialog the bar darkens with the rest
+                            // of the window, so no bright strip is left.
+                            color: _routes.dimmed.value ? Colors.black54 : null,
+                            // On the main screen the title bar is the app's
+                            // top bar too: logo, profile and settings.
+                            leading: appState.hasActiveSession
+                                ? ShellBarControls(
+                                    appState: appState,
+                                    blocked: _routes.covered.value,
+                                    dimmed: _routes.dimmed.value,
+                                  )
+                                : null,
+                          ),
                         ),
-                      ),
-                      AppUpdateBanner(controller: _updates),
-                      Expanded(child: child ?? const SizedBox.shrink()),
-                    ],
+                        AppUpdateBanner(controller: _updates),
+                        Expanded(child: child ?? const SizedBox.shrink()),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -235,6 +251,7 @@ class _BootScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const Scaffold(
+      backgroundColor: NewChatColors.chrome,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
