@@ -112,6 +112,9 @@ class StoredAvatarCache {
     }
   }
 
+  /// Partial files that a write in progress still needs.
+  final Set<String> _writing = <String>{};
+
   Future<File?> _fileFor(String name) async {
     final directory = await (_directory ??= _openDirectory());
     return directory == null ? null : File('${directory.path}/$name');
@@ -139,10 +142,13 @@ class StoredAvatarCache {
 
   Future<void> _store(File file, Uint8List bytes) async {
     final partial = File('${file.path}.part');
+    _writing.add(partial.path);
     try {
       await partial.writeAsBytes(bytes, flush: true);
       await partial.rename(file.path);
+      _writing.remove(partial.path);
     } catch (_) {
+      _writing.remove(partial.path);
       try {
         if (await partial.exists()) await partial.delete();
       } catch (_) {
@@ -160,6 +166,8 @@ class StoredAvatarCache {
       await for (final entity in directory.list()) {
         if (entity is! File) continue;
         if (entity.path.endsWith('.part')) {
+          // A copy being written right now is not a leftover.
+          if (_writing.contains(entity.path)) continue;
           await entity.delete();
           continue;
         }
