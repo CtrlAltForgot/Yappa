@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Voice & audio: the mic test meter now glides on every frame instead of
+  jumping with each microphone report, sliders and the sensitivity handle
+  follow the pointer at once (they no longer wait for the setting to be
+  saved or redraw the whole app on each step), and "Music volume while
+  turned down" moves in 1% steps instead of 5%. Microphone volume now ranges
+  from 50% to 150% (was up to 300%); a higher saved value becomes 150%.
 - Voice: the Microphone volume slider now changes how loud you are for
   everyone else. Before, it only moved the level meter. It works during a
   call, and loud peaks are rounded off instead of distorting.
