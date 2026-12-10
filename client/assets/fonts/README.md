@@ -14,3 +14,10 @@ back to the system font. Inter uses optical size 14.
 Ids and families are listed in `client/lib/app/yappa_fonts.dart`; the server
 accepts the same ids (`server/src/profile-fonts.js`). Renaming or removing a
 font changes what members' saved choices mean, so prefer adding.
+
+UnifrakturMaguntia, Pirata One, Grenze Gotisch and Cinzel are offered for a
+server's own name only (`brandOnly`; Server Admin > Branding, stored as
+`branding.font`). UnifrakturMaguntia and Pirata One carry Reserved Font
+Names, so those two files are the unmodified upstream fonts (only the file
+of UnifrakturMaguntia was renamed from `-Book` to `-Regular`). Grenze
+Gotisch and Cinzel were instanced to static Regular and Bold and not subset.

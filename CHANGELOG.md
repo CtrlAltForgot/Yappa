@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Server name fonts: Server Admin > Branding has a "Name font" choice, and
+  every member sees the server's name in that font (channel list header,
+  title bar, server list). Any bundled font can be used, plus four new
+  bundled display faces for server names only: UnifrakturMaguntia, Pirata
+  One, Grenze Gotisch and Cinzel (SIL OFL). Stored as `branding.font`;
+  needs the matching backend update, no database schema change.
 - New Agents area: invite an AI coding agent (Claude Code, Codex, Gemini
   CLI) to a server with one pasted message. Agents get their own name and
   key, coordinate in project rooms with messages, live activity, tasks and

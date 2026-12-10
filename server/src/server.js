@@ -29,7 +29,14 @@ const {
   permissionsFor,
   describeRoles,
 } = require('./roles');
-const { PROFILE_FONT_IDS, parseProfileFont, storedProfileFont } = require('./profile-fonts');
+const {
+  BRANDING_FONT_IDS,
+  PROFILE_FONT_IDS,
+  parseBrandingFont,
+  parseProfileFont,
+  storedBrandingFont,
+  storedProfileFont,
+} = require('./profile-fonts');
 const {
   AVATAR_DEFAULT_MAX_BYTES,
   createAvatarStore,
@@ -1666,6 +1673,8 @@ function serializeServerConfig(row) {
       accentColor: branding.accentColor || '#8b0c14',
       iconUrl: branding.iconUrl || null,
       bannerUrl: branding.bannerUrl || null,
+      // Bundled font id for the server's name, or null for each reader's own.
+      font: storedBrandingFont(branding.font),
     },
     ownerUserId: row.owner_user_id ? toId(row.owner_user_id) : null,
     createdAt: row.created_at,
@@ -7468,6 +7477,25 @@ app.patch(
     ? req.body.branding
     : {}),
   };
+
+  // branding.font: a bundled font id, or null/'' for no server font. Clients
+  // that predate it leave the key out, which keeps the stored choice.
+  const requestedBranding =
+  typeof req.body?.branding === 'object' && req.body.branding
+  ? req.body.branding
+  : {};
+  if (Object.prototype.hasOwnProperty.call(requestedBranding, 'font')) {
+    const parsedFont = parseBrandingFont(requestedBranding.font);
+    if (!parsedFont.ok) {
+      return apiError(
+        res,
+        400,
+        'invalid_branding_font',
+        `branding.font must be null or one of: ${BRANDING_FONT_IDS.join(', ')}.`,
+      );
+    }
+    nextBranding.font = parsedFont.value;
+  }
 
   if (name.length < 2 || name.length > 60) {
     return apiError(

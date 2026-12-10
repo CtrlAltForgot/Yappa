@@ -297,6 +297,22 @@ interface font. A client test keeps the client and server id lists equal.
 Schema 13 is not yet deployed to Unraid; until it is, choosing a font reports
 that the server needs a newer backend.
 
+Server name font (2026-12-10): a server can show its own name in a bundled
+font. It is shared server state inside `server_config.branding_json` as
+`branding.font` (no schema change), set through `PATCH /api/admin/server`
+(`manageServer` permission; validated against `BRANDING_FONT_IDS` in
+`server/src/profile-fonts.js`; a request without the key keeps the stored
+font, null clears it), serialized as `server.branding.font` and propagated
+by the existing `server:update` broadcast. `BRANDING_FONT_IDS` is every
+profile font plus four display faces offered for server names only
+(`brandOnly` in the client catalog): UnifrakturMaguntia, Pirata One, Grenze
+Gotisch and Cinzel, fifteen bundled fonts in all. The client
+(`ChatServer.brandFont`, `YappaFonts.brandStyle`) draws the name in it in
+the channel list header, the title bar, the saved-server list and the
+Branding preview; fonts without a Bold file are drawn at regular weight.
+The picker is "Name font" in Server Admin > Branding and reports when the
+server is too old to keep the choice. Not yet deployed to Unraid.
+
 Profile pictures (2026-12-10): pictures are files, not database values.
 `POST /api/users/me/avatar` (multipart field `file`, limit `AVATAR_MAX_BYTES`,
 default 20 MB) accepts PNG, JPEG, GIF and WebP judged by the file's own

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
+import '../../app/yappa_fonts.dart';
 import '../../data/api_client.dart';
 import '../../shared/pick_and_adjust_image.dart';
 import '../../shared/network_asset_scope.dart';
@@ -58,8 +59,7 @@ enum ServerAdminPage {
     label: 'Roles',
     hint: 'Admins and permissions',
     icon: Icons.shield_outlined,
-    description:
-        'See everyone\'s role and choose who is an admin.',
+    description: 'See everyone\'s role and choose who is an admin.',
   ),
   bans(
     group: 'People',
@@ -201,6 +201,9 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
   bool _uploadingBanner = false;
 
   String? _brandingMessage;
+
+  /// The name font being edited: a `YappaFonts` id, or '' for none.
+  String _brandFont = '';
   Future<ServerStorageStatus>? _storageFuture;
   Future<ServerSettings?>? _storageSettingsFuture;
   bool _retentionDraftLoaded = false;
@@ -217,6 +220,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
     _accentController = TextEditingController(text: server.accentColor);
     _iconUrlController = TextEditingController(text: server.iconUrl ?? '');
     _bannerUrlController = TextEditingController(text: server.bannerUrl ?? '');
+    _brandFont = YappaFonts.byId(server.brandFont)?.id ?? '';
     _retentionDaysController = TextEditingController(text: '30');
   }
 
@@ -260,7 +264,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
     });
 
     try {
-      await widget.appState.updateSelectedServerProfile(
+      final saved = await widget.appState.updateSelectedServerProfile(
         name: _nameController.text.trim(),
         description: _descriptionController.text.trim(),
         accentColor: _accentController.text.trim(),
@@ -270,11 +274,18 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
         bannerUrl: _bannerUrlController.text.trim().isEmpty
             ? null
             : _bannerUrlController.text.trim(),
+        brandFont: _brandFont.isEmpty ? null : _brandFont,
+        setBrandFont: true,
       );
 
       if (!mounted) return;
+      // A server from before name fonts saves the rest and drops the font.
+      final fontKept = (saved.brandFont ?? '') == _brandFont;
       setState(() {
-        _brandingMessage = 'Server branding saved.';
+        _brandingMessage = fontKept
+            ? 'Server branding saved.'
+            : 'Saved, but this server needs an update before it can show a '
+                  'name font. Update it under Server Updates, then save again.';
       });
     } catch (error) {
       if (!mounted) return;
@@ -801,7 +812,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
               _buildSectionCard(
                 title: 'Server branding',
                 subtitle:
-                    'Change the server name, description, accent color, icon, and banner.',
+                    'Change the server name, its font, description, accent color, icon, and banner.',
                 child: Column(
                   children: [
                     TextField(
@@ -831,6 +842,11 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
                         hint: '#7B1424',
                         icon: Icons.palette_outlined,
                       ),
+                    ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _buildBrandFontPicker(),
                     ),
                   ],
                 ),
@@ -946,6 +962,17 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
 
           final right = Column(
             children: [
+              _buildMockServerCardPreview(
+                serverName: _nameController.text.trim().isEmpty
+                    ? server.name
+                    : _nameController.text.trim(),
+                description: _descriptionController.text.trim().isEmpty
+                    ? 'No description yet.'
+                    : _descriptionController.text.trim(),
+                iconUrl: currentIconUrl,
+                bannerUrl: currentBannerUrl,
+              ),
+              const SizedBox(height: 18),
               _buildAssetPreviewCard(
                 title: 'Current icon preview',
                 rawUrl: currentIconUrl,
@@ -958,17 +985,6 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
                 rawUrl: currentBannerUrl,
                 height: 180,
                 fallbackIcon: Icons.photo_rounded,
-              ),
-              const SizedBox(height: 18),
-              _buildMockServerCardPreview(
-                serverName: _nameController.text.trim().isEmpty
-                    ? server.name
-                    : _nameController.text.trim(),
-                description: _descriptionController.text.trim().isEmpty
-                    ? 'No description yet.'
-                    : _descriptionController.text.trim(),
-                iconUrl: currentIconUrl,
-                bannerUrl: currentBannerUrl,
               ),
             ],
           );
@@ -990,6 +1006,87 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
           );
         },
       ),
+    );
+  }
+
+  /// Pills for the font the server's name is shown in, each drawn in its
+  /// own font. Everyone sees the choice; the fonts ship inside Yappa.
+  Widget _buildBrandFontPicker() {
+    Widget pill(String id, String label) {
+      final selected = _brandFont == id;
+      return Semantics(
+        button: true,
+        selected: selected,
+        label: '$label name font',
+        child: Material(
+          color: selected
+              ? NewChatColors.accent.withValues(alpha: 0.22)
+              : Colors.white.withValues(alpha: 0.045),
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            key: ValueKey('brand-font-${id.isEmpty ? 'default' : id}'),
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => setState(() => _brandFont = id),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: selected
+                      ? NewChatColors.accentGlow.withValues(alpha: 0.7)
+                      : Colors.transparent,
+                ),
+              ),
+              child: Center(
+                widthFactor: 1,
+                child: ExcludeSemantics(
+                  child: Text(
+                    label,
+                    style: YappaFonts.brandStyle(
+                      TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        height: 1.1,
+                        color: selected
+                            ? Colors.white
+                            : NewChatColors.textMuted,
+                      ),
+                      id,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Name font',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'How the server name looks to everyone here.',
+          style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            pill('', 'Default'),
+            for (final font in YappaFonts.all) pill(font.id, font.label),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1213,10 +1310,14 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
                         const SizedBox(height: 8),
                         Text(
                           serverName,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                          key: const ValueKey('branding-preview-name'),
+                          style: YappaFonts.brandStyle(
+                            const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                            _brandFont,
                           ),
                         ),
                         const SizedBox(height: 6),

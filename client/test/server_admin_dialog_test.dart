@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yappa/app/app_state.dart';
 import 'package:yappa/app/theme.dart';
+import 'package:yappa/app/yappa_fonts.dart';
 import 'package:yappa/data/api_client.dart';
 import 'package:yappa/features/admin/server_admin_dialog.dart';
 import 'package:yappa/features/settings/settings_shell.dart';
@@ -90,9 +91,31 @@ class _FakeAppState extends Fake implements AppState {
   @override
   Future<void> refreshSelectedServerFileLibrary() async {}
 
-  _FakeAppState({this.owner = true});
+  _FakeAppState({this.owner = true, this.serverKeepsFont = true});
 
   final bool owner;
+
+  /// False stands in for a server from before name fonts.
+  final bool serverKeepsFont;
+  final savedFonts = <String?>[];
+
+  @override
+  Future<ChatServer> updateSelectedServerProfile({
+    required String name,
+    required String description,
+    String? accentColor,
+    String? iconUrl,
+    String? bannerUrl,
+    String? brandFont,
+    bool setBrandFont = false,
+  }) async {
+    savedFonts.add(setBrandFont ? brandFont : 'not sent');
+    return selectedServer.copyWith(
+      name: name,
+      brandFont: serverKeepsFont ? (brandFont ?? '') : '',
+    );
+  }
+
   final roleChanges = <String>[];
 
   @override
@@ -158,6 +181,17 @@ Future<void> _loadRealFonts() async {
     ..addFont(bytes('assets/fonts/Inter-Regular.ttf'))
     ..addFont(bytes('assets/fonts/Inter-Bold.ttf'));
   await inter.load();
+  // Every other bundled font, as pubspec.yaml declares it.
+  final pubspec = File('pubspec.yaml').readAsStringSync();
+  for (final block in pubspec.split('- family: ').skip(1)) {
+    final family = block.split('\n').first.trim();
+    if (family == 'YappaInter') continue;
+    final loader = FontLoader(family);
+    for (final asset in RegExp(r'asset: (\S+\.ttf)').allMatches(block)) {
+      loader.addFont(bytes(asset.group(1)!));
+    }
+    await loader.load();
+  }
   final flutterRoot = Platform.environment['FLUTTER_ROOT'];
   if (flutterRoot != null) {
     final icons = File(
@@ -231,6 +265,64 @@ void main() {
     );
   });
 
+  testWidgets('the branding page picks and saves a name font', (tester) async {
+    await useDesktopWindow(tester);
+    final appState = _FakeAppState();
+    await tester.pumpWidget(_host(ServerAdminDialog(appState: appState)));
+    await tester.pumpAndSettle();
+
+    Text previewName() => tester.widget<Text>(
+      find.byKey(const ValueKey('branding-preview-name')),
+    );
+    expect(previewName().style?.fontFamily, isNull);
+    for (final font in YappaFonts.all) {
+      expect(find.byKey(ValueKey('brand-font-${font.id}')), findsOneWidget);
+    }
+
+    final gothic = find.byKey(const ValueKey('brand-font-unifraktur'));
+    await tester.ensureVisible(gothic);
+    await tester.tap(gothic);
+    await tester.pumpAndSettle();
+    expect(previewName().style?.fontFamily, 'YappaUnifraktur');
+    // No Bold file ships with it, so it is not faked.
+    expect(previewName().style?.fontWeight, FontWeight.w400);
+
+    final save = find.text('Save server branding');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(appState.savedFonts, ['unifraktur']);
+    expect(find.text('Server branding saved.'), findsOneWidget);
+
+    final none = find.byKey(const ValueKey('brand-font-default'));
+    await tester.ensureVisible(none);
+    await tester.tap(none);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(appState.savedFonts, ['unifraktur', null]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('says so when the server is too old for a name font', (
+    tester,
+  ) async {
+    await useDesktopWindow(tester);
+    final appState = _FakeAppState(serverKeepsFont: false);
+    await tester.pumpWidget(_host(ServerAdminDialog(appState: appState)));
+    await tester.pumpAndSettle();
+
+    final gothic = find.byKey(const ValueKey('brand-font-pirata-one'));
+    await tester.ensureVisible(gothic);
+    await tester.tap(gothic);
+    final save = find.text('Save server branding');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('needs an update'), findsOneWidget);
+  });
+
   testWidgets('the sidebar opens each page that needs no live server', (
     tester,
   ) async {
@@ -286,6 +378,23 @@ void main() {
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('$previewDir/server-admin-branding.png'),
+      );
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Night Wire'),
+        "mishka's lair",
+      );
+      await tester.drag(
+        find.text('Server branding'),
+        const Offset(0, -170),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('brand-font-unifraktur')));
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('$previewDir/server-admin-branding-font.png'),
       );
 
       await tester.tap(find.byKey(const ValueKey('settings-nav-storage')));

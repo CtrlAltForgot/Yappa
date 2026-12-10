@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/window_chrome.dart';
 import 'theme.dart';
+import 'yappa_fonts.dart';
 
 /// Yappa's own title bar: a slim strip in the app's colors that moves the
 /// window when dragged, with minimize, maximize and close at the right.
@@ -13,6 +14,10 @@ import 'theme.dart';
 class WindowTitleBar extends StatelessWidget {
   /// Shown in the middle of the bar, such as the open server's name.
   final String title;
+
+  /// Id of the bundled font the title is drawn in, such as the open server's
+  /// own name font. Null for the interface font.
+  final String? titleFont;
 
   /// The bar's fill. Clear by default, so the window's ambient background
   /// runs up behind it and the bar reads as part of the screen below.
@@ -26,6 +31,7 @@ class WindowTitleBar extends StatelessWidget {
   const WindowTitleBar({
     super.key,
     this.title = 'Yappa',
+    this.titleFont,
     this.color,
     this.leading,
   });
@@ -45,6 +51,7 @@ class WindowTitleBar extends StatelessWidget {
         }
         return _Bar(
           title: title,
+          titleFont: titleFont,
           color: color ?? NewChatColors.chrome,
           leading: leading,
           state: state,
@@ -56,12 +63,14 @@ class WindowTitleBar extends StatelessWidget {
 
 class _Bar extends StatelessWidget {
   final String title;
+  final String? titleFont;
   final Color color;
   final Widget? leading;
   final WindowChromeState state;
 
   const _Bar({
     required this.title,
+    required this.titleFont,
     required this.color,
     required this.leading,
     required this.state,
@@ -102,11 +111,14 @@ class _Bar extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.2,
-                          color: titleColor,
+                        style: YappaFonts.brandStyle(
+                          TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.2,
+                            color: titleColor,
+                          ),
+                          titleFont,
                         ),
                       ),
                     ),
