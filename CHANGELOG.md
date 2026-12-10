@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- One top bar on the main screen (Linux and Windows): the logo, your
+  profile, Settings and Admin Panel moved into the title bar next to the
+  server name and window buttons, replacing the separate bar underneath and
+  giving the chat about 54 px more height.
 - Profile pictures can be up to 20 MB (was 1 MB, and in practice about
   190 KB before the server refused them with "The request body exceeds this
   server limit."). They are now uploaded and stored as files on the server

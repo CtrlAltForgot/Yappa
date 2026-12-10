@@ -18,9 +18,23 @@ class WindowTitleBar extends StatelessWidget {
   /// whatever sits right below so the two read as one surface.
   final Color? color;
 
-  const WindowTitleBar({super.key, this.title = 'Yappa', this.color});
+  /// Controls shown at the left of the bar, such as the logo and the
+  /// signed-in person. With them the bar is taller ([tallHeight]), gets a
+  /// faint accent wash and a line under it, and stands in for the app's own
+  /// top bar.
+  final Widget? leading;
+
+  const WindowTitleBar({
+    super.key,
+    this.title = 'Yappa',
+    this.color,
+    this.leading,
+  });
 
   static const double height = 32;
+
+  /// The bar's height when it carries [leading] controls.
+  static const double tallHeight = 46;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +47,7 @@ class WindowTitleBar extends StatelessWidget {
         return _Bar(
           title: title,
           color: color ?? NewChatColors.background,
+          leading: leading,
           state: state,
         );
       },
@@ -43,9 +58,15 @@ class WindowTitleBar extends StatelessWidget {
 class _Bar extends StatelessWidget {
   final String title;
   final Color color;
+  final Widget? leading;
   final WindowChromeState state;
 
-  const _Bar({required this.title, required this.color, required this.state});
+  const _Bar({
+    required this.title,
+    required this.color,
+    required this.leading,
+    required this.state,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -53,14 +74,31 @@ class _Bar extends StatelessWidget {
         ? NewChatColors.textMuted
         : NewChatColors.textMuted.withValues(alpha: 0.55);
     final edges = state.resizeFromTitleBar && !state.maximized;
+    final tall = leading != null;
+    final barHeight = tall ? WindowTitleBar.tallHeight : WindowTitleBar.height;
 
     return Semantics(
       container: true,
       label: 'Title bar',
       child: Material(
         color: color,
-        child: SizedBox(
-          height: WindowTitleBar.height,
+        child: Container(
+          height: barHeight,
+          // The accent fades into the bar from the left, barely there.
+          decoration: tall
+              ? BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      NewChatColors.accent.withValues(alpha: 0.26),
+                      NewChatColors.accent.withValues(alpha: 0),
+                    ],
+                    stops: const [0, 0.42],
+                  ),
+                  border: Border(
+                    bottom: BorderSide(color: NewChatColors.outline),
+                  ),
+                )
+              : null,
           child: Stack(
             children: [
               // The whole strip moves the window; the buttons sit on top.
@@ -73,7 +111,9 @@ class _Bar extends StatelessWidget {
                       unawaited(WindowChrome.showWindowMenu()),
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 150),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: tall ? 340 : 150,
+                      ),
                       child: Text(
                         title,
                         maxLines: 1,
@@ -89,6 +129,8 @@ class _Bar extends StatelessWidget {
                   ),
                 ),
               ),
+              if (leading != null)
+                Positioned(top: 0, left: 0, bottom: 0, child: leading!),
               Positioned(
                 top: 0,
                 right: 0,
@@ -250,7 +292,7 @@ class _WindowButtonState extends State<_WindowButton> {
           },
           child: Container(
             width: 46,
-            height: WindowTitleBar.height,
+            height: double.infinity,
             color: background,
             child: Center(
               child: CustomPaint(

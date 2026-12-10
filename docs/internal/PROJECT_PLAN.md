@@ -266,7 +266,16 @@ title bar while the left, right and bottom resize borders, snapping and the
 shadow stay; the top edge is offered by the Dart bar through `startResize`.
 The Windows 11 snap-layout flyout on the maximize button is not available.
 The Windows side is cross-compile checked only. `YAPPA_SYSTEM_TITLE_BAR=1`
-keeps the system title bar on either platform. The open app tab is stored as `yappa_selected_app`
+keeps the system title bar on either platform. On the main screen
+the title bar is also the app's top bar: `app.dart` passes
+`ShellBarControls` (`client/lib/features/shell/shell_bar_controls.dart`:
+logo, profile chip, Settings, Admin Panel) as the bar's `leading`, the bar
+grows from 32 to 46 px, and `ShellScreen` hides its own 68 px `_TopFrameBar`
+and fills in `ShellBarActions` so the buttons open its dialogs. Because the
+bar lives above the Navigator, a `NavigatorObserver` in `app.dart` makes the
+controls ignore clicks while any route is open over the first screen and dims
+them under dialogs. Without a custom title bar (macOS, tests) `_TopFrameBar`
+is shown as before. The open app tab is stored as `yappa_selected_app`
 next to the already-remembered server and channel. A failed install is not retried for the
 same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
 an HSV color wheel, brightness slider and hex field for the custom accent

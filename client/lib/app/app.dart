@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../data/window_chrome.dart';
 import '../data/window_restart.dart';
 import '../features/connect/connect_screen.dart';
+import '../features/shell/shell_bar_controls.dart';
 import '../features/shell/shell_screen.dart';
 import '../features/updates/app_update_banner.dart';
 import '../features/updates/app_update_controller.dart';
@@ -24,6 +25,7 @@ class YappaApp extends StatefulWidget {
 class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   late final Future<AppState> _appStateFuture;
   late final AppUpdateController _updates;
+  final _CoveredObserver _routes = _CoveredObserver();
   AppState? _appState;
 
   @override
@@ -122,20 +124,35 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
               title: 'Yappa',
               debugShowCheckedModeBanner: false,
               theme: buildYappaTheme(),
+              navigatorObservers: [_routes],
               builder: (context, child) => AppUpdateScope(
                 controller: _updates,
                 child: NetworkAssetScope(
                   loader: appState.downloadNetworkAsset,
                   child: Column(
                     children: [
-                      WindowTitleBar(
-                        title: appState.hasActiveSession
-                            ? _windowTitle(appState)
-                            : 'Yappa',
-                        // Blends into the bar at the top of the main screen.
-                        color: appState.hasActiveSession
-                            ? NewChatColors.panel
-                            : null,
+                      ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _routes.covered,
+                          _routes.dimmed,
+                        ]),
+                        builder: (context, _) => WindowTitleBar(
+                          title: appState.hasActiveSession
+                              ? _windowTitle(appState)
+                              : 'Yappa',
+                          // On the main screen the title bar is the app's
+                          // top bar too: logo, profile and settings.
+                          color: appState.hasActiveSession
+                              ? NewChatColors.panel
+                              : null,
+                          leading: appState.hasActiveSession
+                              ? ShellBarControls(
+                                  appState: appState,
+                                  blocked: _routes.covered.value,
+                                  dimmed: _routes.dimmed.value,
+                                )
+                              : null,
+                        ),
                       ),
                       AppUpdateBanner(controller: _updates),
                       Expanded(child: child ?? const SizedBox.shrink()),
@@ -151,6 +168,64 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
         );
       },
     );
+  }
+}
+
+/// Notices what is open over the first screen, so the title bar's controls
+/// for that screen can step back.
+class _CoveredObserver extends NavigatorObserver {
+  /// A dialog, menu or page is open: the controls should ignore clicks.
+  final ValueNotifier<bool> covered = ValueNotifier<bool>(false);
+
+  /// What is open dims the screen (a dialog or page, not a small menu): the
+  /// controls should dim with it.
+  final ValueNotifier<bool> dimmed = ValueNotifier<bool>(false);
+
+  final List<Route<dynamic>> _routes = [];
+
+  static bool _dims(Route<dynamic> route) {
+    if (route is PageRoute) return true;
+    final barrier = route is ModalRoute ? route.barrierColor : null;
+    return barrier != null && barrier.a > 0;
+  }
+
+  void _changed() {
+    final over = _routes.skip(1);
+    final isCovered = over.isNotEmpty;
+    final isDimmed = over.any(_dims);
+    // Routes change while widgets are building; tell listeners afterwards.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      covered.value = isCovered;
+      dimmed.value = isDimmed;
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.add(route);
+    _changed();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _changed();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _changed();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    final index = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
+    if (index >= 0 && newRoute != null) {
+      _routes[index] = newRoute;
+    }
+    _changed();
   }
 }
 
