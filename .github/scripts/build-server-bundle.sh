@@ -108,6 +108,7 @@ RUNTIME_FILES=(
   "src/voice-worker/Dockerfile.reuse"
   "src/voice-worker/activity.py"
   "src/voice-worker/server.py"
+  "src/voice-worker/import-synopti-voices.sh"
   "src/voice-worker/setup.sh"
   "src/voice-worker/speech_settings.py"
   "src/voice-worker/voice_cache.py"
