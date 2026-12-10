@@ -9,6 +9,9 @@ IconData serverAppIcon(String appId) => switch (appId) {
   ServerAppIds.dj => Icons.album_rounded,
   ServerAppIds.voices => Icons.record_voice_over_rounded,
   ServerAppIds.agents => Icons.smart_toy_rounded,
+<<<<<<< HEAD
   ServerAppIds.watch => Icons.live_tv_rounded,
+=======
+>>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
   _ => Icons.apps_rounded,
 };

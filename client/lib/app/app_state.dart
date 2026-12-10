@@ -1139,8 +1139,13 @@ class AppState extends ChangeNotifier {
     // Whoever manages agents can still open the area while it is off, but
     // an app that is off has no tab for anyone. It is turned back on in
     // Server Admin.
+<<<<<<< HEAD
     if (agents.overview.canView && agents.overview.enabled) ServerAppIds.agents,
     if (watch.info.canView) ServerAppIds.watch,
+=======
+    if (agents.overview.canView && agents.overview.enabled)
+      ServerAppIds.agents,
+>>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
   };
 
   // The sidebar only needs rebuilding when the DJ app appears or disappears;
