@@ -104,6 +104,118 @@ class TtsInstall {
   );
 }
 
+/// A voice a member made from a recording of someone speaking.
+class TtsCustomVoice {
+  final String id;
+  final String name;
+
+  /// How long the clip it was made from is.
+  final double seconds;
+  final String ownerId;
+  final String ownerName;
+
+  /// This account added it.
+  final bool mine;
+
+  /// `private`, `requested` (waiting for approval) or `shared`.
+  final String shareState;
+
+  const TtsCustomVoice({
+    required this.id,
+    required this.name,
+    this.seconds = 0,
+    this.ownerId = '',
+    this.ownerName = '',
+    this.mine = false,
+    this.shareState = 'private',
+  });
+
+  bool get shared => shareState == 'shared';
+  bool get shareRequested => shareState == 'requested';
+
+  factory TtsCustomVoice.fromJson(Map<String, dynamic> json) => TtsCustomVoice(
+    id: json['id']?.toString() ?? '',
+    name: json['name']?.toString() ?? '',
+    seconds: json['seconds'] is num ? (json['seconds'] as num).toDouble() : 0,
+    ownerId: json['ownerId']?.toString() ?? '',
+    ownerName: json['ownerName']?.toString() ?? '',
+    mine: json['mine'] == true,
+    shareState: json['shareState']?.toString() ?? 'private',
+  );
+}
+
+/// A server's custom voices, as this account sees them.
+class TtsCustom {
+  /// Whoever manages TTS switched custom voices on.
+  final bool enabled;
+
+  /// Custom voices can be added and chosen right now.
+  final bool active;
+
+  /// The server's voice cloning engine is answering.
+  final bool engineReady;
+  final int perMemberLimit;
+
+  /// This account's voices and shared ones (managers see every voice).
+  final List<TtsCustomVoice> voices;
+
+  /// Managers only: the cloning engine's state.
+  final bool engineConfigured;
+  final bool engineWarm;
+  final String engineModel;
+  final String? engineReason;
+
+  const TtsCustom({
+    this.enabled = false,
+    this.active = false,
+    this.engineReady = false,
+    this.perMemberLimit = 3,
+    this.voices = const <TtsCustomVoice>[],
+    this.engineConfigured = false,
+    this.engineWarm = false,
+    this.engineModel = '',
+    this.engineReason,
+  });
+
+  TtsCustomVoice? voiceFor(String? id) {
+    for (final voice in voices) {
+      if (voice.id == id) return voice;
+    }
+    return null;
+  }
+
+  int get mineCount => voices.where((voice) => voice.mine).length;
+
+  factory TtsCustom.fromJson(Map<String, dynamic> json) {
+    final engine = json['engine'] is Map
+        ? Map<String, dynamic>.from(json['engine'] as Map)
+        : const <String, dynamic>{};
+    final voices = json['voices'];
+    return TtsCustom(
+      enabled: json['enabled'] == true,
+      active: json['active'] == true,
+      engineReady: json['engineReady'] == true,
+      perMemberLimit: json['perMemberLimit'] is num
+          ? (json['perMemberLimit'] as num).toInt()
+          : 3,
+      voices: voices is List
+          ? voices
+                .whereType<Map>()
+                .map(
+                  (entry) =>
+                      TtsCustomVoice.fromJson(Map<String, dynamic>.from(entry)),
+                )
+                .where((voice) => voice.id.isNotEmpty)
+                .toList(growable: false)
+          : const <TtsCustomVoice>[],
+      engineConfigured: engine['configured'] == true,
+      engineWarm: engine['warm'] == true,
+      engineModel: engine['model']?.toString() ?? '',
+      engineReason: engine['reason']?.toString(),
+    );
+  }
+}
+
 /// A server's text to speech setup, as this account sees it.
 class ServerTts {
   /// The owner has TTS switched on.
@@ -138,6 +250,15 @@ class ServerTts {
   final List<String> ignoredUserIds;
   final List<TtsInstall> installs;
 
+  /// Voices made from recordings, when the server has them.
+  final TtsCustom custom;
+
+  /// The custom voice this account's messages are read in, or null.
+  final String? myCustomVoiceId;
+
+  /// This account manages TTS on the server.
+  final bool canManage;
+
   const ServerTts({
     this.enabled = false,
     this.toolsReady = true,
@@ -153,7 +274,14 @@ class ServerTts {
     this.speak = true,
     this.ignoredUserIds = const <String>[],
     this.installs = const <TtsInstall>[],
+    this.custom = const TtsCustom(),
+    this.myCustomVoiceId,
+    this.canManage = false,
   });
+
+  /// The custom voice in use, when custom voices are on and it still exists.
+  TtsCustomVoice? get effectiveCustomVoice =>
+      custom.active ? custom.voiceFor(myCustomVoiceId) : null;
 
   /// TTS is off, or the server is too old to have it.
   static const unavailable = ServerTts();
@@ -206,6 +334,11 @@ class ServerTts {
           ? ignored.map((id) => id.toString()).toList(growable: false)
           : const <String>[],
       installs: list(json['installs'], TtsInstall.fromJson),
+      custom: json['custom'] is Map
+          ? TtsCustom.fromJson(Map<String, dynamic>.from(json['custom'] as Map))
+          : const TtsCustom(),
+      myCustomVoiceId: me['customVoiceId']?.toString(),
+      canManage: json['canManage'] == true,
     );
   }
 }

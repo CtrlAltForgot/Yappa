@@ -105,7 +105,7 @@ key looks like `en_US-lessac-medium`.
 Managing TTS (settings, voices, the not-read list) needs the `manageTts`
 permission from `roles.js`, which the owner and admins hold. Speaking and
 picking a voice are open to every member; per-role voice permissions are
-for stage 2.
+not built.
 
 
 `tts_settings` (one row): `enabled` (default on), `announce_names`,
@@ -136,18 +136,102 @@ Environment overrides (none are needed normally): `YAPPA_TTS_PYTHON`,
 - Not yet tried: a real voice on the Unraid server, and two real clients in
   one call.
 
-## Stage 2 (not built yet): custom voices
+## Custom voices (schema 19)
 
-Synopti's custom voices are Chatterbox Multilingual V3 on the Unraid GPU
-(`DiscordVoiceBot/worker/server.py`): a 6 to 15 second reference clip,
-recorded or uploaded in its "Voice Studio" panel, conditions the model, with
-Piper as the fallback when the GPU is busy. The plan for Yappa:
+Added 2026-12-10. Server: `server/src/tts-custom.js` (storage, rules,
+routes), `tts-clone.js` (reference clips, the cloning engine client) and
+`src/voice-worker/` (the engine itself). Client: `ServerVoicesView`,
+`TtsAddVoiceDialog`, `tts_voice_recorder.dart`, and the "Custom voices"
+card in `TtsAdminSection`.
 
-- A "Voices" app tab where members record or upload a reference clip, hear
-  a preview, and pick among voices they are allowed to use; a switch for it
-  in Server Admin > TTS, off by default.
-- A cloned voice is the member's own voice, or one the owner approved.
-- The cloning engine runs outside the Node container (it needs PyTorch and
-  wants a GPU), speaking Synopti's worker protocol so the existing worker
-  can be reused. Piper stays the fallback.
-- Voice permissions hook into roles once those exist.
+### What it does
+
+- Off until someone with `manageTts` switches on "Let members make custom
+  voices" in Server Admin > TTS. A "Voices" app tab then appears in the
+  channel list (app id `voices`, placed like the other apps).
+- In the Voices tab a member records themselves reading a short script
+  (the microphone is opened plain, with no gain, echo or noise processing)
+  or uploads an audio file, names it, and ticks that it is their own voice
+  or that they have the person's permission. They pick any voice they may
+  use there: their own, shared ones and the built-in ones.
+- A voice belongs to its maker and only they can use it. They can ask for
+  it to be shared; it is shared with the server only once someone with
+  `manageTts` approves, after listening to the recording in Server Admin >
+  TTS. Managers see every voice, can share or delete any, and are not held
+  to the per-member limit (default 3, 1 to 10; 200 voices per server).
+- A member's messages are read in their custom voice by the cloning
+  engine. Their built-in choice stays beside it as the fallback, and is
+  used for any clip the engine cannot make at once: when it is busy, not
+  connected, failed, or has not loaded its model yet. A cold engine is
+  told to load and the clip is read by the built-in voice rather than
+  waited for.
+
+### Reference clips
+
+The upload is the audio file itself (`POST /api/tts/custom-voices`, at most
+24 MB, name and consent in the query string). It is written to
+`data/<server>/tts/custom/incoming`, decoded by FFmpeg to mono 24 kHz
+16-bit, and the part used is chosen the way Synopti's Voice Studio does by
+default: from just before the first sound, at most 15 seconds, at least 6.
+Silent, too quiet and mostly-silent recordings are refused with a reason
+the member sees. Nothing is denoised or re-pitched. The chosen part is
+kept as `tts/custom/<uuid>.wav`; the upload is deleted.
+
+### The cloning engine
+
+Cloning is Chatterbox Multilingual V3, the model Synopti uses. It needs
+PyTorch and a GPU, so it does not run in the backend container. The backend
+speaks Synopti's worker protocol over HTTP with a bearer token:
+
+- `GET /status` for readiness (cached 15 seconds),
+- `POST /activity` while someone who uses a custom voice is in a voice
+  channel (checked every 45 seconds), so the model is loaded before their
+  first message and released after the worker's idle time,
+- `POST /synthesize` with the text (at most 450 characters; chunks are 220)
+  and the voice's id. The worker keeps the voice's conditioning by id and
+  answers 409 when it does not have it; the request is then repeated with
+  the reference clip attached.
+
+`YAPPA_TTS_CLONE_URL` and `YAPPA_TTS_CLONE_TOKEN` in `.env` point the
+backend at a worker. Without them custom voices can still be made and
+kept, and are read by the built-in voice.
+
+`src/voice-worker/` is Synopti's worker (`server.py`, `voice_cache.py`,
+`activity.py`, `speech_settings.py`) with one change: the address it
+listens on comes from `VOICE_BIND`. `setup.sh` there, run once as root in
+the server folder, builds the image `yappa-voice-worker:local` (on top of
+Synopti's worker image when that is on the machine, so nothing large is
+downloaded), writes `docker-compose.override.yml` with a `yappa-voice`
+service (NVIDIA runtime, read-only root, no capabilities, no published
+port), creates `voice-worker-token.txt`, sets the two `.env` lines and
+restarts the backend. Docker Compose reads the override file by itself and
+the updater does not touch it, so Server Updates keep working; the worker
+image is rebuilt only by running `setup.sh` again. `setup.sh --remove`
+undoes it. The model files are not downloaded by Yappa: `--models DIR`
+names a folder holding `v3` and `v3-pkuseg` (default: Synopti's
+`/mnt/cache/appdata/synoptibot-v3-models`).
+
+Synopti's own worker cannot be shared as it is: it listens on the host's
+loopback address, which the backend container cannot reach. Both workers
+can run on the same GPU; each loads the model (about 5 GB of VRAM) only
+while it is in use.
+
+### Verification
+
+- `server/test/tts_custom_integration.js`: schema 18 to 19, the reference
+  clip rules (and a real FFmpeg pass when FFmpeg is present), the engine
+  client against a stand-in worker speaking the real protocol, and the HTTP
+  flow: switch, upload checks, privacy of a private voice, preview,
+  speaking in the cloned voice, every fallback, keeping the engine warm,
+  sharing with approval, and removal.
+- `client/test/tts_voices_test.dart`: parsing, the controller, the Voices
+  tab, recording and uploading in the add dialog, and the admin card.
+- Not tried anywhere yet (the build sandbox has no GPU and cannot reach
+  the model): the worker container on Unraid, `setup.sh` against a real
+  Docker host, a real cloned clip, and recording from a real microphone.
+
+### Not built
+
+- Choosing which part of a long upload to use, and per-voice sampling
+  settings (Synopti's Voice Studio has both).
+- Sharing a voice with particular roles rather than everyone.

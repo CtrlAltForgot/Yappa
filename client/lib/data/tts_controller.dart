@@ -254,6 +254,138 @@ class TtsController extends ChangeNotifier {
     );
   }
 
+  // ---- Custom voices ----
+
+  /// Reads this account's messages in a custom voice; null stops that.
+  Future<void> setCustomVoice(String? id) async {
+    _apply(await _request('PATCH', '/api/tts/me', body: {'customVoiceId': id}));
+  }
+
+  /// Makes a custom voice from a recording. Returns the new voice's id.
+  Future<String?> addCustomVoice({
+    required String name,
+    required Uint8List audio,
+  }) async {
+    final baseUrl = _baseUrl;
+    final token = _token;
+    if (baseUrl == null || token == null) {
+      throw ApiException('Not connected to a server.');
+    }
+    final response = await _api.uploadTtsVoice(
+      baseUrl: baseUrl,
+      token: token,
+      name: name,
+      audio: audio,
+    );
+    _apply(response);
+    return response['voiceId']?.toString();
+  }
+
+  Future<void> renameCustomVoice(String id, String name) async {
+    _apply(
+      await _request(
+        'PATCH',
+        '/api/tts/custom-voices/${Uri.encodeComponent(id)}',
+        body: {'name': name},
+      ),
+    );
+  }
+
+  /// Asks for a voice to be shared with the server (someone who manages TTS
+  /// approves it), or takes it back.
+  Future<void> setCustomVoiceShared(String id, bool shared) async {
+    _apply(
+      await _request(
+        'PATCH',
+        '/api/tts/custom-voices/${Uri.encodeComponent(id)}',
+        body: {'shared': shared},
+      ),
+    );
+  }
+
+  Future<void> removeCustomVoice(String id) async {
+    _apply(
+      await _request(
+        'DELETE',
+        '/api/tts/custom-voices/${Uri.encodeComponent(id)}',
+      ),
+    );
+  }
+
+  Future<void> updateCustomSettings(Map<String, dynamic> patch) async {
+    _apply(await _request('PATCH', '/api/tts/custom-settings', body: patch));
+  }
+
+  /// Plays a sample spoken in a custom voice on this device only.
+  Future<void> previewCustomVoice(String id) async {
+    final response = await _request(
+      'POST',
+      '/api/tts/custom-voices/${Uri.encodeComponent(id)}/preview',
+      timeout: const Duration(seconds: 60),
+    );
+    final clip = TtsClip.fromJson({...response, 'id': 'preview'});
+    if (clip == null) throw ApiException('The sample could not be played.');
+    final file = await _download(clip);
+    if (file == null) throw ApiException('The sample could not be downloaded.');
+    await _playPreviewFile(file, clip);
+  }
+
+  /// Plays the recording a custom voice was made from.
+  Future<void> playCustomVoiceRecording(TtsCustomVoice voice) async {
+    final baseUrl = _baseUrl;
+    final token = _token;
+    if (baseUrl == null || token == null) {
+      throw ApiException('Not connected to a server.');
+    }
+    final bytes = await _api.downloadTtsReference(
+      baseUrl: baseUrl,
+      token: token,
+      voiceId: voice.id,
+    );
+    await playLocalRecording(bytes, seconds: voice.seconds);
+  }
+
+  /// Plays WAV [bytes] (a recording just made, for example) on this device.
+  Future<void> playLocalRecording(
+    Uint8List bytes, {
+    double seconds = 20,
+  }) async {
+    final dir = await _cacheDirectory();
+    final file = File(
+      '${dir.path}/recording-${DateTime.now().microsecondsSinceEpoch}.wav',
+    );
+    await file.writeAsBytes(bytes, flush: true);
+    await _playPreviewFile(
+      file,
+      TtsClip(
+        id: 'recording',
+        channelId: '',
+        userId: '',
+        audioKey: 'recording',
+        mime: 'audio/wav',
+        durationMs: (seconds * 1000).round(),
+      ),
+    );
+  }
+
+  Future<void> stopPreview() async {
+    try {
+      await _previewPlayer?.stop();
+    } catch (_) {}
+  }
+
+  Future<void> _playPreviewFile(File file, TtsClip clip) async {
+    final custom = debugPlayer;
+    if (custom != null) return custom(file, clip, _playerVolume);
+    final player = _previewPlayer ??= _createPlayer('yappa-tts-preview');
+    await player.stop();
+    await player.setVolume(_playerVolume);
+    await player.play(DeviceFileSource(file.path, mimeType: clip.mime));
+    Timer(Duration(milliseconds: clip.durationMs + 5000), () {
+      unawaited(file.delete().then((_) {}, onError: (_) {}));
+    });
+  }
+
   // ---- Owner actions ----
 
   Future<void> updateSettings(Map<String, dynamic> patch) async {
@@ -463,15 +595,7 @@ class TtsController extends ChangeNotifier {
     if (clip == null) throw ApiException('The sample could not be played.');
     final file = await _download(clip);
     if (file == null) throw ApiException('The sample could not be downloaded.');
-    final custom = debugPlayer;
-    if (custom != null) return custom(file, clip, _playerVolume);
-    final player = _previewPlayer ??= _createPlayer('yappa-tts-preview');
-    await player.stop();
-    await player.setVolume(_playerVolume);
-    await player.play(DeviceFileSource(file.path, mimeType: clip.mime));
-    Timer(Duration(milliseconds: clip.durationMs + 5000), () {
-      unawaited(file.delete().then((_) {}, onError: (_) {}));
-    });
+    await _playPreviewFile(file, clip);
   }
 
   @override

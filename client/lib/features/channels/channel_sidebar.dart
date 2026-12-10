@@ -1667,6 +1667,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     ServerAppIds.calendar => Icons.calendar_month_rounded,
     ServerAppIds.files => Icons.folder_shared_rounded,
     ServerAppIds.dj => Icons.album_rounded,
+    ServerAppIds.voices => Icons.record_voice_over_rounded,
     _ => Icons.apps_rounded,
   };
 

@@ -2904,8 +2904,21 @@ Details and operating notes: [TTS.md](TTS.md).
   `piper-tts` and the `en_US-lessac-medium` voice in `/opt/tts-voices`.
   Server Updates rebuilds the image; `docker-compose.yml` is unchanged.
   `GET /api/tts` reports `toolsReady: false` when the tools are missing.
-- Stage 2, not built: uploaded and recorded custom voices with a Voices app
-  tab (plan in TTS.md).
+- Custom voices (schema 19, 2026-12-10; `tts-custom.js`, `tts-clone.js`,
+  `src/voice-worker/`): off by default. When switched on in Server Admin >
+  TTS, a Voices app tab lets members record or upload a short clip, and
+  their messages are read in that voice. A voice is its maker's alone until
+  someone with `manageTts` approves sharing it. Cloning runs in a separate
+  GPU worker container (Chatterbox Multilingual V3, Synopti's worker and
+  protocol) that the backend reaches over the compose network; the
+  built-in voice reads any clip the worker cannot make at once. The worker
+  is set up once with `bash src/voice-worker/setup.sh` in the server
+  folder, which writes `docker-compose.override.yml` and two `.env` lines;
+  Server Updates are unaffected. Verified by
+  `server/test/tts_custom_integration.js` and
+  `client/test/tts_voices_test.dart` against a stand-in worker only: the
+  real worker, a real cloned clip and a real microphone recording have not
+  been tried, and it is not set up on Unraid as of 2026-12-10.
 - Verified by `server/test/tts_integration.js` and
   `client/test/tts_test.dart`, plus a hand run of the real Piper library
   with a stand-in model. A real voice on the Unraid server and two real

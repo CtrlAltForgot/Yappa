@@ -6,6 +6,15 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Custom voices for text to speech (backend schema 19), off by default.
+  Server Admin > TTS gains a "Custom voices" card: the switch, how many
+  voices each member can keep, the state of the voice cloning engine, and
+  requests to share a voice. A new Voices tab lets members record or
+  upload a short clip, hear a sample, choose the voice their messages are
+  read in, and ask to share a voice with the server. Cloning runs in a
+  separate GPU worker container set up once with
+  `bash src/voice-worker/setup.sh`; the built-in voice is used whenever
+  the worker cannot make a clip at once.
 - Text to speech for voice channels (backend schema 18). Messages typed in
   a voice channel's chat by someone in that call are read aloud to everyone
   in it, using Piper on the server with one built-in English voice. Reading
