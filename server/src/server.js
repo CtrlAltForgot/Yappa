@@ -18,6 +18,10 @@ const { createPinnedLookup } = require('./safe-preview-lookup');
 const { readStorageCapacity } = require('./storage-capacity');
 const { registerModerationRoutes } = require('./moderation');
 const {
+  createVoiceModerationState,
+  registerVoiceModerationRoutes,
+} = require('./voice-moderation');
+const {
   isOwner,
   hasPermission,
   outranks,
@@ -2317,6 +2321,18 @@ function voiceStateOutsideCall(value = {}) {
   };
 }
 
+// Server mute and server deafen, per account. See voice-moderation.js.
+const voiceModeration = createVoiceModerationState();
+
+// A member's voice state as clients see it: their own choices with any
+// server mute or deafen applied, plus the two server flags.
+function voiceStateForClients(userId, value = {}) {
+  return {
+    ...sanitizeVoiceMediaState(voiceModeration.enforce(userId, value)),
+    ...voiceModeration.flagsFor(userId),
+  };
+}
+
 function mergeVoiceMediaState(current = {}, patch = {}) {
   const next = { ...sanitizeVoiceMediaState(current) };
   for (const key of [
@@ -2356,10 +2372,11 @@ function serializeUser(
   const resolvedStatus =
   status ||
   (voiceChannelId ? 'voice_connected' : isOnline ? 'online' : 'offline');
-  const resolvedVoiceState = sanitizeVoiceMediaState(voiceState);
+  const serializedUserId = row.id ?? row.user_id;
+  const resolvedVoiceState = voiceStateForClients(serializedUserId, voiceState);
 
   return {
-    id: toId(row.id ?? row.user_id),
+    id: toId(serializedUserId),
     username: row.username,
     name: row.display_name || row.username,
     avatarUrl: row.avatar_url || null,
@@ -2797,14 +2814,15 @@ function getVoiceMediaStateForUser(userId) {
   const matches = getSocketsForUser(userId);
 
   if (matches.length === 0) {
-    return sanitizeVoiceMediaState();
+    return voiceStateForClients(userId);
   }
 
   const connectedPresence = matches.find((value) =>
   Number.isInteger(value.voiceChannelId),
   );
 
-  return sanitizeVoiceMediaState(
+  return voiceStateForClients(
+    userId,
     connectedPresence?.voiceState || matches[0]?.voiceState || {},
   );
 }
@@ -7948,6 +7966,54 @@ registerModerationRoutes({
   serverName: () => currentServer().name,
 });
 
+registerVoiceModerationRoutes({
+  app,
+  db,
+  authRequired,
+  requirePermission,
+  rateLimit: accountMutationRateLimit,
+  apiError,
+  toId,
+  state: voiceModeration,
+  applyVoiceFlags(userId) {
+    for (const [socketId, presence] of socketPresence.entries()) {
+      if (Number(presence.userId) !== Number(userId)) continue;
+      presence.voiceState = sanitizeVoiceMediaState(
+        voiceModeration.enforce(userId, presence.voiceState),
+      );
+      socketPresence.set(socketId, presence);
+    }
+    emitPresence();
+  },
+  disconnectFromVoice(userId) {
+    const leftChannelIds = new Set();
+    for (const [socketId, presence] of socketPresence.entries()) {
+      if (
+        Number(presence.userId) !== Number(userId) ||
+        !Number.isInteger(presence.voiceChannelId)
+      ) {
+        continue;
+      }
+      leftChannelIds.add(presence.voiceChannelId);
+      presence.voiceChannelId = null;
+      presence.voiceJoinedAt = null;
+      presence.voiceState = voiceStateOutsideCall(presence.voiceState);
+      socketPresence.set(socketId, presence);
+    }
+    if (leftChannelIds.size === 0) return null;
+    emitPresence();
+    // Dropping the device from the deck rotates the call's media keys.
+    for (const channelId of leftChannelIds) emitMediaRoomState(channelId);
+    return [...leftChannelIds][0];
+  },
+  notifyUser(userId, payload) {
+    for (const [socketId, presence] of socketPresence.entries()) {
+      if (Number(presence.userId) !== Number(userId)) continue;
+      io.to(socketId).emit('voice:moderation', payload);
+    }
+  },
+});
+
 // Tells connected clients to refetch the calendar. The signal carries no
 // calendar content. Event changes reach only accounts that may view the
 // calendar; settings changes reach everyone because they can grant or remove
@@ -8664,9 +8730,12 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const nextVoiceState = mergeVoiceMediaState(
-      current.voiceState,
-      payload,
+    // A server-muted or server-deafened member cannot unmute themselves.
+    const nextVoiceState = sanitizeVoiceMediaState(
+      voiceModeration.enforce(
+        socket.user.id,
+        mergeVoiceMediaState(current.voiceState, payload),
+      ),
     );
 
     const changed = voiceMediaStateChanged(current.voiceState, nextVoiceState);
@@ -8680,7 +8749,7 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') {
       ack({
         ok: true,
-        voiceState: nextVoiceState,
+        voiceState: voiceStateForClients(socket.user.id, nextVoiceState),
       });
     }
   });

@@ -1,13 +1,10 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
-#ifdef GDK_WINDOWING_X11
-#include <gdk/gdkx.h>
-#endif
-
 #include <cstring>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "window_chrome.h"
 #include "window_state.h"
 
 struct _MyApplication {
@@ -16,6 +13,9 @@ struct _MyApplication {
   // Answers Yappa's own window requests (full screen for streams, and
   // remembering how the window looked before a restart).
   FlMethodChannel* window_channel;
+  // Reports web addresses dropped on the window (a picture dragged out of a
+  // web browser), which the file drop plugin leaves out.
+  FlMethodChannel* drop_channel;
   // Saved size, position and state of the window. Owned by the window.
   YappaWindowState* window_state;
 };
@@ -42,32 +42,20 @@ static void restart_note_written_cb(gpointer user_data) {
   }
 }
 
-static void apply_compact_header_bar_style(GtkWidget* header_bar) {
-  gtk_widget_set_name(header_bar, "yappa-headerbar");
-  gtk_widget_set_size_request(header_bar, -1, 36);
-
-  GtkCssProvider* provider = gtk_css_provider_new();
-  gtk_css_provider_load_from_data(
-      provider,
-      "#yappa-headerbar { min-height: 36px; padding-top: 0; padding-bottom: 0; }"
-      "#yappa-headerbar button.titlebutton { min-height: 28px; min-width: 36px; padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: 0; }"
-      "#yappa-headerbar label.title { font-size: 13px; }",
-      -1,
-      nullptr);
-  gtk_style_context_add_provider_for_screen(
-      gtk_widget_get_screen(header_bar),
-      GTK_STYLE_PROVIDER(provider),
-      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  g_object_unref(provider);
-}
-
-// Handles the "yappa/window" channel: setFullScreen({enabled: bool}) and
-// prepareRestart().
+// Handles the "yappa/window" channel: setFullScreen({enabled: bool}),
+// prepareRestart() and the title bar requests in window_chrome.h.
 static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* method_call,
                                   gpointer user_data) {
   GtkWindow* window = GTK_WINDOW(user_data);
   g_autoptr(FlMethodResponse) response = nullptr;
+
+  YappaWindowChrome* window_chrome = static_cast<YappaWindowChrome*>(
+      g_object_get_data(G_OBJECT(window), "yappa-window-chrome"));
+  if (window_chrome != nullptr &&
+      yappa_window_chrome_handle_call(window_chrome, method_call)) {
+    return;
+  }
 
   if (strcmp(fl_method_call_get_name(method_call), "prepareRestart") == 0) {
     YappaWindowState* window_state = static_cast<YappaWindowState*>(
@@ -109,34 +97,71 @@ static void window_method_call_cb(FlMethodChannel* channel,
   }
 }
 
+// Appends the http(s) address in `candidate`, if it is one, to `links`.
+static void append_web_link(FlValue* links, const gchar* candidate) {
+  if (candidate == nullptr) {
+    return;
+  }
+  g_autofree gchar* trimmed = g_strstrip(g_strdup(candidate));
+  if (g_str_has_prefix(trimmed, "http://") ||
+      g_str_has_prefix(trimmed, "https://")) {
+    fl_value_append_take(links, fl_value_new_string(trimmed));
+  }
+}
+
+// A drop on the Flutter view. Files are handled by the drop plugin, which
+// listens to the same signal; this only passes on web addresses, sent as
+// "webLinks" {links: [string], x: double, y: double} on "yappa/drop".
+static void drop_data_received_cb(GtkWidget* widget,
+                                  GdkDragContext* drag_context,
+                                  gint x,
+                                  gint y,
+                                  GtkSelectionData* selection_data,
+                                  guint info,
+                                  guint time,
+                                  gpointer user_data) {
+  FlMethodChannel* channel = FL_METHOD_CHANNEL(user_data);
+  if (selection_data == nullptr ||
+      gtk_selection_data_get_length(selection_data) <= 0) {
+    return;
+  }
+
+  g_autoptr(FlValue) links = fl_value_new_list();
+  g_auto(GStrv) uris = gtk_selection_data_get_uris(selection_data);
+  if (uris != nullptr) {
+    for (gchar** uri = uris; *uri != nullptr; uri++) {
+      append_web_link(links, *uri);
+    }
+  } else {
+    g_autofree guchar* text = gtk_selection_data_get_text(selection_data);
+    if (text != nullptr) {
+      g_auto(GStrv) lines =
+          g_strsplit_set(reinterpret_cast<const gchar*>(text), "\r\n", -1);
+      for (gchar** line = lines; *line != nullptr; line++) {
+        append_web_link(links, *line);
+      }
+    }
+  }
+  if (fl_value_get_length(links) == 0) {
+    return;
+  }
+
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string(args, "links", links);
+  fl_value_set_string_take(args, "x", fl_value_new_float(x));
+  fl_value_set_string_take(args, "y", fl_value_new_float(y));
+  fl_method_channel_invoke_method(channel, "webLinks", args, nullptr, nullptr,
+                                  nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
-  gboolean use_header_bar = TRUE;
-#ifdef GDK_WINDOWING_X11
-  GdkScreen* screen = gtk_window_get_screen(window);
-  if (GDK_IS_X11_SCREEN(screen)) {
-    const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
-    if (g_strcmp0(wm_name, "GNOME Shell") != 0) {
-      use_header_bar = FALSE;
-    }
-  }
-#endif
-
-  if (use_header_bar) {
-    GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
-    gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "Yappa");
-    gtk_header_bar_set_has_subtitle(header_bar, FALSE);
-    gtk_header_bar_set_show_close_button(header_bar, TRUE);
-    apply_compact_header_bar_style(GTK_WIDGET(header_bar));
-    gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
-  } else {
-    gtk_window_set_title(window, "Yappa");
-  }
+  // Yappa draws its own title bar, so the system one goes away.
+  YappaWindowChrome* window_chrome = yappa_window_chrome_attach(window);
 
   // The taskbar normally takes the icon from the launcher entry that
   // run-yappa.sh writes. This covers X11 sessions and direct launches of the
@@ -204,6 +229,18 @@ static void my_application_activate(GApplication* application) {
       "yappa/window", FL_METHOD_CODEC(window_codec));
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
+  yappa_window_chrome_set_channel(window_chrome, self->window_channel);
+
+  // Registered after the plugins, so the drop plugin has already made the
+  // view a drop target for files, text and addresses.
+  g_autoptr(FlStandardMethodCodec) drop_codec = fl_standard_method_codec_new();
+  g_clear_object(&self->drop_channel);
+  self->drop_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "yappa/drop",
+      FL_METHOD_CODEC(drop_codec));
+  g_signal_connect_object(view, "drag-data-received",
+                          G_CALLBACK(drop_data_received_cb),
+                          self->drop_channel, static_cast<GConnectFlags>(0));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -243,6 +280,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->drop_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

@@ -26,10 +26,45 @@ maps the constraint keys LiveKit sends to `RTCAudioOptions`, so they are fixed
 when the microphone track is created, at join. Step 5 can be switched at any
 time.
 
-Voice activity detection ("When I talk") is separate: `MicInputService`
-measures the microphone level through its own capture and Yappa mutes or
-unmutes the published track. It is a level gate, not a noise filter, and this
-work did not change it.
+## The microphone gate (voice activity and push to talk)
+
+`MicInputService` measures the microphone level through its own capture
+(every 40 ms) and `VoiceActivityGate` decides whether that is speech. Until
+2026-12-10 "not talking" was applied by muting the LiveKit track, for voice
+activity and push to talk alike. A mute is signalled to the media server,
+which stops forwarding the track and starts again on unmute, so the start of
+every sentence was lost for as long as that round trip took. The owner's
+friend described it as Skype-style lag every few seconds.
+
+Now `planMicSend` (`client/lib/data/mic_send_plan.dart`) separates the two:
+
+- The **track is muted** only when nothing may be sent at all: the person
+  muted themselves, is not in the call, or a rejoin is restoring a muted call.
+- **Not talking right now** closes a gate in the capture post-processor
+  (`YappaNoiseSuppressor::SetGateOpen`, plugin method `yappaSetMicGate`). The
+  microphone is then sent as digital silence with a 5 ms fade, and opening
+  takes effect on the next 10 ms frame. The gate sits after the ML model, so
+  in High mode it opens on audio from 30 ms before the decision.
+
+The microphone joins a call behind a closed gate and the app opens it once it
+has applied the mute state and input mode. On platforms where the plugin has
+no gate (`YappaNoiseSuppressionController.gateSupported` false) the old
+track-mute behaviour is used.
+
+Consequence: with a closed gate the track still sends encoded silence (a few
+kbit/s with DTX off, next to nothing with DTX on).
+
+## Microphone volume
+
+The "Microphone volume" slider (`YappaAudioPreferences.inputGain`) used to
+scale only the level meter and the gate threshold. Since 2026-12-10 it is
+also a gain on the sent audio: `YappaNoiseSuppressor::SetInputGain` (plugin
+method `yappaSetMicGain`), applied in the capture post-processor after the
+model and before the gate, so it adds no delay. A change glides in over one
+10 ms frame, and peaks above about -2.5 dBFS are rounded off with a tanh
+curve instead of clipping. `YappaNoiseSuppressionController.applyInputGain`
+sends it at join and whenever the slider moves. Verified in the C++ harness
+only (exact gain below the knee, never above full scale).
 
 ## Noise suppression modes
 
@@ -105,7 +140,16 @@ Verified on 2026-12-09 in the build sandbox, without audio hardware:
 - Dart unit tests for the saved mode, the settings text, and stepping down
   while singing.
 
+- 2026-12-10: the gate in the C++ harness (5 ms fade out to exact silence,
+  5 ms fade in), the model's worst frame over 60 s of changing input (1.6 ms,
+  average 0.4 ms, so it is not a source of stutter), and Dart tests for
+  `planMicSend`.
+
 Not verified:
+
+- That the gate removes the lag the owner's friend heard. The cause was
+  found by reading the code, not by reproducing it; if lag remains with
+  input mode "Always on", the gate was not the cause.
 
 - No real voice call has been heard with this. Whether a second person hears
   less background noise than before, and whether speech sounds natural, has to

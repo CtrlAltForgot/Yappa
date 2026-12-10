@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../voice/voice_member_menu.dart';
 
 import '../../app/theme.dart';
 import '../../models/channel_layout_model.dart';
@@ -28,6 +29,9 @@ class ChannelSidebar extends StatefulWidget {
   final double Function(String userId)? voiceMemberVolumeForUserId;
   final Future<void> Function(String userId, double volume)?
   onSetVoiceMemberVolume;
+
+  /// Set when this account may moderate voice on this server.
+  final VoiceMemberModeration? voiceModeration;
   final Future<void> Function({
     required String channelId,
     required String name,
@@ -79,6 +83,7 @@ class ChannelSidebar extends StatefulWidget {
     this.currentUserId,
     this.voiceMemberVolumeForUserId,
     this.onSetVoiceMemberVolume,
+    this.voiceModeration,
     this.onUpdateChannel,
     this.onCreateChannel,
     this.onDeleteChannel,
@@ -238,10 +243,6 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     return widget.voiceMemberVolumeForUserId?.call(userId) ?? 1.0;
   }
 
-  String _formatVoiceMemberVolumeLabel(double volume) {
-    return '${(volume * 100).round()}%';
-  }
-
   Future<void> _showVoiceMemberContextMenu({
     required TapDownDetails details,
     required Member member,
@@ -255,58 +256,13 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       return;
     }
 
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final currentVolume = _voiceMemberVolumeFor(member.id);
-
-    final selected = await showMenu<double>(
+    await showVoiceMemberMenu(
       context: context,
-      color: NewChatColors.panel,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(details.globalPosition, details.globalPosition),
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        PopupMenuItem<double>(
-          enabled: false,
-          child: Text(
-            '${member.name} • ${_formatVoiceMemberVolumeLabel(currentVolume)}',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem<double>(value: 0.0, child: Text('Mute • 0%')),
-        const PopupMenuItem<double>(
-          value: 0.25,
-          child: Text('Very quiet • 25%'),
-        ),
-        const PopupMenuItem<double>(
-          value: 0.5,
-          child: Text('Half volume • 50%'),
-        ),
-        const PopupMenuItem<double>(
-          value: 0.75,
-          child: Text('Lower volume • 75%'),
-        ),
-        const PopupMenuItem<double>(value: 1.0, child: Text('Normal • 100%')),
-        const PopupMenuItem<double>(value: 1.25, child: Text('Boost • 125%')),
-        const PopupMenuItem<double>(
-          value: 1.5,
-          child: Text('Boost more • 150%'),
-        ),
-      ],
-    );
-
-    if (selected == null) {
-      return;
-    }
-
-    await callback(member.id, selected);
-    if (!mounted) {
-      return;
-    }
-
-    _showInfoSnack(
-      '${member.name} volume set to ${_formatVoiceMemberVolumeLabel(selected)} for you.',
+      position: details.globalPosition,
+      member: member,
+      volume: _voiceMemberVolumeFor(member.id),
+      onVolumeChanged: (volume) => callback(member.id, volume),
+      moderation: widget.voiceModeration,
     );
   }
 

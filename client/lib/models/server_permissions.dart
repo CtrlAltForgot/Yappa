@@ -15,6 +15,9 @@ class ServerPermissions {
   final bool canManageDj;
   final bool canManageFiles;
 
+  /// Disconnect a member from a call, and server mute or server deafen them.
+  final bool canModerateVoice;
+
   /// Change other members' roles. Owner only.
   final bool canManageRoles;
 
@@ -34,6 +37,7 @@ class ServerPermissions {
     this.canManageCalendar = false,
     this.canManageDj = false,
     this.canManageFiles = false,
+    this.canModerateVoice = false,
     this.canManageRoles = false,
     this.canManageUpdates = false,
   });
@@ -64,6 +68,7 @@ class ServerPermissions {
     'canManageCalendar': canManageCalendar,
     'canManageDj': canManageDj,
     'canManageFiles': canManageFiles,
+    'canModerateVoice': canModerateVoice,
     'canManageRoles': canManageRoles,
     'canManageUpdates': canManageUpdates,
   };
@@ -86,6 +91,8 @@ class ServerPermissions {
       canManageCalendar: flag('canManageCalendar'),
       canManageDj: flag('canManageDj'),
       canManageFiles: flag('canManageFiles'),
+      // Only servers that have voice moderation send this.
+      canModerateVoice: json['canModerateVoice'] as bool? ?? false,
       canManageRoles: flag('canManageRoles'),
       canManageUpdates: flag('canManageUpdates'),
     );

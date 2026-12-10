@@ -28,7 +28,8 @@ class MemorySecretStorage implements SecretStorage {
 }
 
 class _CredentialApi extends ApiClient {
-  final List<MlsDeviceCredential> credentials;
+  List<MlsDeviceCredential> credentials;
+  int fetches = 0;
 
   _CredentialApi(this.credentials);
 
@@ -36,7 +37,10 @@ class _CredentialApi extends ApiClient {
   Future<List<MlsDeviceCredential>> fetchMlsDeviceCredentials({
     required String baseUrl,
     required String token,
-  }) async => credentials;
+  }) async {
+    fetches += 1;
+    return credentials;
+  }
 }
 
 Uint8List decodeBase64Url(String value) {
@@ -224,6 +228,75 @@ void main() {
             expiresAt: claimed.expiresAt,
           ),
         ),
+        throwsA(isA<FormatException>()),
+      );
+    },
+    skip: !supportsMlsBridge,
+  );
+
+  test(
+    'the directory is only reused when a caller allows it, and a changed binding is checked again',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final root = await Directory.systemTemp.createTemp('yappa-mls-dir-');
+      final secrets = MemorySecretStorage();
+      final yuid = YuidIdentityService(secretStorage: secrets);
+      final local = await MlsLocalDevice.open(
+        serverId: 'server-id',
+        secretStorage: secrets,
+        yuidIdentity: yuid,
+        supportDirectory: () async => root,
+      );
+      addTearDown(local.close);
+      addTearDown(() => root.delete(recursive: true));
+      final signatureKey = await local.read(
+        (native) => native.signaturePublicKey,
+      );
+      final identity = await yuid.getOrCreateIdentity();
+      final binding = decodeBase64Url(
+        await yuid.signMlsCredentialBinding(
+          serverId: local.serverId,
+          deviceId: local.deviceId,
+          mlsSignaturePublicKey: signatureKey,
+        ),
+      );
+      MlsDeviceCredential credential(Uint8List signature) =>
+          MlsDeviceCredential(
+            deviceId: local.deviceId,
+            userId: '1',
+            username: 'alice',
+            yuid: identity.yuid,
+            yuidPublicKey: decodeBase64Url(identity.publicKeyBase64Url),
+            signaturePublicKey: signatureKey,
+            identityBindingSignature: signature,
+            isServerOwner: false,
+            isActive: true,
+            createdAt: DateTime.utc(2026),
+          );
+      final api = _CredentialApi([credential(binding)]);
+      final service = MlsKeyPackageService(
+        api: api,
+        localDevice: local,
+        yuidIdentity: yuid,
+        baseUrl: 'http://127.0.0.1:4100',
+        token: 'unused',
+      );
+
+      expect(await service.fetchVerifiedDirectory(), hasLength(1));
+      expect(await service.fetchVerifiedDirectory(), hasLength(1));
+      expect(api.fetches, 2, reason: 'the default always asks the server');
+
+      await service.fetchVerifiedDirectory(maxAge: const Duration(minutes: 1));
+      await service.fetchVerifiedHistoricalDirectory(
+        maxAge: const Duration(minutes: 1),
+      );
+      expect(api.fetches, 2, reason: 'rendering may reuse a recent answer');
+
+      // A remembered verification covers only the exact bytes that passed.
+      final forged = Uint8List.fromList(binding)..[0] ^= 1;
+      api.credentials = [credential(forged)];
+      await expectLater(
+        service.fetchVerifiedDirectory(),
         throwsA(isA<FormatException>()),
       );
     },

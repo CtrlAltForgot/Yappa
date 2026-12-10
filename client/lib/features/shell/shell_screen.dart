@@ -27,7 +27,8 @@ import '../settings/yappa_settings_dialog.dart';
 import '../settings/user_settings_dialog.dart';
 import '../../data/video_preferences.dart';
 import '../../data/voice_transport_service.dart';
-import '../voice/screen_share_picker_dialog.dart';
+import '../voice/screen_share_go_live_dialog.dart';
+import '../voice/voice_member_menu.dart';
 
 class ShellScreen extends StatefulWidget {
   final AppState appState;
@@ -48,6 +49,55 @@ class _ShellScreenState extends State<ShellScreen> {
   static const double _minWidePanelWidth = 280;
   static const double _maxWidePanelWidth = 760;
   bool _screenShareToggleInFlight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.appState.addListener(_showVoiceModerationNotice);
+  }
+
+  @override
+  void didUpdateWidget(covariant ShellScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.appState != widget.appState) {
+      oldWidget.appState.removeListener(_showVoiceModerationNotice);
+      widget.appState.addListener(_showVoiceModerationNotice);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_showVoiceModerationNotice);
+    super.dispose();
+  }
+
+  /// Tells this person when a voice moderator muted, deafened or
+  /// disconnected them.
+  void _showVoiceModerationNotice() {
+    if (!mounted) return;
+    final notice = widget.appState.takeVoiceModerationNotice();
+    if (notice == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(notice)));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  VoiceMemberModeration? get _voiceModeration =>
+      widget.appState.selectedServerPermissions.canModerateVoice
+      ? VoiceMemberModeration(
+          canModerate: widget.appState.canModerateVoiceMember,
+          act: (member, action, enabled) =>
+              widget.appState.moderateVoiceMemberOnSelectedServer(
+                member,
+                action: action,
+                enabled: enabled,
+              ),
+        )
+      : null;
 
   Future<void> _showAddServerDialog(BuildContext context) async {
     final addressController = TextEditingController();
@@ -215,22 +265,30 @@ class _ShellScreenState extends State<ShellScreen> {
         return;
       }
 
-      String? preferredSourceId;
-      if (_useInAppScreenSharePicker) {
-        final supportsWindowSelection =
-            defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.macOS;
-        final selectedSource = await showYappaScreenSharePickerDialog(
-          context: context,
-          types: supportsWindowSelection
-              ? const <SourceType>[SourceType.Screen, SourceType.Window]
-              : const <SourceType>[SourceType.Screen],
-        );
-        if (selectedSource == null) {
-          return;
-        }
-        preferredSourceId = selectedSource.id;
+      // Refuse before asking anything when sharing is switched off here.
+      final blockMessage = YappaVideoPreferences.linuxScreenShareBlockMessage();
+      if (blockMessage != null) {
+        throw Exception(blockMessage);
       }
+
+      final supportsWindowSelection =
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS;
+      final choice = await showScreenShareGoLiveDialog(
+        context: context,
+        // On Wayland the desktop's own chooser picks the source afterwards.
+        sourceTypes: !_useInAppScreenSharePicker
+            ? null
+            : supportsWindowSelection
+            ? const <SourceType>[SourceType.Screen, SourceType.Window]
+            : const <SourceType>[SourceType.Screen],
+        ceiling: widget.appState.currentVoiceDeckSettings.screenShareMaxQuality,
+        deckName: widget.appState.currentVoiceDeckName,
+      );
+      if (choice == null) {
+        return;
+      }
+      final preferredSourceId = choice.sourceId;
 
       await widget.appState.setSelectedScreenShareEnabled(
         true,
@@ -420,6 +478,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                   volume: volume,
                                 );
                               },
+                              voiceModeration: _voiceModeration,
                               onUpdateChannel:
                                   ({
                                     required channelId,
@@ -571,6 +630,11 @@ class _ShellScreenState extends State<ShellScreen> {
                                   : null,
                               channel: selectedChannel,
                               messages: widget.appState.selectedMessages,
+                              onRetryUnsentMessage: (message) {
+                                widget.appState.retryUnsentMessage(message);
+                              },
+                              onDiscardUnsentMessage:
+                                  widget.appState.discardUnsentMessage,
                               hasOlderMessages: widget
                                   .appState
                                   .selectedChannelHasOlderMessages,
@@ -673,6 +737,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                   volume: volume,
                                 );
                               },
+                              voiceModeration: _voiceModeration,
                               localCameraTrack:
                                   widget.appState.localCameraTrack,
                               localScreenShareTrack:

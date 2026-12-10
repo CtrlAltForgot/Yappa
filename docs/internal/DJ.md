@@ -65,15 +65,16 @@ playing the DJ. Nothing to switch on; the owner asked for no buttons.
   it until quiet for 12 s or gone. Ties go to the lower user id so every
   device agrees. It cannot tell singing from a long stretch of talking.
 - Shift: every device except the singer's plays its music later by
-  `send + receive + fine-tune`. `send` (30 ms capture and encode + half the
+  `send + receive`. `send` (30 ms capture and encode + half the
   singer's round trip to LiveKit) is published by each device every 5 s as
   an unreliable LiveKit data message, topic `yappa.sing.delay`,
   `{"v":1,"sendDelayMs":n}`. `receive` is half this device's round trip +
   the jitter buffer average over the last 2 s (`inbound-rtp`
   `jitterBufferDelay / jitterBufferEmittedCount`) + 25 ms for the speakers.
-  The 30 and 25 ms are typical figures, not measurements; the fine-tune
-  slider (Settings > Audio > Sing along, ±250 ms, per device) covers the
-  difference. `MusicDelaySmoother` applies the median of five readings and
+  The 30 and 25 ms are typical figures, not measurements. There is no
+  switch and no fine-tune: the owner asked on 2026-12-10 for the timing to
+  be fully automatic, so the settings added on 2026-12-09 were removed (the
+  coordinator still accepts `fineTuneMs`/`followSinger`, fixed at 0/true). `MusicDelaySmoother` applies the median of five readings and
   moves only on a change over 30 ms, because each move is a small skip.
 - The limit: voice takes time to travel, so only one direction can be
   exact. The singer hears everyone else about two trips late. Not fixable.
@@ -107,9 +108,29 @@ unaffected.
 - Text to speech: call `appState.dj.setSpeechPlaying('tts', true)` when
   speech starts on this device and `false` when it ends. It applies the
   same level if "When text to speech plays" is on, in or out of a call.
-- Settings > Audio > Talk over music: two switches and the level (5-90%).
+- Own voice (2026-12-10, owner's request: he cannot talk and listen at
+  once): `duckForOwnVoice`, off by default, ducks for this device's own
+  speech too, from the mic gate (`MicInputService.voiceDetected`, unmuted)
+  or LiveKit's local speaking flag. Not while this device is the tracked
+  singer, so singing ducks only for the first three seconds.
+- Settings > Voice & audio > Music in voice: three switches and the level
+  (5-90%).
 - Not checked with real audio. Volume steps go through
   `audioplayers.setVolume`; listen for zipper noise during fades.
+
+## Volume fades
+
+2026-12-10, owner's request: no volume change may jump. `DjController`
+applies `(volumeNow * duckGain * entryGain)^2` and steps all three in one
+30 ms timer: `volumeNow` follows the slider (full range in 300 ms, the
+slider itself shows the new value at once), `duckGain` as above, and
+`entryGain` runs 0 to 1 over 400 ms when playback starts more than a second
+into a song. A song starting at its beginning does not fade in. In calls,
+`VoiceTransportService` eases each person's playback gain the same way
+(`PeerGainFade`, 300 ms for a change of 1.0), which covers the per-person
+volume slider, deafen and server mute; someone heard for the first time
+starts at their volume. Not faded: the DJ stopping or changing song, and
+text to speech volume.
 
 ## Matching tiers
 

@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/data/dj_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yappa/data/api_client.dart';
 import 'package:yappa/data/sing_along.dart';
+import 'package:yappa/data/voice_transport_service.dart';
 
 class _FakeVoice implements SingAlongVoice {
   @override
@@ -364,5 +367,101 @@ void main() {
       expect(controller.duckGain, 1);
       controller.dispose();
     }
+  });
+
+  test(
+    'my own voice ducks my music only when I ask, and not my singing',
+    () async {
+      final voice = _FakeVoice();
+      final ducks = <double?>[];
+      var now = 100000;
+      var own = false;
+      var micHearsMe = false;
+      final coordinator = SingAlongCoordinator(
+        voice: voice,
+        apply: ({required tight, required musicDelayMs}) {},
+        fineTuneMs: () => 0,
+        followSinger: () => true,
+        duck: ducks.add,
+        duckLevel: () => 0.3,
+        duckForOthers: () => false,
+        duckForOwnVoice: () => own,
+        localTalking: () => micHearsMe,
+        now: () => now,
+      );
+      Future<void> run(int ticks) async {
+        for (var i = 0; i < ticks; i += 1) {
+          now += 125;
+          await coordinator.tick();
+        }
+      }
+
+      coordinator.setActive(true);
+      micHearsMe = true;
+      voice.voicingIds = {'bo'};
+      await run(4);
+      expect(ducks, isEmpty, reason: 'both switches are off');
+
+      own = true;
+      await run(1);
+      expect(ducks, [0.3]);
+      micHearsMe = false;
+      voice.voicingIds = {};
+      await run(7);
+      expect(ducks, [0.3, null]);
+
+      // Holding a note makes me the singer: the song comes back.
+      micHearsMe = true;
+      voice.voicingIds = {'me'};
+      await run(1);
+      expect(ducks.last, 0.3);
+      await run(40);
+      expect(coordinator.singerId, 'me');
+      expect(ducks.last, isNull);
+      coordinator.dispose();
+    },
+  );
+
+  testWidgets('a DJ volume change is a short fade, not a jump', (tester) async {
+    SharedPreferences.setMockInitialValues({'yappa_dj_volume': 0.2});
+    final controller = DjController(api: ApiClient());
+    await controller.loadPreferences();
+    expect(controller.volumeNow, 0.2);
+
+    unawaited(controller.setVolume(0.8));
+    expect(controller.volume, 0.8, reason: 'the slider shows it at once');
+    expect(controller.volumeNow, 0.2);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(controller.volumeNow, inExclusiveRange(0.2, 0.8));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(controller.volumeNow, 0.8);
+
+    // Dragging down mid-fade turns around from where it is.
+    unawaited(controller.setVolume(0.0));
+    await tester.pump(const Duration(milliseconds: 60));
+    unawaited(controller.setVolume(0.7));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.volumeNow, 0.7);
+    controller.dispose();
+  });
+
+  test('a person\'s call volume eases to its new value', () {
+    // First time heard: straight to their volume.
+    expect(PeerGainFade.step(null, 1.2, step: false), 1.2);
+    // A change holds until the fade timer steps it.
+    expect(PeerGainFade.step(1.0, 0.0, step: false), 1.0);
+    var gain = 1.0;
+    var steps = 0;
+    while (gain != 0.0) {
+      final next = PeerGainFade.step(gain, 0.0, step: true);
+      expect(next, lessThan(gain));
+      gain = next;
+      steps += 1;
+    }
+    // Deafen takes about a third of a second.
+    expect(steps * PeerGainFade.stepMs, inInclusiveRange(270, 360));
+    // A small nudge is quick and never overshoots.
+    expect(PeerGainFade.step(0.5, 0.55, step: true), 0.55);
+    expect(PeerGainFade.step(0.55, 0.5, step: true), 0.5);
   });
 }

@@ -28,14 +28,12 @@ class YappaAudioPreferences {
   static const _manualSensitivityKey = 'yappa_audio_manual_sensitivity';
   static const _echoCancellationKey = 'yappa_audio_echo_cancellation';
   static const _noiseSuppressionKey = 'yappa_audio_noise_suppression';
-  static const _noiseSuppressionModeKey =
-      'yappa_audio_noise_suppression_mode';
+  static const _noiseSuppressionModeKey = 'yappa_audio_noise_suppression_mode';
   static const _autoGainControlKey = 'yappa_audio_auto_gain_control';
   static const _duckForVoiceKey = 'yappa_audio_duck_for_voice';
+  static const _duckForOwnVoiceKey = 'yappa_audio_duck_for_own_voice';
   static const _duckForSpeechKey = 'yappa_audio_duck_for_speech';
   static const _duckLevelKey = 'yappa_audio_duck_level';
-  static const _singAlongFollowKey = 'yappa_audio_sing_along_follow';
-  static const _singAlongFineTuneKey = 'yappa_audio_sing_along_fine_tune_ms';
 
   static bool _loaded = false;
 
@@ -44,6 +42,10 @@ class YappaAudioPreferences {
   static YappaVoiceInputMode voiceInputMode =
       YappaVoiceInputMode.voiceActivityDetection;
   static String pushToTalkKeyLabel = 'Mouse 4';
+
+  /// Microphone volume range: half to one and a half times.
+  static const double inputGainMin = 0.5;
+  static const double inputGainMax = 1.5;
   static double inputGain = 1.0;
   static bool automaticSensitivity = true;
   static double manualSensitivity = 0.12;
@@ -56,18 +58,14 @@ class YappaAudioPreferences {
       noiseSuppressionMode != YappaNoiseSuppressionMode.off;
   static bool autoGainControl = true;
 
-  /// Sing along: shift DJ music to line up with whoever is singing in the
-  /// call, and a manual correction in milliseconds for this device's
-  /// microphone and speakers (positive plays the music later).
-  static bool singAlongFollow = true;
-  static int singAlongFineTuneMs = 0;
-  static const int singAlongFineTuneLimitMs = 250;
-
   /// Ducking: lower the DJ music on this device while someone in the call
   /// talks ([duckForVoice]) or text to speech plays ([duckForSpeech]), to
   /// [duckLevel] of its normal volume.
   static bool duckForVoice = true;
   static bool duckForSpeech = true;
+
+  /// Also lower the music while this person talks themselves.
+  static bool duckForOwnVoice = false;
   static double duckLevel = 0.35;
   static const double duckLevelMin = 0.05;
   static const double duckLevelMax = 0.9;
@@ -91,7 +89,10 @@ class YappaAudioPreferences {
         ? prefs.getString(_pushToTalkKeyLabelKey)!.trim()
         : 'Mouse 4';
 
-    inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(0.5, 3.0);
+    inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(
+      inputGainMin,
+      inputGainMax,
+    );
     automaticSensitivity = prefs.getBool(_automaticSensitivityKey) ?? true;
     manualSensitivity = (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(
       0.0,
@@ -103,16 +104,12 @@ class YappaAudioPreferences {
       legacyEnabled: prefs.getBool(_noiseSuppressionKey),
     );
     autoGainControl = prefs.getBool(_autoGainControlKey) ?? true;
-    singAlongFollow = prefs.getBool(_singAlongFollowKey) ?? true;
     duckForVoice = prefs.getBool(_duckForVoiceKey) ?? true;
     duckForSpeech = prefs.getBool(_duckForSpeechKey) ?? true;
+    duckForOwnVoice = prefs.getBool(_duckForOwnVoiceKey) ?? false;
     duckLevel = (prefs.getDouble(_duckLevelKey) ?? 0.35).clamp(
       duckLevelMin,
       duckLevelMax,
-    );
-    singAlongFineTuneMs = (prefs.getInt(_singAlongFineTuneKey) ?? 0).clamp(
-      -singAlongFineTuneLimitMs,
-      singAlongFineTuneLimitMs,
     );
 
     _loaded = true;
@@ -175,7 +172,7 @@ class YappaAudioPreferences {
 
   static Future<void> setInputGain(double value) async {
     await load();
-    inputGain = value.clamp(0.5, 3.0);
+    inputGain = value.clamp(inputGainMin, inputGainMax);
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_inputGainKey, inputGain);
@@ -241,6 +238,13 @@ class YappaAudioPreferences {
     await prefs.setBool(_duckForVoiceKey, value);
   }
 
+  static Future<void> setDuckForOwnVoice(bool value) async {
+    await load();
+    duckForOwnVoice = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_duckForOwnVoiceKey, value);
+  }
+
   static Future<void> setDuckForSpeech(bool value) async {
     await load();
     duckForSpeech = value;
@@ -253,23 +257,6 @@ class YappaAudioPreferences {
     duckLevel = value.clamp(duckLevelMin, duckLevelMax);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_duckLevelKey, duckLevel);
-  }
-
-  static Future<void> setSingAlongFollow(bool value) async {
-    await load();
-    singAlongFollow = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_singAlongFollowKey, value);
-  }
-
-  static Future<void> setSingAlongFineTuneMs(int value) async {
-    await load();
-    singAlongFineTuneMs = value.clamp(
-      -singAlongFineTuneLimitMs,
-      singAlongFineTuneLimitMs,
-    );
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_singAlongFineTuneKey, singAlongFineTuneMs);
   }
 
   static Future<void> setAutoGainControl(bool value) async {

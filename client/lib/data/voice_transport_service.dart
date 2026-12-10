@@ -117,6 +117,25 @@ bool mediaPublicationAllowed({
   required bool e2eeFailed,
 }) => localE2eeReady && !e2eeFailed;
 
+/// Eases one person's playback gain toward where it should be.
+class PeerGainFade {
+  static const stepMs = 30;
+
+  /// A change of 1.0 (silent to normal) takes this long.
+  static const fullMs = 300;
+
+  /// The next gain on the way from [now] to [target]. With no [now] (first
+  /// time heard) it is the target. Without [step] the gain holds still.
+  static double step(double? now, double target, {required bool step}) {
+    if (now == null) return target;
+    if (!step || now == target) return now;
+    const delta = stepMs / fullMs;
+    return now < target
+        ? (now + delta > target ? target : now + delta)
+        : (now - delta < target ? target : now - delta);
+  }
+}
+
 class VoiceTransportPeerState {
   final String peerId;
   final bool hasRemoteAudio;
@@ -259,6 +278,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
   /// current room key can be installed for them again.
   void Function(String participantId)? onRemoteDecryptionFailure;
   final Map<String, double> _peerVolumes = <String, double>{};
+  final Set<String> _silencedPeers = <String>{};
   Future<void>? _teardownFuture;
   Future<bool>? _screenShareStartFuture;
 
@@ -680,6 +700,10 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       _gate.joinStarted();
       _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = Completer<void>();
+      // The microphone starts behind a closed gate (silence is still
+      // encrypted and sent, which is what proves the cryptor works); the app
+      // opens it once it has applied the mute state and input mode.
+      await YappaNoiseSuppressionController.setGateOpen(false);
       await localParticipant.setMicrophoneEnabled(
         true,
         audioCaptureOptions: _audioCaptureOptions(),
@@ -890,7 +914,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
             // Windows loopback capture is still unstable and can tear down the
             // entire display-capture request. Establish proven screen video
             // first; system audio remains enabled on the validated Linux path.
-            captureScreenAudio: !Platform.isWindows,
+            captureScreenAudio:
+                YappaVideoPreferences.screenShareAudioSupported &&
+                YappaVideoPreferences.screenShareAudio,
           ),
         );
       } else if (_useManualNativePortalScreenShareTrack) {
@@ -900,7 +926,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
             sourceId: 'yappa-portal',
             maxFrameRate: quality.framesPerSecond.toDouble(),
             params: captureParameters,
-            captureScreenAudio: true,
+            captureScreenAudio: YappaVideoPreferences.screenShareAudio,
           ),
         );
       } else {
@@ -909,7 +935,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           livekit.ScreenShareCaptureOptions(
             maxFrameRate: quality.framesPerSecond.toDouble(),
             params: captureParameters,
-            captureScreenAudio: true,
+            captureScreenAudio: YappaVideoPreferences.screenShareAudio,
           ),
         );
       }
@@ -1216,6 +1242,19 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     _applyOutputMuteBestEffort();
   }
 
+  /// People whose audio is never played here, whatever their volume: members
+  /// a voice moderator has server muted.
+  Future<void> setSilencedPeers(Set<String> peerIds) async {
+    if (_silencedPeers.length == peerIds.length &&
+        _silencedPeers.containsAll(peerIds)) {
+      return;
+    }
+    _silencedPeers
+      ..clear()
+      ..addAll(peerIds);
+    _applyOutputMuteBestEffort();
+  }
+
   Future<void> replacePeerVolumes(Map<String, double> volumes) async {
     _peerVolumes
       ..clear()
@@ -1434,13 +1473,30 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     );
   }
 
-  void _applyOutputMuteBestEffort() {
-    final room = _room;
-    if (room == null) return;
+  final Map<String, double> _peerGainNow = <String, double>{};
+  Timer? _peerGainTimer;
 
+  void _applyOutputMuteBestEffort({bool step = false}) {
+    final room = _room;
+    if (room == null) {
+      _peerGainTimer?.cancel();
+      _peerGainTimer = null;
+      return;
+    }
+
+    var fading = false;
+    final present = <String>{};
     for (final participant in room.remoteParticipants.values) {
       final peerId = _participantUserId(participant);
-      final gain = _outputMuted ? 0.0 : peerVolumeFor(peerId);
+      present.add(peerId);
+      final target = _outputMuted || _silencedPeers.contains(peerId)
+          ? 0.0
+          : peerVolumeFor(peerId);
+      // Volume changes, mute and deafen fade over a moment instead of
+      // jumping. Someone heard for the first time starts at their volume.
+      final gain = PeerGainFade.step(_peerGainNow[peerId], target, step: step);
+      _peerGainNow[peerId] = gain;
+      if (gain != target) fading = true;
 
       try {
         (participant as dynamic).setVolume(gain);
@@ -1453,6 +1509,16 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           (track as dynamic).setVolume(gain);
         } catch (_) {}
       }
+    }
+    _peerGainNow.removeWhere((peerId, _) => !present.contains(peerId));
+    if (fading) {
+      _peerGainTimer ??= Timer.periodic(
+        const Duration(milliseconds: PeerGainFade.stepMs),
+        (_) => _applyOutputMuteBestEffort(step: true),
+      );
+    } else {
+      _peerGainTimer?.cancel();
+      _peerGainTimer = null;
     }
   }
 
@@ -1523,6 +1589,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = null;
       _singSendDelays.clear();
+      _peerGainNow.clear();
+      _peerGainTimer?.cancel();
+      _peerGainTimer = null;
       _singReceiveStats.clear();
 
       _roomEventsListener?.dispose();
@@ -1563,6 +1632,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
 
   @override
   void dispose() {
+    _peerGainTimer?.cancel();
     unawaited(leaveVoiceChannel());
     super.dispose();
   }

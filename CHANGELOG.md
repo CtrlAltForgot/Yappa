@@ -14,6 +14,74 @@ a complete semantic-versioning policy.
   updates. Needs the matching backend update.
 - Voice call tiles take on a gradient in the colors of each person's
   profile picture.
+- Voice & audio: the mic test meter now glides on every frame instead of
+  jumping with each microphone report, sliders and the sensitivity handle
+  follow the pointer at once (they no longer wait for the setting to be
+  saved or redraw the whole app on each step), and "Music volume while
+  turned down" moves in 1% steps instead of 5%. Microphone volume now ranges
+  from 50% to 150% (was up to 300%); a higher saved value becomes 150%.
+- Voice: the Microphone volume slider now changes how loud you are for
+  everyone else. Before, it only moved the level meter. It works during a
+  call, and loud peaks are rounded off instead of distorting.
+- Yappa draws its own title bar on Linux and Windows in place of the system
+  one: a slim strip in the app's colors with the server name and minimize,
+  maximize and close buttons. Drag it to move the window, double-click to
+  maximize, right-click for the window menu. Launching with
+  `YAPPA_SYSTEM_TITLE_BAR=1` keeps the system title bar. Windows now also
+  remembers the window's size, position and maximized state, and comes back
+  minimized or in the background after an update restart, as Linux already
+  did.
+- Screen sharing starts from a go-live dialog on every platform: source
+  (screens and windows, where Yappa lists them), stream quality held to the
+  voice deck's ceiling, and a "Share computer sound" switch (new local
+  preference; Windows system audio stays off). The Windows "more options
+  coming" settings placeholder is replaced by the same quality and sound
+  choices as Linux.
+- App Settings > Voice & audio redesigned: devices with microphone volume,
+  input mode tiles, a mic test meter that doubles as the manual sensitivity
+  handle, described switches, and a collapsed call connection section. No
+  audio processing behavior changed.
+- Videos and sound files in a chat now play right there, in every chat
+  including voice channel chats and encrypted text channels. A video shows
+  a player box with a play button; a sound file gets play, pause and a seek
+  bar. Nothing is downloaded until play is pressed. Videos over 150 MB and
+  sounds over 100 MB keep the plain file card. Video uses the system's web
+  view, so on Linux the formats it plays depend on the installed GStreamer
+  codecs.
+- Linux: a picture dragged straight out of a web browser onto a chat is
+  downloaded and attached (PNG, JPEG, GIF, WebP or BMP, up to 25 MB). A
+  link that is not a picture says so under the message box.
+- Right-clicking someone in a call opens a volume slider (0 to 150%, only
+  for you) in place of the list of fixed levels. Admins and the owner also
+  get Server mute, Server deafen and Disconnect from call there, for anyone
+  with a lower role. Needs the latest backend (no schema change); a new
+  `moderateVoice` permission gates it.
+- Voice: fixed speech sounding laggy with the start of sentences cut off in
+  "When I talk" and push to talk. Yappa used to mute and unmute the
+  microphone through the server for every sentence; it now opens and closes
+  a gate inside the audio pipeline, which is instant. Muting yourself works
+  as before. Linux and Windows; not yet confirmed in a real call.
+- Custom voices made in the Synopti bot's Voice Studio can be brought into
+  Yappa: on the server machine run
+  `bash src/voice-worker/import-synopti-voices.sh` in the server folder,
+  then open Server Admin > TTS. They arrive as shared voices owned by the
+  server owner, and everyone can pick one in the Voices tab.
+- Messages you send appear at once, greyed until the server has them, and a
+  message that could not be sent says "Not sent" with Retry instead of
+  vanishing. Sending and receiving are also faster: connections to the
+  server are reused, a chat message no longer triggers a full membership
+  sync, and saving a message no longer rewrites the channel's whole local
+  history. A send that lost its connection no longer blocks later messages.
+  Client only.
+- Pictures in a voice channel's chat, and in every other encrypted chat,
+  now show inline like in any other text chat instead of a locked file card
+  with a "Decrypt local preview" button. The picture is decrypted on the
+  device when its message is shown and kept in memory only; click it for
+  the full view, right-click for Download, Edit and Delete. Other files
+  show the usual file card (click to save) and small text files show their
+  text. Pictures over 32 MB keep the file card.
+- Dragging files onto a chat now works in voice channel chats and encrypted
+  text channels. It only worked in old unencrypted channels before.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.
@@ -56,6 +124,16 @@ a complete semantic-versioning policy.
   Before, the picture's own menu only had Download.
 - The message box placeholder now reads "Message" plus the channel name in
   text feeds and voice deck chats.
+- Volume changes fade instead of jumping: the DJ volume slider (the whole
+  range in 0.3 s), each person's call volume, and mute/deafen of what you
+  hear. Joining a song partway through fades it in over 0.4 s. Music dips
+  for speech already faded.
+- Sing along has no settings any more: the switch and timing slider are
+  gone and it always works the offset out from the call's measurements.
+  The music-dip volume slider moves smoothly instead of in 5% steps.
+- Music in voice: new "Turn music down when I talk" switch (off by
+  default) dips the DJ music on your own device while you speak in a voice
+  deck. It stops once Yappa takes you to be singing.
 - Talk over music (client only): the DJ music on a device fades to 35% (a
   setting) while someone else in its voice deck is speaking and back up
   0.7 s after they stop. Local to each device. Half as deep for the person

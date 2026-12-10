@@ -209,6 +209,13 @@ newer one, because clients compare publication time. See
 `docs/installation/CLIENT_INSTALLATION.md` and the supply-chain note in
 `docs/security/SECURITY_PLAN.md`.
 
+On 2026-12-10 the Voice & audio page was redesigned and moved to
+`client/lib/features/settings/voice_audio_settings.dart` (layout only, no
+audio processing change), the Screen share page moved to
+`screen_share_settings.dart` and now has real options on every platform, and
+screen sharing starts from a go-live dialog (see
+`docs/platform/SCREEN_SHARING.md`).
+
 App Settings was reorganized on 2026-12-09 into five pages (Appearance, Voice
 & audio, Screen share, Updates, About) with one sidebar entry each; the
 placeholder Plugins page was removed. User Settings uses the same frame
@@ -236,8 +243,30 @@ and `prepareRestart` adds a note, honoured for ten minutes and for one start,
 that the window was minimized and/or unfocused, so the new build starts
 minimized or without taking focus. Wayland does not report minimization, so
 the runner infers it from the compositor no longer delivering frames
-(verified on weston and X11/openbox; not yet on KWin). Windows does not
-restore window state yet. The open app tab is stored as `yappa_selected_app`
+(verified on weston and X11/openbox; not yet on KWin). The Windows runner
+(`client/windows/runner/window_state.cpp`) does the same with the window
+placement in `%APPDATA%\Yappa\window-state.ini`; it was cross-compile
+checked only and has not been run on Windows yet.
+
+Yappa draws its own title bar (`client/lib/app/window_title_bar.dart`, state
+and requests in `client/lib/data/window_chrome.dart`) above every screen from
+the `MaterialApp` builder. The runners remove the system title bar and answer
+`getChromeState`, `startDrag`, `startResize`, `showWindowMenu`, `minimize`,
+`toggleMaximize` and `close` on `yappa/window`, and call `chromeStateChanged`
+back when the window is maximized, made full screen or activated. Linux
+(`client/linux/runner/window_chrome.cc`) gives the GTK window a hidden title
+bar widget so GTK keeps drawing the shadow and resize borders itself on both
+X11 and Wayland, and hands the last mouse press to the window manager for
+moves; because the release then never reaches Flutter, the runner feeds
+Flutter a synthetic release so the next click is not swallowed. Verified in a
+local release build on X11/openbox and on Wayland/weston (drag, first click
+after a drag, double-click maximize, minimize, close, position restore); not
+yet on KWin. Windows answers `WM_NCCALCSIZE` so the client area covers the
+title bar while the left, right and bottom resize borders, snapping and the
+shadow stay; the top edge is offered by the Dart bar through `startResize`.
+The Windows 11 snap-layout flyout on the maximize button is not available.
+The Windows side is cross-compile checked only. `YAPPA_SYSTEM_TITLE_BAR=1`
+keeps the system title bar on either platform. The open app tab is stored as `yappa_selected_app`
 next to the already-remembered server and channel. A failed install is not retried for the
 same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
 an HSV color wheel, brightness slider and hex field for the custom accent
@@ -1241,6 +1270,14 @@ are described in BACKEND_UPDATES.md.
   verified and what was not: `docs/platform/VOICE_PROCESSING.md`. Not yet
   heard in a real call; no Windows build has run with it. Client only, no
   backend change.
+- Voice lag, 2026-12-10 (owner's friend: "Skype style lag every few
+  seconds" on the owner's voice, same with any noise suppression mode).
+  Likely cause found in code, not reproduced: voice activity and push to
+  talk muted and unmuted the LiveKit track for every sentence, a signalled
+  round trip that cut off word starts. They now close a gate in the capture
+  post-processor instead and the track is muted only for a real mute
+  (`mic_send_plan.dart`, `docs/platform/VOICE_PROCESSING.md`). Not yet
+  confirmed in a call.
 
 ## Current Release Priorities
 
@@ -2373,6 +2410,8 @@ the existing `users.role` text column):
   (`/clear`, deleting others' plaintext messages), `manageCalendar`,
   `manageDj` (settings, playback controls, no per-person queue limit),
   `manageTts` (text to speech settings and voices),
+  `moderateVoice` (disconnect from a call, server mute, server deafen; see
+  "Voice Moderation" below),
   `manageFiles`. In the calendar, files and DJ areas a manager sees and uses
   everything regardless of the view/add role lists; those lists still name
   only `owner` and `member`, and an admin counts as `member` in them.
@@ -2387,6 +2426,29 @@ the existing `users.role` text column):
   role, so admins cannot remove each other or the owner
   (`cannot_kick_equal_role`, `cannot_ban_equal_role`). Kicking or banning an
   account resets it to `member`.
+- Voice Moderation, added 2026-12-10 (`server/src/voice-moderation.js`, no
+  schema change). `POST /api/admin/voice/members/:userId` with
+  `{action: "disconnect" | "mute" | "deafen", enabled}` needs `moderateVoice`
+  and a strictly higher role than the target (`cannot_moderate_equal_role`).
+  Server mute and deafen are per account and kept in memory: they follow the
+  member between decks, devices and reconnects, and a backend restart lifts
+  them. The server reports them as `voiceState.serverMuted` and
+  `voiceState.serverDeafened` in member lists and `voice:state` answers, and
+  forces `micMuted` (and `audioMuted` when deafened) in what it reports, so a
+  moderated member cannot unmute through `voice:state`. The member's sockets
+  get `voice:moderation` (`action`, `enabled`, `message`). Disconnect clears
+  the member's deck presence, which re-keys the call (`media:e2ee:state`),
+  and their client leaves the LiveKit room on the event; they may rejoin.
+  Enforcement is by Yappa clients: the member's app closes the microphone or
+  output and blocks the toggles, and every other app plays a server-muted
+  member at zero volume. The backend does not call the LiveKit server API
+  (the backend container has no route to it in the default compose file), so
+  a modified client could still ignore a server deafen, or keep publishing
+  audio that unmodified clients do not play. The client holds the member's own
+  mute choices from before and returns to them when the flags are lifted.
+  The permissions block gains `canModerateVoice`; clients treat a missing
+  flag as false. Tests: `server/test/voice_moderation_integration.js`,
+  `client/test/voice_member_menu_test.dart`. Not yet tried in a real call.
 - `GET /api/roles` (any signed-in account) lists roles and permissions.
   `PATCH /api/admin/members/:userId/role` (owner only) accepts `admin` or
   `member`. It updates the member's live sockets, sends them
@@ -2696,6 +2758,34 @@ Added 2026-12-09 (schema 10, deployed by Tristan with later releases).
   the member list's place the same way (`CalendarMonthPanel.dayPanelWidth`).
   Push-to-talk key presses are ignored while a text field has focus, and taps
   in the panel do not hand keyboard focus back to the call.
+- Media in encrypted feeds, 2026-12-10: attachments in voice channel chats
+  and encrypted text channels render with the same tiles as legacy channels
+  (`_ImageAttachmentTile`, `_FileAttachmentTile` in `message_list.dart`).
+  An attachment with an empty `url` is encrypted; its picture or small text
+  preview comes from `DecryptedAttachmentCache` (memory only, see
+  SECURITY_PLAN.md) and saving goes through the decrypt-and-save callback.
+  The old locked card with `Decrypt local preview` is gone.
+- Inline video and audio, 2026-12-10 (`attachment_players.dart`): the file
+  card stays and a player sits under it. Video: bytes are published on
+  `LocalMediaServer` (loopback, see SECURITY_PLAN.md) and played by a
+  `<video>` page in the web view, inside `ViewportContainedWebView` (the
+  Linux web view is a native overlay, so it detaches unless fully in view).
+  Audio: `audioplayers` from a private temporary file. Limits 150 MB video,
+  100 MB audio. Chosen over adding media_kit/libmpv to avoid a new native
+  dependency in the release bundles; revisit if WebKitGTK codec support
+  proves poor. Widget and server tests only; the web view and audio plugin
+  do not run in tests, so real playback is unverified.
+- Web browser picture drops, 2026-12-10, Linux only: the drop plugin drops
+  non-file addresses, so the runner (`my_application.cc`) also listens to
+  `drag-data-received` and sends http(s) addresses on `yappa/drop`;
+  `WebLinkDrops` and `ChatArea._attachWebPictures` download and attach them.
+  The GTK logic was exercised with a standalone harness under Xvfb (uri-list
+  and plain-text sources); not tried with a real browser on KDE Wayland.
+  Windows has no equivalent yet.
+  `ChatArea._canAttach` now follows `hasTextFeed`, so files dropped anywhere
+  on a voice deck (with its chat open) or an encrypted text channel are sent
+  through the message box. Client only, no backend change. Covered by widget
+  tests; not yet tried in a real call.
 - Deployment: the backend change needs schema 10 on the Unraid server. Until
   it is deployed, voice channels there stay legacy; `hasTextFeed` is false for
   a legacy voice channel, so the client simply shows no Chat button.
@@ -2805,8 +2895,8 @@ and `client/lib/features/dj/`). Details and operating notes:
 - Sing along (2026-12-09, client only, no backend change): in a voice deck
   the DJ player is held within 35 ms of the server clock, and when one
   person is singing every other device delays its music by that person's
-  measured voice delay. Automatic, with an off switch and fine-tune in
-  Settings > Audio. Not yet checked with real audio. See DJ.md "Sing along".
+  measured voice delay. Fully automatic, no settings (the owner had the
+  switch and fine-tune removed on 2026-12-10). Not yet checked with real audio. See DJ.md "Sing along".
 - A plug.dj-style shared listening room. Off by default; the owner turns it
   on in Server Admin > DJ and picks who can listen (`viewRoles`) and who can
   queue and make playlists (`queueRoles`), the longest song (default 15 min),
@@ -2887,6 +2977,29 @@ switch), and enhanced channels carry a small shield in the sidebar.
   2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
   remain outside end-to-end encryption.
 
+## Message Send Latency
+
+Added 2026-12-10 after a tester on Windows saw their own messages take 1 to 4
+seconds to appear. Client only; no backend or schema change.
+
+- A sent message is shown at once from an in-memory outgoing list in
+  `AppState` (`selectedMessages` appends it), greyed until the server confirms
+  it. Its id is the encrypted event id, so the confirmed message replaces it
+  in place. A failure shows "Not sent" with Retry (and Delete when nothing
+  left the device). Failed messages retry on reconnect, and messages whose
+  send was cut off by closing the app come back as "Not sent".
+- Sends run one at a time per server (`_inSendQueue`), encrypted ones through
+  `MlsChannelRuntime.send` / `MlsSendCoordinator.sendResumable`.
+- Real latency: kept-open connections in `ApiClient`, a receive-only pass for
+  realtime chat messages, one cached credential directory for projection,
+  remembered YUID verifications, and an append-only journal for local
+  history. Details and security notes: `docs/security/SECURITY_PLAN.md`,
+  "Message latency changes".
+- Still per message and not yet reduced: two full MLS state exports and file
+  rewrites per `MlsLocalDevice.mutate`, a `chmod` process per rewrite on
+  Linux, and an OS-vault write for the receive cursor.
+- Not measured against the deployed server or with two real clients.
+
 ## Release Principle
 
 Repository code, deployed backend behavior, database schema, and client
@@ -2938,7 +3051,12 @@ Details and operating notes: [TTS.md](TTS.md).
   built-in voice reads any clip the worker cannot make at once. The worker
   is set up once with `bash src/voice-worker/setup.sh` in the server
   folder, which writes `docker-compose.override.yml` and two `.env` lines;
-  Server Updates are unaffected. Verified by
+  Server Updates are unaffected. Voices from the Synopti bot's Voice
+  Studio are brought over with
+  `bash src/voice-worker/import-synopti-voices.sh` (copies its clips into
+  `data/<server>/tts/custom/import/`; the backend adds them as shared
+  voices owned by the server owner, same ids, skipping any already here).
+  Verified by
   `server/test/tts_custom_integration.js` and
   `client/test/tts_voices_test.dart` against a stand-in worker only: the
   real worker, a real cloned clip and a real microphone recording have not

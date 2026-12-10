@@ -409,6 +409,75 @@ async function checkFlow(worker) {
     assert.equal((await call('ajax', 'GET', '/api/tts')).body.tts.me.customVoiceId, null);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tts_custom_voices').get().n, 1);
 
+    // Voices a host script left in the import folder (Synopti's layout).
+    const importDir = path.join(dataRoot, 'tts', 'custom', 'import');
+    assert.ok(fs.existsSync(importDir));
+    const ids = {
+      ready: '11111111-2222-4333-8444-555555555555',
+      long: '22222222-2222-4333-8444-555555555555',
+      missing: '33333333-2222-4333-8444-555555555555',
+      broken: '44444444-2222-4333-8444-555555555555',
+    };
+    const readyClip = clone.wavFromPcm(tonePcm(15));
+    const leaveImport = () => {
+      fs.writeFileSync(path.join(importDir, `${ids.ready}.wav`), readyClip);
+      // Not in the engine's form (too long): goes through the usual preparation.
+      fs.writeFileSync(path.join(importDir, `${ids.long}.wav`), clone.wavFromPcm(tonePcm(20)));
+      fs.writeFileSync(path.join(importDir, `${ids.broken}.wav`), 'not audio');
+      fs.writeFileSync(path.join(importDir, 'stray.wav'), readyClip);
+      fs.writeFileSync(path.join(importDir, 'synopti.json'), JSON.stringify({
+        voices: [
+          { id: ids.ready, name: 'Morgan', seconds: 15, speechSettings: { exaggeration: 0.7 } },
+          { id: ids.long, name: '  Long\u0000 one ' },
+          { id: ids.missing, name: 'No clip' },
+          { id: ids.broken, name: 'Broken' },
+          { id: '../../escape', name: 'Bad id' },
+          { id: ids.ready, name: 'Twice' },
+          { name: 'No id' },
+        ],
+        assignments: { '1:2': ids.ready },
+        fallback: 'piper',
+      }));
+    };
+    leaveImport();
+    // A member looking changes nothing; whoever manages TTS brings them in.
+    await call('ajax', 'GET', '/api/tts');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tts_custom_voices').get().n, 1);
+    emitted.length = 0;
+    r = await call('owner', 'GET', '/api/tts');
+    const brought = r.body.tts.custom.voices.filter((v) => v.id === ids.ready || v.id === ids.long);
+    assert.deepEqual(
+      brought.map((v) => [v.name, v.shareState, v.ownerId, v.seconds]).sort(),
+      [['Long one', 'shared', String(users.owner.id), 15], ['Morgan', 'shared', String(users.owner.id), 15]],
+    );
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tts_custom_voices').get().n, 3);
+    // A clip already in the engine's form is kept byte for byte.
+    assert.ok(fs.readFileSync(path.join(dataRoot, 'tts', 'custom', `${ids.ready}.wav`)).equals(readyClip));
+    assert.equal(fs.readFileSync(path.join(dataRoot, 'tts', 'custom', `${ids.long}.wav`)).length, 44 + 15 * RATE * 2);
+    assert.deepEqual(fs.readdirSync(importDir), []);
+    assert.ok(emitted.length > 0);
+    // Everyone can pick an imported voice, and it speaks through the engine.
+    r = await call('other', 'GET', '/api/tts');
+    assert.ok(r.body.tts.custom.voices.some((v) => v.id === ids.ready && !v.mine));
+    assert.equal((await call('other', 'PATCH', '/api/tts/me', { customVoiceId: ids.ready })).status, 200);
+    worker.state.requests.length = 0;
+    await call('other', 'POST', '/api/tts/speak', { text: 'imported' });
+    await settle();
+    assert.equal(worker.state.requests.at(-1).voiceId, ids.ready);
+    // Running the import again adds nothing and keeps a rename.
+    await call('owner', 'PATCH', `/api/tts/custom-voices/${ids.ready}`, { name: 'Renamed' });
+    leaveImport();
+    await runtime.custom.importPending();
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tts_custom_voices').get().n, 3);
+    assert.equal(db.prepare('SELECT name FROM tts_custom_voices WHERE id = ?').get(ids.ready).name, 'Renamed');
+    assert.deepEqual(fs.readdirSync(importDir), []);
+    // A manifest that is not JSON is dropped without harm.
+    fs.writeFileSync(path.join(importDir, 'bad.json'), '{nope');
+    await runtime.custom.importPending();
+    assert.deepEqual(fs.readdirSync(importDir), []);
+    assert.equal((await call('owner', 'DELETE', `/api/tts/custom-voices/${ids.ready}`)).status, 200);
+    assert.equal((await call('owner', 'DELETE', `/api/tts/custom-voices/${ids.long}`)).status, 200);
+
     // Without an engine, voices can be kept but previews say so and speech stays built-in.
     runtime.clone.url = '';
     r = await call('ajax', 'GET', '/api/tts');

@@ -88,9 +88,9 @@ void main() {
       final file = root
           .listSync(recursive: true)
           .whereType<File>()
-          .singleWhere((item) => item.path.endsWith('events.v1.bin'));
+          .singleWhere((item) => item.path.endsWith('events.v1.journal'));
       final bytes = await file.readAsBytes();
-      bytes[14] ^= 1;
+      bytes[bytes.length - 20] ^= 1;
       await file.writeAsBytes(bytes, flush: true);
       expect(
         () => MlsEventStore.open(
@@ -333,4 +333,118 @@ void main() {
       await destination.close();
     },
   );
+
+  group('append-only journal', () {
+    Future<MlsEventStore> open(Directory root, _MemorySecrets secrets) =>
+        MlsEventStore.open(
+          serverId: 'server-id',
+          deviceId: 'device_${'d' * 24}',
+          channelId: '1',
+          secretStorage: secrets,
+          supportDirectory: () async => root,
+        );
+
+    MlsApplicationEvent numbered(int sequence) => _historyEvent(
+      sequence: sequence,
+      eventId: sequence.toString().padLeft(22, 'e'),
+      body: {'content': 'message $sequence'},
+    );
+
+    File fileEnding(Directory root, String suffix) => root
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((item) => item.path.endsWith(suffix));
+
+    test('new events are appended and survive a restart', () async {
+      final root = await Directory.systemTemp.createTemp('yappa-mls-journal-');
+      final secrets = _MemorySecrets();
+      addTearDown(() => root.delete(recursive: true));
+      final first = await open(root, secrets);
+      await first.apply(numbered(1), senderIsOwner: false);
+      final journal = fileEnding(root, 'events.v1.journal');
+      final sizeAfterOne = await journal.length();
+      await first.apply(numbered(2), senderIsOwner: false);
+      await first.apply(numbered(5), senderIsOwner: false);
+      // Appended to, not rewritten: storing a message no longer costs more
+      // as the history grows.
+      expect(await journal.length(), greaterThan(sizeAfterOne));
+      expect(
+        root
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((item) => item.path.endsWith('events.v1.bin')),
+        isEmpty,
+      );
+      await first.close();
+
+      final restored = await open(root, secrets);
+      expect(restored.events.map((event) => event.serverSequence), [1, 2, 5]);
+      await restored.apply(numbered(6), senderIsOwner: false);
+      await restored.close();
+      final again = await open(root, secrets);
+      expect(again.events.map((event) => event.serverSequence), [1, 2, 5, 6]);
+      await again.close();
+    });
+
+    test('the journal folds into the snapshot and keeps every event', () async {
+      final root = await Directory.systemTemp.createTemp('yappa-mls-journal-');
+      final secrets = _MemorySecrets();
+      addTearDown(() => root.delete(recursive: true));
+      final store = await open(root, secrets);
+      for (var sequence = 1; sequence <= 300; sequence += 1) {
+        await store.apply(numbered(sequence), senderIsOwner: false);
+      }
+      await store.close();
+      expect(fileEnding(root, 'events.v1.bin').existsSync(), isTrue);
+      final restored = await open(root, secrets);
+      expect(restored.events, hasLength(300));
+      expect(restored.events.last.body['content'], 'message 300');
+      await restored.close();
+    });
+
+    test('a record cut short by a crash is dropped, not fatal', () async {
+      final root = await Directory.systemTemp.createTemp('yappa-mls-journal-');
+      final secrets = _MemorySecrets();
+      addTearDown(() => root.delete(recursive: true));
+      final store = await open(root, secrets);
+      await store.apply(numbered(1), senderIsOwner: false);
+      await store.apply(numbered(2), senderIsOwner: false);
+      await store.close();
+      final journal = fileEnding(root, 'events.v1.journal');
+      final bytes = await journal.readAsBytes();
+      await journal.writeAsBytes(
+        bytes.sublist(0, bytes.length - 9),
+        flush: true,
+      );
+
+      final restored = await open(root, secrets);
+      expect(restored.events.map((event) => event.serverSequence), [1]);
+      await restored.apply(numbered(2), senderIsOwner: false);
+      await restored.close();
+      final again = await open(root, secrets);
+      expect(again.events.map((event) => event.serverSequence), [1, 2]);
+      await again.close();
+    });
+
+    test('removing a record from the middle is rejected', () async {
+      final root = await Directory.systemTemp.createTemp('yappa-mls-journal-');
+      final secrets = _MemorySecrets();
+      addTearDown(() => root.delete(recursive: true));
+      final store = await open(root, secrets);
+      await store.apply(numbered(1), senderIsOwner: false);
+      final journal = fileEnding(root, 'events.v1.journal');
+      final afterFirst = await journal.length();
+      await store.apply(numbered(2), senderIsOwner: false);
+      final afterSecond = await journal.length();
+      await store.apply(numbered(3), senderIsOwner: false);
+      await store.close();
+      final bytes = await journal.readAsBytes();
+      await journal.writeAsBytes([
+        ...bytes.sublist(0, afterFirst),
+        ...bytes.sublist(afterSecond),
+      ], flush: true);
+
+      expect(() => open(root, secrets), throwsA(isA<FormatException>()));
+    });
+  });
 }

@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
+import '../data/window_chrome.dart';
 import '../data/window_restart.dart';
 import '../features/connect/connect_screen.dart';
 import '../features/shell/shell_screen.dart';
@@ -11,6 +12,7 @@ import '../features/updates/app_update_controller.dart';
 import '../shared/network_asset_scope.dart';
 import 'app_state.dart';
 import 'theme.dart';
+import 'window_title_bar.dart';
 
 class YappaApp extends StatefulWidget {
   const YappaApp({super.key});
@@ -28,6 +30,8 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Finds out whether Yappa draws its own title bar on this desktop.
+    unawaited(WindowChrome.start());
     _appStateFuture = _bootstrap();
     _updates = AppUpdateController(
       beforeRestart: () async {
@@ -68,6 +72,23 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// Puts Yappa's title bar above a screen that has nothing else on top.
+  static Widget _withTitleBar(BuildContext context, Widget? child) {
+    return Column(
+      children: [
+        const WindowTitleBar(),
+        Expanded(child: child ?? const SizedBox.shrink()),
+      ],
+    );
+  }
+
+  /// The open server's name, the way the title bar shows it.
+  static String _windowTitle(AppState appState) {
+    final server = appState.selectedServer;
+    final name = server.name.trim();
+    return server.id == 'no_server' || name.isEmpty ? 'Yappa' : name;
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<AppState>(
@@ -77,6 +98,7 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: buildYappaTheme(),
+            builder: _withTitleBar,
             home: const _BootScreen(),
           );
         }
@@ -85,6 +107,7 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: buildYappaTheme(),
+            builder: _withTitleBar,
             home: _ErrorScreen(errorText: snapshot.error.toString()),
           );
         }
@@ -105,6 +128,15 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
                   loader: appState.downloadNetworkAsset,
                   child: Column(
                     children: [
+                      WindowTitleBar(
+                        title: appState.hasActiveSession
+                            ? _windowTitle(appState)
+                            : 'Yappa',
+                        // Blends into the bar at the top of the main screen.
+                        color: appState.hasActiveSession
+                            ? NewChatColors.panel
+                            : null,
+                      ),
                       AppUpdateBanner(controller: _updates),
                       Expanded(child: child ?? const SizedBox.shrink()),
                     ],

@@ -23,6 +23,8 @@ const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 const MAX_TOTAL_VOICES = 200;
 const MAX_NAME_LENGTH = 40;
 const KEEP_WARM_MS = 45 * 1000;
+const MAX_IMPORT_WAV_BYTES = 2 * 1024 * 1024;
+const MAX_IMPORT_VOICES = 100;
 const PREVIEW_TEXT = 'Hello! This is how I sound when I read your messages out loud.';
 
 function nowIso() {
@@ -90,8 +92,145 @@ class CustomVoices {
     this.tempRoot = path.join(this.root, 'incoming');
     this.keepingWarm = false;
     this.timer = null;
+    this.importRoot = path.join(this.root, 'import');
+    this.importing = null;
     // Anything left by an upload that was cut off.
     fs.rmSync(this.tempRoot, { recursive: true, force: true });
+    // The import folder always exists so a host script can find it.
+    try {
+      fs.mkdirSync(this.importRoot, { recursive: true });
+    } catch (error) {
+      this.log('import folder could not be made', error?.message);
+    }
+  }
+
+  // -- Importing voices made elsewhere --
+
+  /**
+   * A reference clip that is already in the form the cloning engine takes
+   * (mono 16-bit 24 kHz WAV, 6 to 15.5 seconds) is kept byte for byte, so
+   * an imported voice sounds exactly as it did where it came from.
+   */
+  static readyMadeSeconds(wav) {
+    if (wav.length < 44 || wav.length > MAX_IMPORT_WAV_BYTES) return null;
+    if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') return null;
+    let offset = 12;
+    let format = null;
+    while (offset + 8 <= wav.length) {
+      const id = wav.toString('ascii', offset, offset + 4);
+      const size = wav.readUInt32LE(offset + 4);
+      if (id === 'fmt ' && size >= 16 && offset + 24 <= wav.length) {
+        format = {
+          pcm: wav.readUInt16LE(offset + 8) === 1,
+          channels: wav.readUInt16LE(offset + 10),
+          rate: wav.readUInt32LE(offset + 12),
+          bits: wav.readUInt16LE(offset + 22),
+        };
+      } else if (id === 'data') {
+        if (!format || !format.pcm || format.channels !== 1 || format.rate !== 24000 || format.bits !== 16) return null;
+        const bytes = Math.min(size, wav.length - offset - 8);
+        const seconds = bytes / 2 / 24000;
+        return seconds >= 6 && seconds <= 15.5 ? Math.round(seconds * 100) / 100 : null;
+      }
+      offset += 8 + size + (size % 2);
+    }
+    return null;
+  }
+
+  importWaiting() {
+    try {
+      return fs.readdirSync(this.importRoot).some((name) => name.endsWith('.json'));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Takes in voices a host script left in the import folder: a manifest
+   * `*.json` holding `{ voices: [{ id, name }] }` beside `<id>.wav` files
+   * (the layout of the Synopti bot's Voice Studio). They become shared
+   * voices owned by the server owner, who can rename, unshare or delete
+   * them. Running it again skips voices that are already here.
+   */
+  importPending() {
+    if (this.importing) return this.importing;
+    if (!this.importWaiting()) return Promise.resolve({ imported: 0, skipped: 0 });
+    this.importing = this.runImport()
+      .catch((error) => {
+        this.log('voice import failed', error?.message);
+        return { imported: 0, skipped: 0 };
+      })
+      .finally(() => {
+        this.importing = null;
+      });
+    return this.importing;
+  }
+
+  async runImport() {
+    const owner = this.db.prepare("SELECT id FROM users WHERE role = 'owner' ORDER BY id ASC LIMIT 1").get();
+    let imported = 0;
+    let skipped = 0;
+    const manifests = fs.readdirSync(this.importRoot).filter((name) => name.endsWith('.json'));
+    for (const manifestName of manifests) {
+      const manifestPath = path.join(this.importRoot, manifestName);
+      let voices = [];
+      try {
+        if (fs.statSync(manifestPath).size > 4 * 1024 * 1024) throw new Error('manifest too large');
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        voices = Array.isArray(parsed?.voices) ? parsed.voices.slice(0, MAX_IMPORT_VOICES) : [];
+      } catch (error) {
+        this.log('voice import manifest unreadable', error?.message);
+      }
+      if (!owner) {
+        // Nobody to own them yet; leave everything for a later start.
+        this.log('voice import waiting', 'the server has no owner account yet');
+        return { imported, skipped };
+      }
+      for (const entry of voices) {
+        const id = String(entry?.id || '').toLowerCase();
+        const name = cleanName(entry?.name);
+        if (!VOICE_ID_PATTERN.test(id) || !name) {
+          skipped += 1;
+          continue;
+        }
+        const source = path.join(this.importRoot, `${id}.wav`);
+        try {
+          if (this.row(id) || this.db.prepare('SELECT COUNT(*) AS n FROM tts_custom_voices').get().n >= MAX_TOTAL_VOICES) {
+            skipped += 1;
+            continue;
+          }
+          const stat = fs.statSync(source);
+          if (!stat.isFile() || stat.size > MAX_UPLOAD_BYTES) throw new Error('clip missing or too large');
+          const raw = fs.readFileSync(source);
+          let wav = raw;
+          let seconds = CustomVoices.readyMadeSeconds(raw);
+          if (seconds == null) {
+            const prepared = await this.prepare(source);
+            wav = prepared.wav;
+            seconds = prepared.seconds;
+          }
+          await fs.promises.writeFile(this.referencePath(id), wav, { mode: 0o600 });
+          this.db.prepare(`
+            INSERT INTO tts_custom_voices (id, owner_user_id, name, seconds, share_state, created_at)
+            VALUES (?, ?, ?, ?, 'shared', ?)
+          `).run(id, owner.id, name, seconds, nowIso());
+          imported += 1;
+        } catch (error) {
+          skipped += 1;
+          this.log('voice not imported', name, error?.message);
+        } finally {
+          fs.rmSync(source, { force: true });
+        }
+      }
+      fs.rmSync(manifestPath, { force: true });
+    }
+    // Clips that no manifest named.
+    for (const name of fs.readdirSync(this.importRoot)) {
+      if (name.endsWith('.wav')) fs.rmSync(path.join(this.importRoot, name), { force: true });
+    }
+    if (imported > 0 || skipped > 0) this.log('voices imported', `${imported} added, ${skipped} skipped`);
+    if (imported > 0) this.notifyChanged();
+    return { imported, skipped };
   }
 
   settings() {

@@ -170,6 +170,10 @@ class RealtimeClient {
   /// Something TTS wants this person to know.
   final void Function(String message)? onTtsNotice;
 
+  /// A voice moderator acted on this account: `action` is `disconnect`,
+  /// `mute` or `deafen`, with a `message` to show.
+  final void Function(Map<String, dynamic> event)? onVoiceModeration;
+
   /// The channel categories and app placement, sent with every channel list.
   /// Null when the server is too old to have categories. Called just before
   /// [onHello] and [onServerUpdated].
@@ -217,6 +221,7 @@ class RealtimeClient {
     this.onTtsStop,
     this.onTtsChanged,
     this.onTtsNotice,
+    this.onVoiceModeration,
     this.onChannelLayout,
     this.onMessagesCleared,
     this.onSessionEnded,
@@ -471,6 +476,15 @@ class RealtimeClient {
       if (_disposed) return;
       final ended = parseSessionEnded(payload);
       onSessionEnded?.call(ended.reason, ended.message);
+    });
+
+    socket.on('voice:moderation', (payload) {
+      if (_disposed) return;
+      try {
+        onVoiceModeration?.call(_asMap(payload));
+      } catch (error) {
+        onError('Failed to parse voice moderation: $error');
+      }
     });
 
     socket.on('calendar:changed', (_) {
