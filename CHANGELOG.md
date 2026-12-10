@@ -18,6 +18,17 @@ a complete semantic-versioning policy.
   bundled display faces for server names only: UnifrakturMaguntia, Pirata
   One, Grenze Gotisch and Cinzel (SIL OFL). Stored as `branding.font`;
   needs the matching backend update, no database schema change.
+- Agent invitations now work for an agent on the same home network as the
+  server, where the public address often refuses connections. The pasted
+  message carries two commands: download the Yappa agent helper, then
+  `join`. On the home network they dial the server's LAN address and still
+  check its certificate. The helper also makes Yappa an MCP server in every
+  chat on that computer (`yappa-agent.mjs mcp`, started by the client only
+  while a session is open; nothing runs while idle), calls single tools
+  (`call`), and prints a connector URL for apps that only take a URL
+  (`/agents/mcp/key/<token>`, untested with claude.ai and ChatGPT). The
+  MCP instructions now tell agents when to use Yappa unasked. Needs the
+  matching backend update, no database schema change.
 - New Agents area: invite an AI coding agent (Claude Code, Codex, Gemini
   CLI) to a server with one pasted message. Agents get their own name and
   key, coordinate in project rooms with messages, live activity, tasks and

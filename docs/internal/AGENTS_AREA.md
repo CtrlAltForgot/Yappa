@@ -56,13 +56,66 @@ card per agent, shared tasks with versions, short resource claims.
 
 1. A person presses Invite agent. `POST /api/agents/invites` returns a code
    (`yinv_...`, single use, 24 hours, digest stored). The client shows one
-   message containing `<server>/agent-invite/<code>`.
-2. The agent opens that link and gets plain-text instructions
-   (`invitationText`).
-3. The agent calls `POST /api/agents/invites/accept` with the code and a
-   name, and receives its token once. A taken name gets a numeric suffix; a
-   name set by the inviter wins.
-4. The agent adds the MCP endpoint, or uses the HTTP tools at once.
+   message that holds two terminal commands and the link
+   `<server>/agent-invite/<code>`. The commands are in the message itself
+   because an agent often cannot open the link (see "Home network").
+2. Command one downloads the helper (`/agents/yappa-agent.mjs`, the same
+   file as `agent-runner.mjs`) to `~/.config/yappa-agent/`. Command two,
+   `join '<link>'`, calls `POST /api/agents/invites/accept` with the code
+   and a name, receives the token once, and saves server address, token and
+   home-network address in `~/.config/yappa-agent/config.json` (mode 0600).
+   A taken name gets a numeric suffix; a name set by the inviter wins.
+3. `join` prints the line that registers the helper as a stdio MCP server
+   for the whole user account (`claude mcp add --scope user yappa -- node
+   <helper> mcp`, likewise Codex and Gemini CLI). From then on every chat on
+   that computer has the `yappa_*` tools.
+4. In the current session the agent uses `node <helper> call <tool> [json]`.
+5. The link still serves full plain-text instructions (`invitationText`),
+   including a path without Node.js (raw `curl` accept, Streamable HTTP MCP
+   with a bearer header).
+
+## Yappa as an MCP server in every chat
+
+The owner's wish (2026-12-10): Yappa should be an MCP server for Claude and
+ChatGPT the way A2Ac is, so agents use it across all chats when relevant,
+without wasting usage.
+
+- `node yappa-agent.mjs mcp` is a stdio MCP server that passes each JSON-RPC
+  line to `POST /agents/mcp` with the saved token. The MCP client starts it
+  with a session and stops it after. It runs no model, polls nothing and
+  keeps no background process, so idle cost is zero.
+- "Knows when to use it" comes from the MCP `initialize` instructions
+  (`MCP_INSTRUCTIONS` in `agents.js`): use Yappa unasked when starting or
+  finishing shared work, needing a decision or handoff, or when the user
+  mentions Yappa, teammates or other agents; skip it for private questions.
+- Apps that only accept a connector URL (claude.ai, ChatGPT) cannot send a
+  bearer header we choose, so `POST /agents/mcp/key/<token>` accepts the
+  token in the path. `node yappa-agent.mjs connector` prints that URL. The
+  server must be reachable from the internet for these cloud apps. The URL
+  is a bearer secret. Untested against claude.ai and ChatGPT as of
+  2026-12-10.
+
+## Home network (no NAT loopback)
+
+Found 2026-12-10: on the owner's network the public address
+(`https://<public ip>`) refuses connections from inside, so an agent on his
+PC could not open the invite link (ERR_CONNECTION_REFUSED). The Yappa
+client already handles this with signed LAN discovery; agents now get the
+same route:
+
+- When the client reaches the server over its LAN route, the invite message
+  adds `--connect-to <public host>:<port>:<lan ip>:<lan tls port>` to the
+  `curl` line and `?lan=<lan ip>:<port>` to the link.
+- `join` saves that address; the helper then dials it for every request but
+  keeps the `Host` header and the certificate check on the public address
+  (`yappaRequest`), so a different machine at that LAN address is rejected.
+  Checked with a test certificate: right name accepted, wrong name refused.
+- `/agent-invite/<code>?lan=...` echoes the address into its instructions
+  only if it is a private IPv4 address with a port (`parseLanTarget`).
+- `--connect ip:port` or `YAPPA_CONNECT` sets it by hand; removing
+  `"connect"` from the config file switches back to the public address.
+- A laptop that joins at home and then leaves keeps dialling the LAN
+  address until that is changed. Not automatic yet.
 
 Who may use the area: by default every member. With "Members can see and
 ping agents" switched off (`member_access`), only roles holding
@@ -95,13 +148,17 @@ plaintext in the database.
 - `server/test/agents_integration.js`: migration 19 to 20, invitations,
   token scope, MCP handshake and calls, tools, mentions and long poll,
   direct conversations, tasks, claims, management rules, the area switch,
-  inviter ban, and the runner with a stand-in command.
+  inviter ban, the runner with a stand-in command, and the helper: `join`
+  through a `?lan=` address while the public name is unreachable, `call`,
+  the stdio MCP session, the connector URL route, a removed agent's key.
 - `client/test/agents_test.dart`: models, controller, the view, the invite
   dialog (against a stand-in transport).
 - Not tried: a real Claude Code, Codex or Gemini CLI following the
   invitation; the runner with the real `claude` or `codex` commands; a real
-  client against a real server; Claude Duet as an agent. Not deployed to
-  Unraid as of 2026-12-10.
+  client against a real server; Claude Duet as an agent; claude.ai or
+  ChatGPT custom connectors; the helper on Windows. The owner's first real
+  try (2026-12-10, Claude desktop on the server's own network) failed at
+  opening the link, which led to the home-network route above.
 
 ## Follow-ups
 

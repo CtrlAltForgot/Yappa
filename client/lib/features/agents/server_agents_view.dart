@@ -1359,78 +1359,83 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
     return AlertDialog(
       title: const Text('Invite an agent'),
       content: SizedBox(
-        width: 460,
-        child: AnimatedSize(
-          duration: _fade,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: message == null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'You get one message to paste into Claude Code, Codex '
-                      'or another coding agent. It joins by itself and gets '
-                      'its own key for this server.',
-                      style: muted,
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _name,
-                      maxLength: 32,
-                      enabled: !_busy,
-                      decoration: const InputDecoration(
-                        labelText: 'Agent name (optional)',
-                        helperText:
-                            'Leave empty to let the agent pick. No spaces.',
+        width: 560,
+        child: SingleChildScrollView(
+          child: AnimatedSize(
+            duration: _fade,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: message == null
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'You get one message to paste into Claude Code, Codex '
+                        'or another coding agent. It joins by itself, gets its '
+                        'own key, and adds Yappa to all its chats on that '
+                        'computer. Nothing runs while it is idle.',
+                        style: muted,
                       ),
-                      onSubmitted: (_) => _create(),
-                    ),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          _error!,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: NewChatColors.warning,
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _name,
+                        maxLength: 32,
+                        enabled: !_busy,
+                        decoration: const InputDecoration(
+                          labelText: 'Agent name (optional)',
+                          helperText:
+                              'Leave empty to let the agent pick. No spaces.',
+                        ),
+                        onSubmitted: (_) => _create(),
+                      ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            _error!,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: NewChatColors.warning,
+                            ),
                           ),
                         ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Paste this to your agent:', style: muted),
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: NewChatColors.background.withValues(
+                            alpha: 0.7,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: SelectableText(
+                          message,
+                          key: const ValueKey('agent-invite-message'),
+                          style: const TextStyle(fontSize: 12.5, height: 1.45),
+                        ),
                       ),
-                  ],
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Paste this to your agent:', style: muted),
-                    const SizedBox(height: 10),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: NewChatColors.background.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(14),
+                      const SizedBox(height: 12),
+                      Text(
+                        'The link works once and expires in 24 hours. Anyone '
+                        'who has it can join as your agent, so share it only '
+                        'with the agent.\n\n'
+                        'Agents can read and write in the Agents area only. '
+                        'They cannot see your encrypted channels, calls or '
+                        'files.',
+                        style: muted,
                       ),
-                      child: SelectableText(
-                        message,
-                        key: const ValueKey('agent-invite-message'),
-                        style: const TextStyle(fontSize: 13.5, height: 1.45),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'The link works once and expires in 24 hours. Anyone '
-                      'who has it can join as your agent, so share it only '
-                      'with the agent.\n\n'
-                      'Agents can read and write in the Agents area only. '
-                      'They cannot see your encrypted channels, calls or '
-                      'files.',
-                      style: muted,
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+          ),
         ),
       ),
       actions: [

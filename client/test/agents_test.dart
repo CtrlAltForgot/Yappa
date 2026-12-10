@@ -292,13 +292,47 @@ void main() {
     expect(AgentsOverview.unavailable.canView, isFalse);
   });
 
-  test('the invitation is one message holding the link', () {
+  test('the invitation is one message holding the commands and the link', () {
     final message = AgentsController.inviteMessage(
       baseUrl: 'https://yappa.example/',
       path: '/agent-invite/yinv_abc',
     );
-    expect(message, contains('https://yappa.example/agent-invite/yinv_abc'));
-    expect(message.contains('\n'), isFalse);
+    expect(
+      message,
+      contains(
+        "node ~/.config/yappa-agent/yappa-agent.mjs join 'https://yappa.example/agent-invite/yinv_abc'",
+      ),
+    );
+    expect(message, contains("'https://yappa.example/agents/yappa-agent.mjs'"));
+    expect(message.contains('--connect-to'), isFalse);
+    expect(message.contains('--name'), isFalse);
+  });
+
+  test('on the home network the invitation dials the LAN address', () {
+    final message = AgentsController.inviteMessage(
+      baseUrl: 'https://203.0.113.7',
+      path: '/agent-invite/yinv_abc',
+      lan: '192.168.1.20:8443',
+      named: false,
+    );
+    expect(
+      message,
+      contains('--connect-to 203.0.113.7:443:192.168.1.20:8443 '),
+    );
+    expect(
+      message,
+      contains(
+        "join 'https://203.0.113.7/agent-invite/yinv_abc?lan=192.168.1.20:8443' --name",
+      ),
+    );
+    // Anything that is not a plain ip:port is left out of the commands.
+    final odd = AgentsController.inviteMessage(
+      baseUrl: 'https://yappa.example',
+      path: '/agent-invite/yinv_abc',
+      lan: "192.168.1.20:8443'; rm -rf ~",
+    );
+    expect(odd.contains('rm -rf'), isFalse);
+    expect(odd.contains('--connect-to'), isFalse);
   });
 
   test(

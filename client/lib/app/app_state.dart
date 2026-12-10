@@ -5033,12 +5033,31 @@ class AppState extends ChangeNotifier {
       emitListen: realtime.setDjListening,
     );
     tts.attach(serverId: serverId, baseUrl: server.address, token: token);
-    agents.attach(serverId: serverId, baseUrl: server.address, token: token);
+    agents.attach(
+      serverId: serverId,
+      baseUrl: server.address,
+      token: token,
+      lanTarget: () => _agentsLanTarget(serverId),
+    );
     realtime.connect(
       server: server,
       token: token,
       useLanRoute: _api.hasLanRoute(server.address),
     );
+  }
+
+  /// "ip:port" when this client reaches [serverId] over the home network.
+  String? _agentsLanTarget(String serverId) {
+    for (final server in servers) {
+      if (server.id != serverId) continue;
+      final host = server.lanAddress.trim();
+      final port = server.lanTlsPort;
+      if (host.isEmpty || port == null || !_api.hasLanRoute(server.address)) {
+        return null;
+      }
+      return '$host:$port';
+    }
+    return null;
   }
 
   void _disconnectRealtime() {
