@@ -27,7 +27,7 @@ import '../settings/yappa_settings_dialog.dart';
 import '../settings/user_settings_dialog.dart';
 import '../../data/video_preferences.dart';
 import '../../data/voice_transport_service.dart';
-import '../voice/screen_share_picker_dialog.dart';
+import '../voice/screen_share_go_live_dialog.dart';
 import '../voice/voice_member_menu.dart';
 
 class ShellScreen extends StatefulWidget {
@@ -265,22 +265,30 @@ class _ShellScreenState extends State<ShellScreen> {
         return;
       }
 
-      String? preferredSourceId;
-      if (_useInAppScreenSharePicker) {
-        final supportsWindowSelection =
-            defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.macOS;
-        final selectedSource = await showYappaScreenSharePickerDialog(
-          context: context,
-          types: supportsWindowSelection
-              ? const <SourceType>[SourceType.Screen, SourceType.Window]
-              : const <SourceType>[SourceType.Screen],
-        );
-        if (selectedSource == null) {
-          return;
-        }
-        preferredSourceId = selectedSource.id;
+      // Refuse before asking anything when sharing is switched off here.
+      final blockMessage = YappaVideoPreferences.linuxScreenShareBlockMessage();
+      if (blockMessage != null) {
+        throw Exception(blockMessage);
       }
+
+      final supportsWindowSelection =
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS;
+      final choice = await showScreenShareGoLiveDialog(
+        context: context,
+        // On Wayland the desktop's own chooser picks the source afterwards.
+        sourceTypes: !_useInAppScreenSharePicker
+            ? null
+            : supportsWindowSelection
+            ? const <SourceType>[SourceType.Screen, SourceType.Window]
+            : const <SourceType>[SourceType.Screen],
+        ceiling: widget.appState.currentVoiceDeckSettings.screenShareMaxQuality,
+        deckName: widget.appState.currentVoiceDeckName,
+      );
+      if (choice == null) {
+        return;
+      }
+      final preferredSourceId = choice.sourceId;
 
       await widget.appState.setSelectedScreenShareEnabled(
         true,

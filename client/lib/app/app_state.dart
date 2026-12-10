@@ -5158,6 +5158,24 @@ class AppState extends ChangeNotifier {
     _voiceDeckStatesByServerId[serverId] = states;
   }
 
+  ChatChannel? get _currentVoiceDeck {
+    final channelId = currentVoiceChannelIdForSelectedServer;
+    if (channelId == null) return null;
+    for (final channel in _channels) {
+      if (channel.serverId == selectedServerId && channel.id == channelId) {
+        return channel;
+      }
+    }
+    return null;
+  }
+
+  /// Quality settings of the voice deck this member is in, or the defaults.
+  VoiceChannelSettings get currentVoiceDeckSettings =>
+      _currentVoiceDeck?.voiceSettings ?? VoiceChannelSettings.defaults;
+
+  /// Name of the voice deck this member is in.
+  String? get currentVoiceDeckName => _currentVoiceDeck?.name;
+
   VoiceChannelSettings _voiceSettingsForChannel(
     String serverId,
     String channelId,
