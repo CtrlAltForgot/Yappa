@@ -165,12 +165,17 @@ class _AmbientBackgroundState extends State<AmbientBackground>
 
 /// How often the moving background redraws, and when it backs off.
 abstract final class AmbientPace {
-  /// Redraws a second at full pace. The drift is slow and the glow has no
-  /// edges, so this looks continuous on any display.
-  static const int full = 20;
+  /// Redraws a second at full pace. Every redraw puts the whole window
+  /// together again, so this is the main cost of the moving glow and is kept
+  /// as low as still looks continuous. The glow is faint and has no edges:
+  /// at its fastest and steepest a pixel changes by about ten of its 256
+  /// brightness steps a second, so ten redraws a second already move it one
+  /// step at a time and more would draw the same picture twice.
+  static const int full = 10;
 
-  /// Frames looked at together before deciding anything.
-  static const int windowFrames = 60;
+  /// Frames looked at together before deciding anything (three seconds at
+  /// full pace).
+  static const int windowFrames = 30;
 
   /// A typical frame slower than this means drawing the window is real work
   /// on this computer (no graphics card, or a very busy one).
@@ -187,7 +192,7 @@ abstract final class AmbientPace {
     return sorted[sorted.length ~/ 2] > slowFrameMicros;
   }
 
-  /// The next slower pace after [pace]: 20, 10, 5, then 0 (stopped).
+  /// The next slower pace after [pace]: 10, 5, then 0 (stopped).
   static int stepDown(int pace) => pace > 5 ? pace ~/ 2 : 0;
 }
 

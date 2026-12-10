@@ -33,8 +33,8 @@ void main() {
       AmbientPace.isSlow([...List.filled(50, 2000), ...List.filled(10, 90000)]),
       isFalse,
     );
-    expect(AmbientPace.stepDown(AmbientPace.full), 10);
-    expect(AmbientPace.stepDown(10), 5);
+    expect(AmbientPace.full, 10);
+    expect(AmbientPace.stepDown(AmbientPace.full), 5);
     expect(AmbientPace.stepDown(5), 0);
     expect(AmbientPace.stepDown(0), 0);
   });

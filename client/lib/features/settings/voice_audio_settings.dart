@@ -65,6 +65,9 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
   void initState() {
     super.initState();
     widget.appState.addListener(_onAppState);
+    // The level meter on this page is the one place that follows every
+    // microphone reading.
+    widget.appState.micInputMeter.addListener(_onAppState);
     _initAudioTab();
     _checkNoiseSuppression();
   }
@@ -76,6 +79,7 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
   @override
   void dispose() {
     widget.appState.removeListener(_onAppState);
+    widget.appState.micInputMeter.removeListener(_onAppState);
     super.dispose();
   }
 

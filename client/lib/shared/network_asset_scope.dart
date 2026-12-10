@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../data/api_client.dart' show ApiException;
+import 'window_activity.dart';
 
 /// Tells pictures that failed to download that it is worth trying again.
 ///
@@ -172,16 +173,20 @@ class _RoutedNetworkImageState extends State<RoutedNetworkImage> {
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasData) {
-          return Image.memory(
-            snapshot.data!,
-            width: widget.width,
-            height: widget.height,
-            fit: widget.fit,
-            cacheWidth: widget.cacheWidth,
-            cacheHeight: widget.cacheHeight,
-            filterQuality: widget.filterQuality,
-            gaplessPlayback: widget.gaplessPlayback,
-            errorBuilder: widget.errorBuilder,
+          // An animated picture holds still while the window is not in
+          // front, so it costs nothing behind a game.
+          return PlaysOnlyInFront(
+            child: Image.memory(
+              snapshot.data!,
+              width: widget.width,
+              height: widget.height,
+              fit: widget.fit,
+              cacheWidth: widget.cacheWidth,
+              cacheHeight: widget.cacheHeight,
+              filterQuality: widget.filterQuality,
+              gaplessPlayback: widget.gaplessPlayback,
+              errorBuilder: widget.errorBuilder,
+            ),
           );
         }
         if (snapshot.hasError) {

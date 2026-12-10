@@ -287,6 +287,7 @@ class AppState extends ChangeNotifier {
        _selectedServerId = selectedServerId,
        _selectedChannelId = selectedChannelId {
     _micInput.addListener(_handleMicInputChanged);
+    _micInput.meter.addListener(_syncVoiceActivityFromMic);
     _voiceTransport.addListener(_handleVoiceTransportChanged);
     _voiceTransport.onLocalIceCandidate = _handleLocalVoiceIceCandidate;
     _mediaE2ee = MediaE2eeCoordinator(
@@ -472,6 +473,13 @@ class AppState extends ChangeNotifier {
   MicInputSnapshot get micInputSnapshot => _micInput.snapshot;
   bool get micPermissionGranted => _micInput.hasPermission;
   bool get micCaptureActive => _micInput.isCapturing;
+
+  /// Fires for every microphone reading, many times a second while the
+  /// microphone is on. [micInputLevel], [micInputPeak] and
+  /// [micInputThreshold] change without this app state notifying, so that a
+  /// call does not rebuild the whole window for each reading; a level meter
+  /// listens here instead.
+  Listenable get micInputMeter => _micInput.meter;
   double get micInputLevel => _micInput.level;
   double get micInputPeak => _micInput.peak;
   double get micInputThreshold => _micInput.threshold;
@@ -3529,6 +3537,7 @@ class AppState extends ChangeNotifier {
     _voiceActivityReleaseTimer?.cancel();
     _disconnectRealtime();
     _micInput.removeListener(_handleMicInputChanged);
+    _micInput.meter.removeListener(_syncVoiceActivityFromMic);
     _voiceTransport.removeListener(_handleVoiceTransportChanged);
     _micInput.dispose();
     _voiceTransport.dispose();
