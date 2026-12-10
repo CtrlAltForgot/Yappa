@@ -53,7 +53,7 @@ class TtsComposerButton extends StatelessWidget {
           tooltip = 'Join this voice channel to have your messages read aloud';
         }
         return Padding(
-          padding: const EdgeInsets.only(right: 12),
+          padding: const EdgeInsets.only(right: 4),
           child: Tooltip(
             message: tooltip,
             child: InkWell(
@@ -64,20 +64,16 @@ class TtsComposerButton extends StatelessWidget {
                 unawaited(showTtsOptionsDialog(context, tts));
               },
               child: Container(
-                width: 40,
-                height: 40,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
                   color: speaking
                       ? NewChatColors.accentGlow.withValues(alpha: 0.18)
                       : Colors.transparent,
-                  border: Border.all(
-                    color: notice != null
-                        ? NewChatColors.warning
-                        : speaking
-                        ? NewChatColors.accentGlow
-                        : NewChatColors.outline,
-                  ),
+                  border: notice != null
+                      ? Border.all(color: NewChatColors.warning)
+                      : null,
                 ),
                 child: Icon(
                   info.speak && !info.muted && !enhancedEncryption
