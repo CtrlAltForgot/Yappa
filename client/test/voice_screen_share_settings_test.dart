@@ -14,6 +14,11 @@ import 'package:yappa/features/settings/yappa_settings_dialog.dart';
 import 'package:yappa/features/voice/screen_share_go_live_dialog.dart';
 
 class _FakeAppState extends Fake implements AppState {
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+
   double level = 0.34;
   double threshold = 0.18;
 
@@ -256,6 +261,67 @@ void main() {
       }
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('the mic meter glides to a new level and then rests', (
+    tester,
+  ) async {
+    Widget meter(double level) => _app(
+      Center(
+        child: SizedBox(
+          width: 400,
+          child: MicLevelMeter(level: level, peak: 0, threshold: 0.2),
+        ),
+      ),
+    );
+    await tester.pumpWidget(meter(0));
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await tester.pumpWidget(meter(0.8));
+    // Still moving a frame later: it does not jump.
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    // And it comes to rest instead of animating forever.
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('a slider shows the dragged value at once, in 1% steps', (
+    tester,
+  ) async {
+    await useDesktopWindow(tester);
+    await YappaAudioPreferences.setDuckForVoice(true);
+    await tester.pumpWidget(audioPage());
+    await tester.pumpAndSettle();
+    final slider = find.byKey(const ValueKey('duck-level'));
+    await tester.scrollUntilVisible(
+      slider,
+      120,
+      scrollable: find
+          .descendant(
+            of: find.byType(VoiceAudioSettingsPage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(slider);
+    // 37% of the way along a 5%..90% slider is about 36%, not a 5% step.
+    await tester.tapAt(Offset(rect.left + rect.width * 0.37, rect.center.dy));
+    await tester.pumpAndSettle();
+    final percent = (YappaAudioPreferences.duckLevel * 100).round();
+    expect(percent % 5, isNot(0));
+    expect(find.text('$percent%'), findsOneWidget);
+  });
+
+  test('microphone volume stays between 50% and 150%', () async {
+    await YappaAudioPreferences.setInputGain(3.0);
+    expect(YappaAudioPreferences.inputGain, 1.5);
+    await YappaAudioPreferences.setInputGain(0.1);
+    expect(YappaAudioPreferences.inputGain, 0.5);
+    await YappaAudioPreferences.setInputGain(1.0);
   });
 
   group('Screen share settings page', () {

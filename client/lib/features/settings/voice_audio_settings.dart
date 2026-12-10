@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -61,8 +64,19 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
   @override
   void initState() {
     super.initState();
+    widget.appState.addListener(_onAppState);
     _initAudioTab();
     _checkNoiseSuppression();
+  }
+
+  void _onAppState() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_onAppState);
+    super.dispose();
   }
 
   /// Loads the ML suppressor if the saved mode wants it, so the description
@@ -136,6 +150,20 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
     return devices.any((device) => device.deviceId == preferredId)
         ? preferredId
         : null;
+  }
+
+  /// For a control that is being dragged: save without redrawing the rest
+  /// of the app on every step. [_dragEnded] does that once at the end.
+  void _live(Future<void> Function() action) {
+    action().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _dragEnded() {
+    if (!mounted) return;
+    setState(() {});
+    widget.onChanged();
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -380,15 +408,15 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
               _SliderSetting(
                 sliderKey: const ValueKey('mic-volume'),
                 label: 'Microphone volume',
-                valueText:
-                    '${(YappaAudioPreferences.inputGain * 100).round()}%',
+                valueText: (value) => '${(value * 100).round()}%',
                 value: YappaAudioPreferences.inputGain,
-                min: 0.5,
-                max: 3.0,
-                onChanged: (value) => _run(() async {
+                min: YappaAudioPreferences.inputGainMin,
+                max: YappaAudioPreferences.inputGainMax,
+                onChanged: (value) => _live(() async {
                   await YappaAudioPreferences.setInputGain(value);
                   await YappaNoiseSuppressionController.applyInputGain();
                 }),
+                onChangeEnd: _dragEnded,
               ),
             ],
           ),
@@ -493,9 +521,10 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                     : YappaAudioPreferences.manualSensitivity,
                 onThresholdChanged: automatic
                     ? null
-                    : (value) => _run(() async {
-                        await YappaAudioPreferences.setManualSensitivity(value);
-                      }),
+                    : (value) => _live(
+                        () => YappaAudioPreferences.setManualSensitivity(value),
+                      ),
+                onThresholdChangeEnd: _dragEnded,
               ),
               if (micError.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -664,14 +693,16 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                   sliderKey: const ValueKey('duck-level'),
                   label: 'Music volume while turned down',
                   hint: 'Used for voices and for text to speech.',
-                  valueText:
-                      '${(YappaAudioPreferences.duckLevel * 100).round()}%',
+                  valueText: (value) => '${(value * 100).round()}%',
                   value: YappaAudioPreferences.duckLevel,
                   min: YappaAudioPreferences.duckLevelMin,
                   max: YappaAudioPreferences.duckLevelMax,
-                  onChanged: (value) => _run(() async {
-                    await YappaAudioPreferences.setDuckLevel(value);
-                  }),
+                  onChanged: (value) => _live(
+                    () => YappaAudioPreferences.setDuckLevel(
+                      (value * 100).round() / 100,
+                    ),
+                  ),
+                  onChangeEnd: _dragEnded,
                 ),
               ],
             ],
@@ -938,16 +969,19 @@ class _RowDivider extends StatelessWidget {
   );
 }
 
-/// A slider with its name and current value on the line above it.
-class _SliderSetting extends StatelessWidget {
+/// A slider with its name and current value on the line above it. While
+/// it is dragged it shows the dragged value at once, without waiting for
+/// the setting to be saved.
+class _SliderSetting extends StatefulWidget {
   final Key sliderKey;
   final String label;
   final String? hint;
-  final String valueText;
+  final String Function(double value) valueText;
   final double value;
   final double min;
   final double max;
   final ValueChanged<double> onChanged;
+  final VoidCallback onChangeEnd;
 
   const _SliderSetting({
     required this.sliderKey,
@@ -958,10 +992,21 @@ class _SliderSetting extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
+    required this.onChangeEnd,
   });
 
   @override
+  State<_SliderSetting> createState() => _SliderSettingState();
+}
+
+class _SliderSettingState extends State<_SliderSetting> {
+  double? _dragValue;
+
+  @override
   Widget build(BuildContext context) {
+    final value = (_dragValue ?? widget.value)
+        .clamp(widget.min, widget.max)
+        .toDouble();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -969,7 +1014,7 @@ class _SliderSetting extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                label,
+                widget.label,
                 style: const TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 14,
@@ -977,7 +1022,7 @@ class _SliderSetting extends StatelessWidget {
               ),
             ),
             Text(
-              valueText,
+              widget.valueText(value),
               style: TextStyle(
                 color: NewChatColors.textMuted,
                 fontWeight: FontWeight.w700,
@@ -986,27 +1031,36 @@ class _SliderSetting extends StatelessWidget {
             ),
           ],
         ),
-        if (hint != null) ...[
+        if (widget.hint != null) ...[
           const SizedBox(height: 3),
-          Text(hint!, style: _detailStyle),
+          Text(widget.hint!, style: _detailStyle),
         ],
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 6,
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-            activeTrackColor: NewChatColors.accentGlow,
-            inactiveTrackColor: NewChatColors.panelAlt,
-            thumbColor: Colors.white,
-            // Line the track up with the text above it.
-            padding: const EdgeInsets.symmetric(vertical: 8),
-          ),
-          child: Slider(
-            key: sliderKey,
-            value: value.clamp(min, max).toDouble(),
-            min: min,
-            max: max,
-            onChanged: onChanged,
+        RepaintBoundary(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 6,
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+              activeTrackColor: NewChatColors.accentGlow,
+              inactiveTrackColor: NewChatColors.panelAlt,
+              thumbColor: Colors.white,
+              // Line the track up with the text above it.
+              padding: const EdgeInsets.symmetric(vertical: 8),
+            ),
+            child: Slider(
+              key: widget.sliderKey,
+              value: value,
+              min: widget.min,
+              max: widget.max,
+              onChanged: (next) {
+                setState(() => _dragValue = next);
+                widget.onChanged(next);
+              },
+              onChangeEnd: (_) {
+                setState(() => _dragValue = null);
+                widget.onChangeEnd();
+              },
+            ),
           ),
         ),
       ],
@@ -1103,14 +1157,22 @@ class SettingsStatusPill extends StatelessWidget {
 /// The live microphone level. Quiet sound below the [threshold] is drawn
 /// dim because it is not sent; sound above it is green. With
 /// [onThresholdChanged] the threshold is a handle that can be dragged.
-class MicLevelMeter extends StatelessWidget {
+///
+/// The microphone reports its level only about 25 times a second, so the
+/// bar glides between reports on every frame instead of jumping, and the
+/// handle follows the pointer at once.
+class MicLevelMeter extends StatefulWidget {
   static const double maxThreshold = 0.95;
   static const double _handle = 20;
 
   final double level;
+
+  /// Kept for callers; the meter holds and releases its own peak mark so
+  /// that it falls smoothly.
   final double peak;
   final double threshold;
   final ValueChanged<double>? onThresholdChanged;
+  final VoidCallback? onThresholdChangeEnd;
 
   const MicLevelMeter({
     super.key,
@@ -1118,38 +1180,127 @@ class MicLevelMeter extends StatelessWidget {
     required this.peak,
     required this.threshold,
     this.onThresholdChanged,
+    this.onThresholdChangeEnd,
   });
 
   @override
+  State<MicLevelMeter> createState() => _MicLevelMeterState();
+}
+
+class _MicLevelMeterState extends State<MicLevelMeter>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker = createTicker(_tick);
+  final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
+  Duration _lastTick = Duration.zero;
+  double _level = 0;
+  double _peak = 0;
+  double? _dragThreshold;
+  bool _dragDone = false;
+
+  double get _target => widget.level.clamp(0.0, 1.0).toDouble();
+
+  @override
+  void initState() {
+    super.initState();
+    _level = _target;
+    _peak = _level;
+  }
+
+  @override
+  void didUpdateWidget(MicLevelMeter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final dragged = _dragThreshold;
+    if (dragged != null &&
+        (widget.onThresholdChanged == null ||
+            (_dragDone && (widget.threshold - dragged).abs() < 0.005))) {
+      _dragThreshold = null;
+      _dragDone = false;
+      _repaint.value++;
+    }
+    if (!_ticker.isActive && !_settled) {
+      _lastTick = Duration.zero;
+      _ticker.start();
+    }
+    if (oldWidget.threshold != widget.threshold ||
+        (oldWidget.onThresholdChanged == null) !=
+            (widget.onThresholdChanged == null)) {
+      _repaint.value++;
+    }
+  }
+
+  bool get _settled =>
+      (_level - _target).abs() < 0.002 && _peak - _level < 0.002;
+
+  void _tick(Duration elapsed) {
+    final dt = _lastTick == Duration.zero
+        ? 1 / 60
+        : ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    _lastTick = elapsed;
+    final target = _target;
+    // Quick to rise, a little slower to fall, like a real level meter.
+    final tau = target > _level ? 0.035 : 0.11;
+    _level += (target - _level) * (1 - math.exp(-dt / tau));
+    _peak = math.max(_level, _peak - 0.45 * dt);
+    if (_settled) {
+      _level = target;
+      _peak = math.max(_peak, _level);
+      _ticker.stop();
+    }
+    _repaint.value++;
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _repaint.dispose();
+    super.dispose();
+  }
+
+  void _setFrom(Offset local, double usable) {
+    final next = ((local.dx - MicLevelMeter._handle / 2) / usable)
+        .clamp(0.0, MicLevelMeter.maxThreshold)
+        .toDouble();
+    _dragThreshold = next;
+    _dragDone = false;
+    _repaint.value++;
+    widget.onThresholdChanged?.call(next);
+  }
+
+  void _endDrag() {
+    // The dragged value stays on show until the saved one catches up
+    // (see didUpdateWidget), so the handle never jumps back.
+    _dragDone = true;
+    widget.onThresholdChangeEnd?.call();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final adjustable = onThresholdChanged != null;
+    final adjustable = widget.onThresholdChanged != null;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final usable = width - _handle;
+        final usable = width - MicLevelMeter._handle;
 
-        void setFrom(Offset local) {
-          final next = ((local.dx - _handle / 2) / usable).clamp(
-            0.0,
-            maxThreshold,
-          );
-          onThresholdChanged?.call(next.toDouble());
-        }
-
-        final meter = SizedBox(
-          height: 30,
-          width: width,
-          child: CustomPaint(
-            painter: _MicLevelPainter(
-              level: level.clamp(0.0, 1.0).toDouble(),
-              peak: peak.clamp(0.0, 1.0).toDouble(),
-              threshold: threshold.clamp(0.0, maxThreshold).toDouble(),
-              adjustable: adjustable,
-              track: NewChatColors.panelAlt,
-              outline: NewChatColors.outline,
-              quiet: NewChatColors.warning,
-              loud: NewChatColors.success,
-              inset: _handle / 2,
+        final meter = RepaintBoundary(
+          child: SizedBox(
+            height: 30,
+            width: width,
+            child: CustomPaint(
+              painter: _MicLevelPainter(
+                repaint: _repaint,
+                level: () => _level,
+                peak: () => _peak,
+                threshold: () =>
+                    ((adjustable ? _dragThreshold : null) ?? widget.threshold)
+                        .clamp(0.0, MicLevelMeter.maxThreshold)
+                        .toDouble(),
+                adjustable: adjustable,
+                track: NewChatColors.panelAlt,
+                outline: NewChatColors.outline,
+                quiet: NewChatColors.warning,
+                loud: NewChatColors.success,
+                inset: MicLevelMeter._handle / 2,
+              ),
             ),
           ),
         );
@@ -1157,16 +1308,20 @@ class MicLevelMeter extends StatelessWidget {
         return Semantics(
           slider: true,
           label: 'Microphone sensitivity',
-          value: '${(threshold * 100).round()}%',
+          value: '${(widget.threshold * 100).round()}%',
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeLeftRight,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTapDown: (details) => setFrom(details.localPosition),
+              dragStartBehavior: DragStartBehavior.down,
+              onTapDown: (details) => _setFrom(details.localPosition, usable),
+              onTapUp: (_) => _endDrag(),
               onHorizontalDragStart: (details) =>
-                  setFrom(details.localPosition),
+                  _setFrom(details.localPosition, usable),
               onHorizontalDragUpdate: (details) =>
-                  setFrom(details.localPosition),
+                  _setFrom(details.localPosition, usable),
+              onHorizontalDragEnd: (_) => _endDrag(),
+              onHorizontalDragCancel: _endDrag,
               child: meter,
             ),
           ),
@@ -1177,9 +1332,9 @@ class MicLevelMeter extends StatelessWidget {
 }
 
 class _MicLevelPainter extends CustomPainter {
-  final double level;
-  final double peak;
-  final double threshold;
+  final double Function() level;
+  final double Function() peak;
+  final double Function() threshold;
   final bool adjustable;
   final Color track;
   final Color outline;
@@ -1187,7 +1342,8 @@ class _MicLevelPainter extends CustomPainter {
   final Color loud;
   final double inset;
 
-  const _MicLevelPainter({
+  _MicLevelPainter({
+    required Listenable repaint,
     required this.level,
     required this.peak,
     required this.threshold,
@@ -1197,10 +1353,13 @@ class _MicLevelPainter extends CustomPainter {
     required this.quiet,
     required this.loud,
     required this.inset,
-  });
+  }) : super(repaint: repaint);
 
   @override
   void paint(Canvas canvas, Size size) {
+    final level = this.level();
+    final peak = this.peak();
+    final threshold = this.threshold();
     const barHeight = 12.0;
     final left = inset;
     final usable = size.width - inset * 2;
@@ -1271,9 +1430,6 @@ class _MicLevelPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MicLevelPainter old) =>
-      old.level != level ||
-      old.peak != peak ||
-      old.threshold != threshold ||
       old.adjustable != adjustable ||
       old.track != track ||
       old.loud != loud ||
