@@ -93,6 +93,8 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ, TTS).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- The Microphone volume slider in App Settings now really makes you louder
+  or quieter for everyone else, also in the middle of a call.
 - Your voice no longer sounds laggy to others in "When I talk" and push to
   talk: the first part of each sentence used to get cut off while Yappa
   switched your microphone back on. It now switches instantly.
@@ -130,8 +132,9 @@ independent review justify that claim.
 - Talk over music: when someone in your voice channel speaks, the DJ music
   on your device dips so you can hear them, and comes back when they stop.
   Only you hear the change, and people listening outside the channel are
-  not affected. Your own voice does not dip your own music, and for someone
-  singing along the music only dips halfway. Settings > Audio > Talk over
+  not affected. Your own voice does not dip your own music unless you
+  switch on "Turn music down when I talk", and for someone singing along
+  the music only dips halfway. Settings > Audio > Talk over
   music has the switches (voices, text to speech) and how far the music
   drops.
 
@@ -141,8 +144,7 @@ independent review justify that claim.
   sings, everyone else's music plays a touch later so the singer's voice
   lands in time with it. Nothing to switch on. Voice still takes time to
   travel, so the person singing hears the others a little late; headphones
-  help. Settings > Audio > Sing along has a fine-tune slider and an off
-  switch.
+  help. It is always on and works the timing out by itself.
 
 - New DJ room: server owners can turn on DJ under Server Admin > DJ, and it
   shows up in the channel list. Everyone who has the server open hears the
@@ -321,9 +323,15 @@ independent review justify that claim.
   new version, checks it, replaces the old one, and restarts. Your saved
   servers and sign-ins are kept. If the update cannot be installed, Yappa
   keeps the version you have and offers the download page instead.
-- Yappa remembers how you left it. On Linux the window comes back at the same
-  size and maximized state (and the same place on X11 desktops; Wayland
-  desktops decide placement themselves). When Yappa restarts for an update
+- Yappa has its own title bar on Linux and Windows. The system title bar is
+  gone; a slim strip in Yappa's colors shows the server you are in, with
+  minimize, maximize and close at the right. Drag the strip to move the
+  window, double-click it to maximize, and right-click it for the desktop's
+  window menu. Resizing from the window edges and snapping work as before.
+- Yappa remembers how you left it. The window comes back at the same size
+  and maximized state, and at the same place on Windows and on Linux X11
+  desktops (Wayland desktops decide placement themselves). When Yappa
+  restarts for an update
   while minimized it stays minimized, and it does not jump in front of the
   app you are using. It reopens the server, channel or app tab you were on.
 - If your connection to the server drops while you are in a voice deck, Yappa

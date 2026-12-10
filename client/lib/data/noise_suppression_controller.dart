@@ -47,6 +47,7 @@ class YappaNoiseSuppressionController {
   static Future<YappaNoiseSuppressionStatus> apply() async {
     if (!_supported) return status.value;
     await YappaAudioPreferences.load();
+    await applyInputGain();
     status.value = await YappaNoiseSuppression.configure(
       enabled: wantsModel(
         mode: YappaAudioPreferences.noiseSuppressionMode,
@@ -54,6 +55,14 @@ class YappaNoiseSuppressionController {
       ),
     );
     return status.value;
+  }
+
+  /// Sends the saved microphone volume to the capture stage, where it
+  /// changes how loud the person is for everyone else. Takes effect on the
+  /// next 10 ms of audio, also during a call.
+  static Future<void> applyInputGain() async {
+    if (!_supported) return;
+    await YappaNoiseSuppression.setInputGain(YappaAudioPreferences.inputGain);
   }
 
   static bool _gateSupported = _supported;

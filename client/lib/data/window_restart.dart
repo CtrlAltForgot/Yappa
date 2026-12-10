@@ -5,8 +5,9 @@ import 'package:flutter/services.dart';
 /// next start can look the way this one did: minimized if the window is
 /// minimized now, and without taking focus if it does not have it.
 ///
-/// The Linux runner answers `prepareRestart` on the `yappa/window` channel
-/// (see `linux/runner/window_state.cc`), where window size, position and
+/// The Linux and Windows runners answer `prepareRestart` on the
+/// `yappa/window` channel (see `linux/runner/window_state.cc` and
+/// `windows/runner/window_state.cpp`), where window size, position and
 /// maximized state are also remembered on every run. Elsewhere the call does
 /// nothing.
 class WindowRestart {

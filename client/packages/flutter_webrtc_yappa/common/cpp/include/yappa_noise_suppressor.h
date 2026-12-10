@@ -48,6 +48,11 @@ class YappaNoiseSuppressor
   // default.
   void SetGateOpen(bool open);
 
+  // The person's microphone volume: a plain gain on what is sent, applied
+  // after the model and before the gate. Loud peaks are rounded off instead
+  // of clipped. 1 leaves the audio untouched.
+  void SetInputGain(float gain);
+
   // libwebrtc::RTCAudioProcessing::CustomProcessing, on the audio thread.
   void Initialize(int sample_rate_hz, int num_channels) override;
   void Process(int num_bands,
@@ -63,6 +68,7 @@ class YappaNoiseSuppressor
 
   bool EnsureLoaded();
   void Denoise(int num_frames, float* buffer);
+  void ApplyGain(int num_frames, float* buffer);
   void ApplyGate(int num_frames, float* buffer);
 
   struct Api {
@@ -85,6 +91,7 @@ class YappaNoiseSuppressor
 
   std::atomic<bool> enabled_{false};
   std::atomic<bool> gate_open_{true};
+  std::atomic<float> input_gain_{1.0f};
   std::atomic<float> attenuation_limit_db_{100.0f};
   std::atomic<int> sample_rate_hz_{0};
   std::atomic<int64_t> processed_frames_{0};
@@ -96,6 +103,7 @@ class YappaNoiseSuppressor
   bool broken_ = false;
   float applied_attenuation_limit_db_ = 100.0f;
   float gate_gain_ = 1.0f;
+  float applied_input_gain_ = 1.0f;
 };
 
 }  // namespace flutter_webrtc_plugin

@@ -12,6 +12,17 @@ a complete semantic-versioning policy.
   saved or redraw the whole app on each step), and "Music volume while
   turned down" moves in 1% steps instead of 5%. Microphone volume now ranges
   from 50% to 150% (was up to 300%); a higher saved value becomes 150%.
+- Voice: the Microphone volume slider now changes how loud you are for
+  everyone else. Before, it only moved the level meter. It works during a
+  call, and loud peaks are rounded off instead of distorting.
+- Yappa draws its own title bar on Linux and Windows in place of the system
+  one: a slim strip in the app's colors with the server name and minimize,
+  maximize and close buttons. Drag it to move the window, double-click to
+  maximize, right-click for the window menu. Launching with
+  `YAPPA_SYSTEM_TITLE_BAR=1` keeps the system title bar. Windows now also
+  remembers the window's size, position and maximized state, and comes back
+  minimized or in the background after an update restart, as Linux already
+  did.
 - Screen sharing starts from a go-live dialog on every platform: source
   (screens and windows, where Yappa lists them), stream quality held to the
   voice deck's ceiling, and a "Share computer sound" switch (new local
@@ -37,7 +48,6 @@ a complete semantic-versioning policy.
   get Server mute, Server deafen and Disconnect from call there, for anyone
   with a lower role. Needs the latest backend (no schema change); a new
   `moderateVoice` permission gates it.
-
 - Voice: fixed speech sounding laggy with the start of sentences cut off in
   "When I talk" and push to talk. Yappa used to mute and unmute the
   microphone through the server for every sentence; it now opens and closes
@@ -106,6 +116,12 @@ a complete semantic-versioning policy.
   Before, the picture's own menu only had Download.
 - The message box placeholder now reads "Message" plus the channel name in
   text feeds and voice deck chats.
+- Sing along has no settings any more: the switch and timing slider are
+  gone and it always works the offset out from the call's measurements.
+  The music-dip volume slider moves smoothly instead of in 5% steps.
+- Music in voice: new "Turn music down when I talk" switch (off by
+  default) dips the DJ music on your own device while you speak in a voice
+  deck. It stops once Yappa takes you to be singing.
 - Talk over music (client only): the DJ music on a device fades to 35% (a
   setting) while someone else in its voice deck is speaking and back up
   0.7 s after they stop. Local to each device. Half as deep for the person
