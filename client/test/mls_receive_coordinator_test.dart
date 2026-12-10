@@ -72,8 +72,9 @@ class _DirectoryService extends MlsKeyPackageService {
   }) : super(baseUrl: 'http://127.0.0.1:4100', token: 'unused');
 
   @override
-  Future<List<VerifiedMlsDeviceBinding>> fetchVerifiedDirectory() async =>
-      directory;
+  Future<List<VerifiedMlsDeviceBinding>> fetchVerifiedDirectory({
+    Duration maxAge = Duration.zero,
+  }) async => directory;
 }
 
 MlsDeliveryMessage _message({

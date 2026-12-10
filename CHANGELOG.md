@@ -14,11 +14,32 @@ a complete semantic-versioning policy.
   remembers the window's size, position and maximized state, and comes back
   minimized or in the background after an update restart, as Linux already
   did.
+- Voice: fixed speech sounding laggy with the start of sentences cut off in
+  "When I talk" and push to talk. Yappa used to mute and unmute the
+  microphone through the server for every sentence; it now opens and closes
+  a gate inside the audio pipeline, which is instant. Muting yourself works
+  as before. Linux and Windows; not yet confirmed in a real call.
 - Custom voices made in the Synopti bot's Voice Studio can be brought into
   Yappa: on the server machine run
   `bash src/voice-worker/import-synopti-voices.sh` in the server folder,
   then open Server Admin > TTS. They arrive as shared voices owned by the
   server owner, and everyone can pick one in the Voices tab.
+- Messages you send appear at once, greyed until the server has them, and a
+  message that could not be sent says "Not sent" with Retry instead of
+  vanishing. Sending and receiving are also faster: connections to the
+  server are reused, a chat message no longer triggers a full membership
+  sync, and saving a message no longer rewrites the channel's whole local
+  history. A send that lost its connection no longer blocks later messages.
+  Client only.
+- Pictures in a voice channel's chat, and in every other encrypted chat,
+  now show inline like in any other text chat instead of a locked file card
+  with a "Decrypt local preview" button. The picture is decrypted on the
+  device when its message is shown and kept in memory only; click it for
+  the full view, right-click for Download, Edit and Delete. Other files
+  show the usual file card (click to save) and small text files show their
+  text. Pictures over 32 MB keep the file card.
+- Dragging files onto a chat now works in voice channel chats and encrypted
+  text channels. It only worked in old unencrypted channels before.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.

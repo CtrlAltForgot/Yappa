@@ -610,19 +610,29 @@ locked native MLS tests passed on Linux on 2026-07-24. This changed no backend
 contract because the server continues to receive only opaque MLS ciphertext
 and authenticated attachment routing ids.
 
-Encrypted-image previews use an explicit local-only privacy model. Yappa never
-uploads a plaintext thumbnail, asks the server to derive one, or decrypts an
-image merely because its message becomes visible. The user must select
-`Decrypt local preview`; only then does the client fetch the authenticated
-ciphertext, verify and decrypt it through the normal event-bound secretstream
-path, and render a local file. The preview lease uses a fresh private temporary
-directory, mode `0700` on Unix, and a mode-`0600` file. Closing the modal,
-render/decrypt failure, or widget teardown reaches a `finally` cleanup that
-recursively removes the lease. The normal save action remains separate and
-explicit. Tests prove plaintext/non-image inputs are rejected, Unix modes are
-private, cleanup is idempotent and recursive, the encrypted card has no
-automatic network image, and the preview action is available only for
-encrypted images. Encrypted attachment send/save/preview failures are mapped
+Encrypted-image previews are automatic and local-only (changed 2026-12-10
+at the owner's request, so encrypted chats, including voice channel chats,
+show media like any other chat; this replaces the earlier explicit
+`Decrypt local preview` button). Yappa still never uploads a plaintext
+thumbnail or asks the server to derive one. When a message with an encrypted
+image of at most 32 MB is built on screen, the client fetches the
+authenticated ciphertext, verifies and decrypts it through the normal
+event-bound secretstream path, and shows it; encrypted text files of at most
+1 MB get the same inline text preview as plaintext ones. Other encrypted
+files are decrypted only when the user saves them. The decryption target is
+a preview lease: a fresh private temporary directory, mode `0700` on Unix,
+holding a mode-`0600` file, removed recursively in a `finally` as soon as the
+bytes are read or decryption fails. The decrypted bytes then live only in a
+process-memory cache (`DecryptedAttachmentCache`, least recently used, 160 MB
+ceiling, cleared on sign-out), so no decrypted preview outlives the process
+on disk. Tradeoffs accepted with this change: the server can see when a
+device fetches an attachment's ciphertext (previously only on an explicit
+click), and decrypted images sit in process memory and Flutter's image cache
+while the app runs. The normal save action remains separate and explicit.
+Tests prove plaintext inputs are rejected by the lease, Unix modes are
+private, cleanup is idempotent and recursive and also happens on failure,
+concurrent requests decrypt once, the cache evicts past its ceiling, and
+non-image binary files are not decrypted without a user action. Encrypted attachment send/save/preview failures are mapped
 to bounded authorization, rate-limit, size, connectivity, storage, and
 authentication messages. Tests prove raw server detail, local paths, and
 secretstream diagnostics do not reach the UI, while authentication failure
@@ -738,6 +748,63 @@ verifying the YUID signature and matching the authenticated MLS sender leaf;
 the receive coordinator no longer accepts a caller-supplied owner predicate.
 This protects client authorization consistency but does not turn a
 server-issued role into cryptographically self-certified MLS metadata.
+
+#### Message latency changes (2026-12-10)
+
+Measured cause: one chat message cost about seven requests, each on a new TLS
+connection, plus a full re-encryption of the channel's local history. The
+changes below remove that cost. None of them changes what is encrypted, to
+whom, or which checks run before a message is accepted.
+
+- **Local history journal.** `MlsEventStore` used to rewrite, re-encrypt and
+  re-verify the whole history file for every event (measured about 0.1 ms per
+  stored event, so about 280 ms per message at 2,500 events). New events are
+  now appended to `events.v1.journal` as individual AES-256-GCM records under
+  the same OS-vault key. Each record's associated data binds the store
+  context, a random journal id, the record's index and the previous record's
+  tag, so a record cannot be removed from the middle, reordered or moved to
+  another journal. The journal is folded into the `events.v1.bin` snapshot
+  every 256 events and on any snapshot rewrite; replay after a crash between
+  those two steps is idempotent. A record cut short by a crash (file shorter
+  than its length prefix) is dropped and the event is received again; a
+  complete record that fails authentication is rejected like a tampered
+  snapshot. As before, nothing detects an attacker with disk access rolling
+  the files back to an older valid state or truncating the newest records.
+  If an older Yappa (which ignores the journal) runs in between and writes a
+  snapshot, the next replay merges the journal's authenticated events back in
+  by server sequence instead of failing.
+  Tests: `client/test/mls_event_store_test.dart`.
+- **YUID binding verification is remembered** per `MlsKeyPackageService` for
+  the exact bytes that verified (message, YUID public key, signature). The
+  check is a pure function of those bytes; a changed binding verifies again.
+- **Projection may reuse the credential directory for up to 60 seconds.**
+  This applies only to turning already authenticated local events into
+  displayed messages. Receiving, Welcome/commit processing and membership
+  reconciliation still fetch the directory every time, and a projection that
+  fails with the cached copy repeats with a fresh one. Consequence: a device
+  revoked within the last minute can still pass the display-time membership
+  check on another client; it is still excluded at receive time.
+- **Connections are reused.** `ApiClient` keeps one connection pool per
+  server origin (idle limit 45 s over HTTPS, 3 s over plain HTTP) instead of
+  a new TLS handshake per request. Certificate validation and the secure LAN
+  route are unchanged; changing or clearing a LAN route drops that pool.
+- **A realtime chat message triggers a receive-only pass** (fetch, decrypt,
+  acknowledge, project) instead of the full pass that also replenished
+  KeyPackages, reconciled membership and refreshed history recovery. Commits,
+  Welcomes, channel selection and reconnects still run the full pass. This
+  device's own message coming back over the socket is ignored, because its
+  send path already stores it and it cannot decrypt its own ciphertext.
+- **Sends and receives of one server share a queue**, and each channel's
+  unfinished sends are resumed before a new one (previously a send that lost
+  its response blocked every later message with "Resume the pending
+  encrypted message"). Pending sends in other channels no longer block,
+  since each channel is its own MLS group. A message is shown locally before
+  it is sent; that copy is held in memory only and is never written to the
+  plaintext message cache. A failed message whose ciphertext was staged can
+  be retried but not discarded, because the server may already hold it.
+
+Not verified: none of this has been measured against the deployed server or
+with two real clients; the numbers above are from local unit benchmarks.
 
 Group authorization now enforces exact coverage of the distinct active,
 credentialed device directory. Every leaf must match one credential, duplicate

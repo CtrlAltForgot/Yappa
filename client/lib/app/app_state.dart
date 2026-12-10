@@ -4,12 +4,15 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
+import '../data/decrypted_attachment_cache.dart';
+import '../data/mic_send_plan.dart';
 import '../data/noise_suppression_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/tts_controller.dart';
@@ -24,6 +27,7 @@ import '../data/media_e2ee_coordinator.dart';
 import '../data/mls_attachment_coordinator.dart';
 import '../data/mls_channel_runtime.dart';
 import '../data/mls_delivery_models.dart';
+import '../data/mls_send_coordinator.dart';
 import '../data/realtime_client.dart';
 import '../data/secret_storage.dart';
 import '../data/sing_along.dart';
@@ -115,6 +119,7 @@ class AppState extends ChangeNotifier {
     _voicesVisible = visible;
     notifyListeners();
   }
+
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -142,6 +147,14 @@ class AppState extends ChangeNotifier {
   final Map<String, Future<MlsServerRuntime>> _mlsRuntimeFuturesByServerId = {};
   final Map<String, MlsChannelRuntime> _mlsChannelsByChannelId = {};
   final Map<String, MlsChannelStartup> _mlsStartupByChannelId = {};
+
+  /// Messages this device wrote that the server has not confirmed yet. They
+  /// are shown straight away and never persisted with the channel history.
+  final Map<String, List<_OutgoingMessage>> _outgoingByChannelId = {};
+
+  /// One send at a time per server, in the order they were written.
+  final Map<String, Future<void>> _sendQueueByServerId = {};
+  int _localMessageCounter = 0;
   final Map<String, HistoryRecoveryChannelController>
   _historyRecoveryByChannelId = {};
 
@@ -173,7 +186,7 @@ class AppState extends ChangeNotifier {
   Timer? _voiceActivityReleaseTimer;
   final bool _voiceActivityEnabled = true;
   bool _voiceActivityPttOverride = false;
-  bool? _lastAppliedTransportMuted;
+  MicSendPlan? _lastAppliedMicSendPlan;
   bool _voiceTransportMuteSyncRunning = false;
   bool _voiceTransportMuteSyncQueued = false;
   int _voiceJoinGeneration = 0;
@@ -1144,9 +1157,50 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  List<ChatMessage> get selectedMessages => List.unmodifiable(
-    _messagesByChannel[selectedChannelId] ?? const <ChatMessage>[],
-  );
+  List<ChatMessage> get selectedMessages {
+    final confirmed =
+        _messagesByChannel[selectedChannelId] ?? const <ChatMessage>[];
+    final outgoing = _outgoingByChannelId[selectedChannelId];
+    if (outgoing == null || outgoing.isEmpty) {
+      return List.unmodifiable(confirmed);
+    }
+    final confirmedIds = {for (final message in confirmed) message.id};
+    return List.unmodifiable([
+      ...confirmed,
+      for (final item in outgoing)
+        if (!confirmedIds.contains(item.id)) _outgoingAsMessage(item),
+    ]);
+  }
+
+  ChatMessage _outgoingAsMessage(_OutgoingMessage item) {
+    final userId = _userIdByServerId[item.serverId] ?? '';
+    Member? member;
+    for (final candidate
+        in _membersByServer[item.serverId] ?? const <Member>[]) {
+      if (candidate.id == userId) {
+        member = candidate;
+        break;
+      }
+    }
+    return ChatMessage(
+      id: item.id,
+      channelId: item.channelId,
+      author: member?.username ?? _currentUsername ?? '',
+      authorId: userId,
+      authorRole: _permissionsByServerId[item.serverId]?.isOwner == true
+          ? 'owner'
+          : 'member',
+      content: item.content,
+      sentAt: item.createdAt,
+      updatedAt: null,
+      deliveryState: item.delivered
+          ? MessageDeliveryState.sent
+          : item.failed
+          ? MessageDeliveryState.failed
+          : MessageDeliveryState.sending,
+      canDiscard: item.failed && !item.staged,
+    );
+  }
 
   bool get selectedChannelHasOlderMessages =>
       _hasOlderMessagesByChannel[selectedChannelId] == true;
@@ -2086,24 +2140,32 @@ class AppState extends ChangeNotifier {
     final encrypted = _requireReadyEncryptedChannel(channel.id);
     _setBusy(true);
     try {
-      await encrypted.attachments.sendFiles(
-        files: [
-          for (final file in files)
-            MlsAttachmentInput(
-              plaintextPath: file.path,
-              name: file.uri.pathSegments.isEmpty
-                  ? 'attachment'
-                  : file.uri.pathSegments.last,
-              mimeType: _attachmentMimeType(
-                file.uri.pathSegments.isEmpty
+      await _inSendQueue(channel.serverId, () async {
+        // A text message that never got through is delivered first, or its
+        // unfinished send would refuse this one.
+        try {
+          await encrypted.resumeUnsent();
+        } catch (_) {}
+        return encrypted.attachments.sendFiles(
+          files: [
+            for (final file in files)
+              MlsAttachmentInput(
+                plaintextPath: file.path,
+                name: file.uri.pathSegments.isEmpty
                     ? 'attachment'
                     : file.uri.pathSegments.last,
+                mimeType: _attachmentMimeType(
+                  file.uri.pathSegments.isEmpty
+                      ? 'attachment'
+                      : file.uri.pathSegments.last,
+                ),
               ),
-            ),
-        ],
-        content: content,
-      );
+          ],
+          content: content,
+        );
+      });
       _messagesByChannel[channel.id] = await encrypted.projectedMessages();
+      _pruneOutgoing(channel.id);
       _lastError = null;
       notifyListeners();
       await _persist();
@@ -2193,6 +2255,9 @@ class AppState extends ChangeNotifier {
     return preview;
   }
 
+  /// Shows the message at once, then delivers it in the background. A
+  /// failure is reported on the message itself (see [retryUnsentMessage]),
+  /// not thrown.
   Future<void> sendMessage(
     String content, {
     List<String> attachmentIds = const [],
@@ -2213,32 +2278,15 @@ class AppState extends ChangeNotifier {
     if (!channel.hasTextFeed) {
       return;
     }
-    if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
-        channel.encryptionVersion == 1) {
-      if (attachmentIds.isNotEmpty) {
-        throw StateError(
-          'Legacy attachment ids cannot enter an encrypted message.',
-        );
-      }
-      final encrypted = _requireReadyEncryptedChannel(channel.id);
-      try {
-        await encrypted.sender.send(
-          kind: EncryptedApplicationEventKind.message,
-          body: {'content': text},
-        );
-        _messagesByChannel[channel.id] = await encrypted.projectedMessages();
-        _lastError = null;
-        notifyListeners();
-        _speakSentMessage(channel, text);
-        await _persist();
-      } catch (error) {
-        _lastError = error.toString();
-        notifyListeners();
-        rethrow;
-      }
-      return;
+    final encrypted =
+        channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+        channel.encryptionVersion == 1;
+    if (encrypted && attachmentIds.isNotEmpty) {
+      throw StateError(
+        'Legacy attachment ids cannot enter an encrypted message.',
+      );
     }
-    if (!channel.allowsPlaintextMessaging) {
+    if (!encrypted && !channel.allowsPlaintextMessaging) {
       final error = StateError(
         'This channel requires end-to-end encrypted messaging. '
         'Plaintext was not sent while encryption synchronizes.',
@@ -2248,23 +2296,210 @@ class AppState extends ChangeNotifier {
       throw error;
     }
 
+    final outgoing = _OutgoingMessage(
+      id: encrypted
+          ? MlsSendCoordinator.newEventId()
+          : 'local_${_localMessageCounter += 1}',
+      operationId: encrypted ? MlsSendCoordinator.newOperationId() : null,
+      serverId: server.id,
+      channelId: channel.id,
+      content: text,
+      attachmentIds: List.unmodifiable(attachmentIds),
+      createdAt: DateTime.now(),
+    );
+    _outgoingByChannelId.putIfAbsent(channel.id, () => []).add(outgoing);
+    notifyListeners();
+    await _inSendQueue(server.id, () => _deliverOutgoing(outgoing));
+  }
+
+  /// Tries a message marked "Not sent" again.
+  Future<void> retryUnsentMessage(ChatMessage message) async {
+    final outgoing = _outgoingFor(message);
+    if (outgoing == null || !outgoing.failed) return;
+    outgoing.failed = false;
+    notifyListeners();
+    await _inSendQueue(outgoing.serverId, () => _deliverOutgoing(outgoing));
+  }
+
+  /// Throws away a message that failed before anything left this device.
+  void discardUnsentMessage(ChatMessage message) {
+    final outgoing = _outgoingFor(message);
+    if (outgoing == null || !outgoing.failed || outgoing.staged) return;
+    _outgoingByChannelId[outgoing.channelId]?.remove(outgoing);
+    notifyListeners();
+  }
+
+  _OutgoingMessage? _outgoingFor(ChatMessage message) {
+    for (final item
+        in _outgoingByChannelId[message.channelId] ??
+            const <_OutgoingMessage>[]) {
+      if (item.id == message.id) return item;
+    }
+    return null;
+  }
+
+  Future<T> _inSendQueue<T>(String serverId, Future<T> Function() work) {
+    final result = Completer<T>();
+    final previous = _sendQueueByServerId[serverId] ?? Future<void>.value();
+    _sendQueueByServerId[serverId] = previous.then((_) async {
+      try {
+        result.complete(await work());
+      } catch (error, stackTrace) {
+        result.completeError(error, stackTrace);
+      }
+    });
+    return result.future;
+  }
+
+  /// Never throws: the outcome lands on the message.
+  Future<void> _deliverOutgoing(_OutgoingMessage outgoing) async {
+    final tracked = _outgoingByChannelId[outgoing.channelId];
+    if (tracked == null || !tracked.contains(outgoing) || outgoing.delivered) {
+      return;
+    }
+    final server = _serverById(outgoing.serverId);
+    final token = _tokensByServerId[outgoing.serverId];
+    final channel = _channelById(outgoing.channelId);
+    MlsChannelRuntime? runtime;
     try {
+      if (server == null || token == null || channel == null) {
+        throw StateError('This channel is no longer available.');
+      }
+      final operationId = outgoing.operationId;
+      if (operationId != null) {
+        runtime = _requireReadyEncryptedChannel(channel.id);
+        await _sendEncryptedText(runtime, outgoing, operationId);
+        outgoing.delivered = true;
+        _lastError = null;
+        notifyListeners();
+        _speakSentMessage(channel, outgoing.content);
+        // The next message need not wait for this. Until it lands the
+        // message is drawn from [outgoing]; if it fails, the next sync
+        // replaces it.
+        unawaited(
+          _receiveEncryptedProjection(channel, runtime).catchError((_) {}),
+        );
+        return;
+      }
       final message = await _api.sendMessage(
         baseUrl: server.address,
         token: token,
         channelId: channel.id,
-        content: text,
-        attachmentIds: attachmentIds,
+        content: outgoing.content,
+        attachmentIds: outgoing.attachmentIds,
       );
-
+      tracked.remove(outgoing);
       _upsertMessage(message);
       _lastError = null;
       notifyListeners();
-      _speakSentMessage(channel, text, hasImage: attachmentIds.isNotEmpty);
+      _speakSentMessage(
+        channel,
+        outgoing.content,
+        hasImage: outgoing.attachmentIds.isNotEmpty,
+      );
       await _persist();
     } catch (error) {
+      if (outgoing.delivered) {
+        notifyListeners();
+        return;
+      }
+      final operationId = outgoing.operationId;
+      if (operationId != null) {
+        // Once its ciphertext exists the server may already hold it, so it
+        // can only be retried, not thrown away.
+        try {
+          outgoing.staged =
+              runtime != null &&
+              await runtime.sender.hasPendingOperation(operationId);
+        } catch (_) {
+          outgoing.staged = runtime != null;
+        }
+      }
+      outgoing.failed = true;
       _lastError = error.toString();
       notifyListeners();
+    }
+  }
+
+  Future<void> _sendEncryptedText(
+    MlsChannelRuntime runtime,
+    _OutgoingMessage outgoing,
+    String operationId,
+  ) async {
+    for (var attempt = 0; ; attempt += 1) {
+      try {
+        await runtime.send(
+          kind: EncryptedApplicationEventKind.message,
+          body: {'content': outgoing.content},
+          eventId: outgoing.id,
+          operationId: operationId,
+          createdAt: outgoing.createdAt,
+        );
+        return;
+      } on ApiException catch (error) {
+        // The group moved on (someone joined or left) while this was being
+        // written: catch up, then encrypt it again for the new epoch.
+        if (error.code != 'mls_epoch_conflict' || attempt > 0) rethrow;
+        await runtime.receiveNew();
+      } on IOException {
+        // A kept-open connection the network dropped in the meantime. The
+        // operation id makes sending it twice harmless, so try once more
+        // on a fresh connection before calling it failed.
+        if (attempt > 0) rethrow;
+      } on http.ClientException {
+        if (attempt > 0) rethrow;
+      }
+    }
+  }
+
+  /// Drops unsent entries the confirmed history now contains.
+  void _pruneOutgoing(String channelId) {
+    final outgoing = _outgoingByChannelId[channelId];
+    if (outgoing == null || outgoing.isEmpty) return;
+    final confirmedIds = {
+      for (final message
+          in _messagesByChannel[channelId] ?? const <ChatMessage>[])
+        message.id,
+    };
+    outgoing.removeWhere((item) => confirmedIds.contains(item.id));
+  }
+
+  /// Messages that failed while the server was unreachable go out again.
+  void _retryFailedOutgoing(String serverId) {
+    for (final list in _outgoingByChannelId.values) {
+      for (final item in List.of(list)) {
+        if (item.serverId != serverId || !item.failed) continue;
+        item.failed = false;
+        unawaited(_inSendQueue(serverId, () => _deliverOutgoing(item)));
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Brings back, as "Not sent", messages whose send was cut off by the app
+  /// closing, so they are visible instead of silently going out later.
+  Future<void> _restoreUnsentMessages(
+    ChatChannel channel,
+    MlsChannelRuntime runtime,
+  ) async {
+    final unsent = await runtime.sender.unsentTextMessages();
+    if (unsent.isEmpty) return;
+    final list = _outgoingByChannelId.putIfAbsent(channel.id, () => []);
+    for (final item in unsent) {
+      if (list.any((existing) => existing.id == item.eventId)) continue;
+      list.add(
+        _OutgoingMessage(
+            id: item.eventId,
+            operationId: item.operationId,
+            serverId: channel.serverId,
+            channelId: channel.id,
+            content: item.content,
+            attachmentIds: const [],
+            createdAt: item.createdAt,
+          )
+          ..failed = true
+          ..staged = true,
+      );
     }
   }
 
@@ -2301,7 +2536,7 @@ class AppState extends ChangeNotifier {
       if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
           channel.encryptionVersion == 1) {
         final encrypted = _requireReadyEncryptedChannel(channel.id);
-        await encrypted.sender.send(
+        await encrypted.send(
           kind: EncryptedApplicationEventKind.edit,
           targetEventId: target.id,
           body: {'content': text},
@@ -2352,7 +2587,7 @@ class AppState extends ChangeNotifier {
       if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
           channel.encryptionVersion == 1) {
         final encrypted = _requireReadyEncryptedChannel(channel.id);
-        await encrypted.sender.send(
+        await encrypted.send(
           kind: EncryptedApplicationEventKind.delete,
           targetEventId: target.id,
           body: const {},
@@ -2901,6 +3136,8 @@ class AppState extends ChangeNotifier {
         await _api.logout(baseUrl: server.address, token: token);
       } catch (_) {}
     }
+    // Decrypted previews live in memory only; a sign-out drops them.
+    DecryptedAttachmentCache.instance.clear();
 
     _tokensByServerId.remove(serverId);
     _rememberedUsersByServer.remove(serverId);
@@ -3008,6 +3245,8 @@ class AppState extends ChangeNotifier {
         await _api.logout(baseUrl: server.address, token: token);
       } catch (_) {}
     }
+    // Decrypted previews live in memory only; a sign-out drops them.
+    DecryptedAttachmentCache.instance.clear();
 
     final removedChannelIds = _channels
         .where((channel) => channel.serverId == serverId)
@@ -3967,7 +4206,7 @@ class AppState extends ChangeNotifier {
           reaction.emoji == normalized && reaction.includesUser(userId),
     );
     try {
-      await encrypted.sender.send(
+      await encrypted.send(
         kind: EncryptedApplicationEventKind.reaction,
         targetEventId: target.id,
         body: {'emoji': normalized, 'remove': remove},
@@ -4041,6 +4280,29 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> _receiveEncryptedMessages(
+    ChatChannel channel,
+    MlsChannelRuntime runtime,
+  ) async {
+    if (!await runtime.receiveNew()) {
+      throw StateError('The encrypted channel is not joined yet.');
+    }
+    await _receiveEncryptedProjection(channel, runtime);
+  }
+
+  Future<void> _receiveEncryptedProjection(
+    ChatChannel channel,
+    MlsChannelRuntime runtime,
+  ) async {
+    if (!identical(_mlsChannelsByChannelId[channel.id], runtime)) return;
+    final messages = await runtime.projectedMessages();
+    if (!identical(_mlsChannelsByChannelId[channel.id], runtime)) return;
+    _messagesByChannel[channel.id] = messages;
+    _pruneOutgoing(channel.id);
+    notifyListeners();
+    await _persist();
+  }
+
   MlsChannelRuntime _requireReadyEncryptedChannel(String channelId) {
     final runtime = _mlsChannelsByChannelId[channelId];
     final startup = _mlsStartupByChannelId[channelId];
@@ -4077,7 +4339,13 @@ class AppState extends ChangeNotifier {
     _mlsStartupByChannelId[channel.id] = startup;
     if (startup.readiness == MlsChannelReadiness.ready) {
       _messagesByChannel[channel.id] = await encrypted.projectedMessages();
+      _pruneOutgoing(channel.id);
+      try {
+        await _restoreUnsentMessages(channel, encrypted);
+      } catch (_) {}
       _refreshedMessageChannelIds.add(channel.id);
+      // Show the messages now; the recovery check below is not needed first.
+      notifyListeners();
       var recovery = _historyRecoveryByChannelId[channel.id];
       recovery ??= HistoryRecoveryChannelController(
         serverId: server.id,
@@ -4270,13 +4538,32 @@ class AppState extends ChangeNotifier {
             channel.encryptionVersion != 1) {
           return;
         }
-        unawaited(
-          _synchronizeEncryptedChannel(
-            server: currentServer,
-            token: currentToken,
-            channel: channel,
-          ).catchError((_) {}),
+        Future<void> fullSync() => _synchronizeEncryptedChannel(
+          server: currentServer,
+          token: currentToken,
+          channel: channel,
         );
+        final runtime = _mlsChannelsByChannelId[channel.id];
+        if (runtime != null &&
+            message.messageClass == MlsDeliveryMessageClass.application &&
+            _mlsStartupByChannelId[channel.id]?.readiness ==
+                MlsChannelReadiness.ready) {
+          // This device's own send finishes itself; it cannot decrypt its
+          // own ciphertext coming back.
+          if (message.uploaderDeviceId == runtime.server.localDevice.deviceId) {
+            return;
+          }
+          // A chat message changes no membership, so skip the key package,
+          // membership and history-recovery round trips of a full sync.
+          unawaited(
+            _receiveEncryptedMessages(
+              channel,
+              runtime,
+            ).catchError((_) => fullSync()).catchError((_) {}),
+          );
+          return;
+        }
+        unawaited(fullSync().catchError((_) {}));
       },
       onHistoryRecoveryReady: (channelId, _) {
         final controller = _historyRecoveryByChannelId[channelId];
@@ -4291,6 +4578,7 @@ class AppState extends ChangeNotifier {
       onConnected: () {
         // Pictures that failed while the server was unreachable try again.
         NetworkAssetRetry.connectionRestored();
+        _retryFailedOutgoing(serverId);
         if (_activeServerId != serverId) return;
         _unreachableServerId = null;
         _lastError = null;
@@ -4935,7 +5223,8 @@ class AppState extends ChangeNotifier {
         .catchError((_) {});
   }
 
-  bool _desiredTransportMuted() {
+  /// True when the microphone may not send whatever the input mode says.
+  bool _transportSendBlocked() {
     if (!_voiceTransport.joined) {
       return true;
     }
@@ -4951,19 +5240,16 @@ class AppState extends ChangeNotifier {
       return true;
     }
 
-    if (selectedMicMuted) {
-      return true;
-    }
-
-    switch (YappaAudioPreferences.voiceInputMode) {
-      case YappaVoiceInputMode.alwaysOn:
-        return false;
-      case YappaVoiceInputMode.pushToTalk:
-        return !_voiceActivityPttOverride;
-      case YappaVoiceInputMode.voiceActivityDetection:
-        return !selectedSpeaking;
-    }
+    return selectedMicMuted;
   }
+
+  MicSendPlan _desiredMicSendPlan() => planMicSend(
+    blocked: _transportSendBlocked(),
+    mode: YappaAudioPreferences.voiceInputMode,
+    speaking: selectedSpeaking,
+    pushToTalkHeld: _voiceActivityPttOverride,
+    gateSupported: YappaNoiseSuppressionController.gateSupported,
+  );
 
   void _scheduleTransportMuteSync({bool force = false}) {
     unawaited(_syncTransportMuteFromVoiceState(force: force));
@@ -4973,13 +5259,13 @@ class AppState extends ChangeNotifier {
     if (_voiceTransportMuteSyncRunning) {
       _voiceTransportMuteSyncQueued = true;
       if (force) {
-        _lastAppliedTransportMuted = null;
+        _lastAppliedMicSendPlan = null;
       }
       return;
     }
 
     if (force) {
-      _lastAppliedTransportMuted = null;
+      _lastAppliedMicSendPlan = null;
     }
 
     _voiceTransportMuteSyncRunning = true;
@@ -4987,13 +5273,25 @@ class AppState extends ChangeNotifier {
       do {
         _voiceTransportMuteSyncQueued = false;
 
-        final shouldMute = _desiredTransportMuted();
-        if (_lastAppliedTransportMuted == shouldMute) {
+        var plan = _desiredMicSendPlan();
+        if (_lastAppliedMicSendPlan == plan) {
           continue;
         }
 
-        await _voiceTransport.setMuted(shouldMute);
-        _lastAppliedTransportMuted = shouldMute;
+        // Close the gate before the track opens and open it after, so
+        // nothing slips out in between.
+        if (!plan.gateOpen) {
+          await YappaNoiseSuppressionController.setGateOpen(false);
+        }
+        if (!YappaNoiseSuppressionController.gateSupported) {
+          // The plugin turned out to have no gate: mute the track instead.
+          plan = _desiredMicSendPlan();
+        }
+        await _voiceTransport.setMuted(plan.trackMuted);
+        if (plan.gateOpen) {
+          await YappaNoiseSuppressionController.setGateOpen(true);
+        }
+        _lastAppliedMicSendPlan = plan;
       } while (_voiceTransportMuteSyncQueued);
     } finally {
       _voiceTransportMuteSyncRunning = false;
@@ -5511,6 +5809,35 @@ class AppState extends ChangeNotifier {
         decoded.map((key, value) => MapEntry(key.toString(), value.toString())),
       );
   }
+}
+
+class _OutgoingMessage {
+  /// The encrypted event id, so the confirmed message replaces this one in
+  /// place; a local placeholder in a plaintext channel.
+  final String id;
+
+  /// Null in a plaintext channel.
+  final String? operationId;
+  final String serverId;
+  final String channelId;
+  final String content;
+  final List<String> attachmentIds;
+  final DateTime createdAt;
+  bool failed = false;
+  bool delivered = false;
+
+  /// Its ciphertext is held by the MLS state and may have reached the server.
+  bool staged = false;
+
+  _OutgoingMessage({
+    required this.id,
+    required this.operationId,
+    required this.serverId,
+    required this.channelId,
+    required this.content,
+    required this.attachmentIds,
+    required this.createdAt,
+  });
 }
 
 class _VoiceRejoinIntent {

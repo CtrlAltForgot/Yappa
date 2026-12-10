@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,7 +11,7 @@ import 'package:webview_all/webview_all.dart';
 
 import '../../app/theme.dart';
 import '../../app/yappa_fonts.dart';
-import '../../data/decrypted_attachment_preview.dart';
+import '../../data/decrypted_attachment_cache.dart';
 import '../../data/encrypted_attachment_failure.dart';
 import '../../models/link_preview_model.dart';
 import '../../models/member_model.dart';
@@ -22,13 +23,6 @@ final RegExp _messageUrlRegex = RegExp(
   r'((?:https?:\/\/|www\.)[^\s<>()]+)',
   caseSensitive: false,
 );
-
-String _formatAttachmentBytes(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  final kib = bytes / 1024;
-  if (kib < 1024) return '${kib.toStringAsFixed(1)} KB';
-  return '${(kib / 1024).toStringAsFixed(1)} MB';
-}
 
 enum _MessageAction { edit, delete }
 
@@ -49,6 +43,10 @@ class MessageList extends StatelessWidget {
   final Future<void> Function(ChatMessage message, String emoji)?
   onToggleReaction;
 
+  /// For a message of this device that could not be sent.
+  final ValueChanged<ChatMessage>? onRetryUnsentMessage;
+  final ValueChanged<ChatMessage>? onDiscardUnsentMessage;
+
   const MessageList({
     super.key,
     required this.messages,
@@ -63,6 +61,8 @@ class MessageList extends StatelessWidget {
     this.onDownloadEncryptedAttachment,
     this.onPreviewEncryptedAttachment,
     this.onToggleReaction,
+    this.onRetryUnsentMessage,
+    this.onDiscardUnsentMessage,
   });
 
   @override
@@ -121,6 +121,8 @@ class MessageList extends StatelessWidget {
             onDownloadEncryptedAttachment: onDownloadEncryptedAttachment,
             onPreviewEncryptedAttachment: onPreviewEncryptedAttachment,
             onToggleReaction: onToggleReaction,
+            onRetryUnsentMessage: onRetryUnsentMessage,
+            onDiscardUnsentMessage: onDiscardUnsentMessage,
           ),
         ],
       );
@@ -216,6 +218,8 @@ class _MessageTile extends StatefulWidget {
   onPreviewEncryptedAttachment;
   final Future<void> Function(ChatMessage message, String emoji)?
   onToggleReaction;
+  final ValueChanged<ChatMessage>? onRetryUnsentMessage;
+  final ValueChanged<ChatMessage>? onDiscardUnsentMessage;
 
   const _MessageTile({
     super.key,
@@ -230,6 +234,8 @@ class _MessageTile extends StatefulWidget {
     required this.onDownloadEncryptedAttachment,
     required this.onPreviewEncryptedAttachment,
     required this.onToggleReaction,
+    required this.onRetryUnsentMessage,
+    required this.onDiscardUnsentMessage,
   });
 
   @override
@@ -239,12 +245,16 @@ class _MessageTile extends StatefulWidget {
 class _MessageTileState extends State<_MessageTile> {
   bool _hovering = false;
 
+  // A message still on its way has nothing on the server to edit, delete or
+  // react to yet.
   bool get _canEditMessage =>
+      !widget.message.isUnsent &&
       widget.message.authorId.isNotEmpty &&
       widget.message.authorId == widget.currentUserId &&
       widget.onEditMessage != null;
 
   bool get _canDeleteMessage =>
+      !widget.message.isUnsent &&
       (_canEditMessage || widget.canDeleteAnyMessage) &&
       widget.onDeleteMessage != null;
 
@@ -452,10 +462,18 @@ class _MessageTileState extends State<_MessageTile> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Expanded(
-                                child: _LinkifiedMessageText(
-                                  text: message.content,
-                                  fontFamily: YappaFonts.familyFor(
-                                    member?.messageFont,
+                                // Greyed until the server has it.
+                                child: AnimatedOpacity(
+                                  key: ValueKey<String>(
+                                    'message-delivery-${message.id}',
+                                  ),
+                                  duration: const Duration(milliseconds: 120),
+                                  opacity: message.isUnsent ? 0.5 : 1,
+                                  child: _LinkifiedMessageText(
+                                    text: message.content,
+                                    fontFamily: YappaFonts.familyFor(
+                                      member?.messageFont,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -489,6 +507,19 @@ class _MessageTileState extends State<_MessageTile> {
                                 ),
                               ),
                         ],
+                        if (message.deliveryState ==
+                            MessageDeliveryState.failed)
+                          _UnsentMessageNotice(
+                            messageId: message.id,
+                            onRetry: widget.onRetryUnsentMessage == null
+                                ? null
+                                : () => widget.onRetryUnsentMessage!(message),
+                            onDiscard:
+                                message.canDiscard &&
+                                    widget.onDiscardUnsentMessage != null
+                                ? () => widget.onDiscardUnsentMessage!(message)
+                                : null,
+                          ),
                         if (message.attachments.isNotEmpty) ...[
                           SizedBox(height: message.content.isEmpty ? 2 : 8),
                           ...message.attachments.map(
@@ -498,17 +529,16 @@ class _MessageTileState extends State<_MessageTile> {
                                   ? _UnavailableAttachmentTile(
                                       attachment: attachment,
                                     )
-                                  : attachment.url.isEmpty
-                                  ? _EncryptedAttachmentTile(
-                                      attachment: attachment,
-                                      onDownload:
-                                          widget.onDownloadEncryptedAttachment,
-                                      onPreview:
-                                          widget.onPreviewEncryptedAttachment,
+                                  : _showsAsImage(
+                                      attachment,
+                                      widget.onPreviewEncryptedAttachment,
                                     )
-                                  : attachment.isImage
                                   ? _ImageAttachmentTile(
                                       attachment: attachment,
+                                      onDecrypt:
+                                          widget.onPreviewEncryptedAttachment,
+                                      onSaveEncrypted:
+                                          widget.onDownloadEncryptedAttachment,
                                       onEditMessage: _canEditMessage
                                           ? _editFromMenu
                                           : null,
@@ -518,6 +548,10 @@ class _MessageTileState extends State<_MessageTile> {
                                     )
                                   : _FileAttachmentTile(
                                       attachment: attachment,
+                                      onDecrypt:
+                                          widget.onPreviewEncryptedAttachment,
+                                      onSaveEncrypted:
+                                          widget.onDownloadEncryptedAttachment,
                                       onEditMessage: _canEditMessage
                                           ? _editFromMenu
                                           : null,
@@ -556,6 +590,7 @@ class _MessageTileState extends State<_MessageTile> {
                 ],
               ),
               if (_hovering &&
+                  !message.isUnsent &&
                   (_canEditMessage ||
                       _canDeleteMessage ||
                       widget.onToggleReaction != null))
@@ -596,6 +631,64 @@ class _MessageTileState extends State<_MessageTile> {
         : (local.hour == 0 ? 12 : local.hour);
     final minute = local.minute.toString().padLeft(2, '0');
     return '$hour:$minute';
+  }
+}
+
+class _UnsentMessageNotice extends StatelessWidget {
+  final String messageId;
+  final VoidCallback? onRetry;
+  final VoidCallback? onDiscard;
+
+  const _UnsentMessageNotice({
+    required this.messageId,
+    required this.onRetry,
+    required this.onDiscard,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const warning = Color(0xFFE5737F);
+    Widget action(String label, String keyName, VoidCallback onTap) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 10),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: ValueKey<String>('$keyName-$messageId'),
+            onTap: onTap,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 3, bottom: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline, size: 13, color: warning),
+          const SizedBox(width: 5),
+          const Text(
+            'Not sent',
+            style: TextStyle(
+              color: warning,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (onRetry != null) action('Retry', 'unsent-retry', onRetry!),
+          if (onDiscard != null) action('Delete', 'unsent-delete', onDiscard!),
+        ],
+      ),
+    );
   }
 }
 
@@ -1412,212 +1505,153 @@ class _MessageAvatar extends StatelessWidget {
   }
 }
 
-class _EncryptedAttachmentTile extends StatefulWidget {
-  final ChatAttachment attachment;
-  final Future<void> Function(ChatAttachment attachment)? onDownload;
-  final Future<void> Function(ChatAttachment attachment, String outputPath)?
-  onPreview;
+/// Whether an attachment shows as an inline picture. A picture from an
+/// encrypted chat does when this device can decrypt it for a preview.
+bool _showsAsImage(
+  ChatAttachment attachment,
+  DecryptAttachmentToFile? decrypt,
+) {
+  if (!attachment.isImage) return false;
+  if (attachment.url.isNotEmpty) return true;
+  return decrypt != null &&
+      DecryptedAttachmentCache.canPreviewImage(attachment);
+}
 
-  const _EncryptedAttachmentTile({
+/// Decrypts an attachment from an encrypted chat to a place the person picks.
+Future<void> _saveEncryptedAttachment(
+  BuildContext context,
+  ChatAttachment attachment,
+  Future<void> Function(ChatAttachment attachment)? onSave,
+) async {
+  if (onSave == null) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    await onSave(attachment);
+  } catch (error) {
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          encryptedAttachmentFailureMessage(
+            error,
+            operation: EncryptedAttachmentOperation.save,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A picture from an encrypted chat, decrypted on this device and shown
+/// like any other picture.
+class _DecryptedImage extends StatefulWidget {
+  final ChatAttachment attachment;
+  final DecryptAttachmentToFile decrypt;
+  final BoxFit fit;
+
+  const _DecryptedImage({
     required this.attachment,
-    required this.onDownload,
-    required this.onPreview,
+    required this.decrypt,
+    required this.fit,
   });
 
   @override
-  State<_EncryptedAttachmentTile> createState() =>
-      _EncryptedAttachmentTileState();
+  State<_DecryptedImage> createState() => _DecryptedImageState();
 }
 
-class _EncryptedAttachmentTileState extends State<_EncryptedAttachmentTile> {
-  bool _downloading = false;
-  bool _previewing = false;
+class _DecryptedImageState extends State<_DecryptedImage> {
+  Uint8List? _bytes;
   String? _error;
+  int _attempt = 0;
 
-  Future<void> _download() async {
-    final download = widget.onDownload;
-    if (download == null || _downloading) return;
-    setState(() {
-      _downloading = true;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DecryptedImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.attachment.id != widget.attachment.id) {
+      _bytes = null;
       _error = null;
-    });
-    try {
-      await download(widget.attachment);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = encryptedAttachmentFailureMessage(
-          error,
-          operation: EncryptedAttachmentOperation.save,
-        );
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _downloading = false;
-        });
-      }
+      _load();
     }
   }
 
-  Future<void> _preview() async {
-    final preview = widget.onPreview;
-    if (preview == null || _previewing || !widget.attachment.isImage) return;
-    setState(() {
-      _previewing = true;
-      _error = null;
-    });
-    DecryptedAttachmentPreview? lease;
-    try {
-      lease = await DecryptedAttachmentPreview.create(widget.attachment);
-      await preview(widget.attachment, lease.file.path);
-      await lease.protect();
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        barrierColor: Colors.black.withValues(alpha: 0.92),
-        builder: (context) => _DecryptedImagePreview(file: lease!.file),
+  void _load() {
+    final cache = DecryptedAttachmentCache.instance;
+    final attempt = ++_attempt;
+    final ready = cache.peek(widget.attachment);
+    if (ready != null) {
+      _bytes = ready;
+      return;
+    }
+    cache
+        .bytesFor(widget.attachment, widget.decrypt)
+        .then<void>(
+          (bytes) {
+            if (!mounted || attempt != _attempt) return;
+            setState(() => _bytes = bytes);
+          },
+          onError: (Object error) {
+            if (!mounted || attempt != _attempt) return;
+            setState(() {
+              _error = encryptedAttachmentFailureMessage(
+                error,
+                operation: EncryptedAttachmentOperation.preview,
+              );
+            });
+          },
+        );
+  }
+
+  void _retry() {
+    setState(() => _error = null);
+    _load();
+  }
+
+  Widget _placeholder(Widget child) =>
+      SizedBox(width: 260, height: 140, child: Center(child: child));
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes;
+    if (bytes != null) {
+      return Image.memory(
+        bytes,
+        fit: widget.fit,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stackTrace) => _placeholder(
+          Text(
+            'Could not load image preview',
+            style: TextStyle(color: NewChatColors.textMuted),
+          ),
+        ),
       );
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = encryptedAttachmentFailureMessage(
-          error,
-          operation: EncryptedAttachmentOperation.preview,
-        );
-      });
-    } finally {
-      await lease?.dispose();
-      if (mounted) {
-        setState(() {
-          _previewing = false;
-        });
-      }
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 430),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: NewChatColors.panel,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF31584C)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.lock_rounded, color: Color(0xFF8DD8BC)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.attachment.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  Text(
-                    _error ??
-                        '${_formatAttachmentBytes(widget.attachment.sizeBytes)}'
-                            ' • End-to-end encrypted',
-                    style: TextStyle(
-                      color: _error == null
-                          ? NewChatColors.textMuted
-                          : const Color(0xFFFFB4BF),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+    final error = _error;
+    if (error != null) {
+      return _placeholder(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                error,
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: NewChatColors.textMuted, fontSize: 12),
               ),
-            ),
-            const SizedBox(width: 12),
-            if (widget.attachment.isImage) ...[
-              IconButton(
-                tooltip: 'Decrypt local preview',
-                onPressed:
-                    _previewing || _downloading || widget.onPreview == null
-                    ? null
-                    : _preview,
-                icon: _previewing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.visibility_rounded),
-              ),
-              const SizedBox(width: 4),
+              TextButton(onPressed: _retry, child: const Text('Retry')),
             ],
-            IconButton(
-              tooltip: 'Decrypt and save',
-              onPressed:
-                  _downloading || _previewing || widget.onDownload == null
-                  ? null
-                  : _download,
-              icon: _downloading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.download_rounded),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
-}
-
-class _DecryptedImagePreview extends StatelessWidget {
-  final File file;
-
-  const _DecryptedImagePreview({required this.file});
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog.fullscreen(
-      backgroundColor: Colors.transparent,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => Navigator.of(context).pop(),
-        child: Stack(
-          children: [
-            Center(
-              child: GestureDetector(
-                onTap: () {},
-                child: InteractiveViewer(
-                  minScale: 0.75,
-                  maxScale: 6,
-                  child: Image.file(
-                    file,
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) => Text(
-                      'Could not render this authenticated image.',
-                      style: TextStyle(color: NewChatColors.textMuted),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 18,
-              right: 18,
-              child: IconButton.filled(
-                tooltip: 'Close and erase local preview',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+      );
+    }
+    return _placeholder(const CircularProgressIndicator(strokeWidth: 2));
   }
 }
 
@@ -1686,11 +1720,17 @@ List<PopupMenuEntry<String>> _attachmentMenuItems({
 
 class _ImageAttachmentTile extends StatefulWidget {
   final ChatAttachment attachment;
+
+  /// Set for a picture from an encrypted chat, which has no address to load.
+  final DecryptAttachmentToFile? onDecrypt;
+  final Future<void> Function(ChatAttachment attachment)? onSaveEncrypted;
   final VoidCallback? onEditMessage;
   final VoidCallback? onDeleteMessage;
 
   const _ImageAttachmentTile({
     required this.attachment,
+    this.onDecrypt,
+    this.onSaveEncrypted,
     this.onEditMessage,
     this.onDeleteMessage,
   });
@@ -1702,7 +1742,17 @@ class _ImageAttachmentTile extends StatefulWidget {
 class _ImageAttachmentTileState extends State<_ImageAttachmentTile> {
   bool _hovering = false;
 
+  bool get _encrypted => widget.attachment.url.isEmpty;
+
   Future<void> _downloadFile(BuildContext context) async {
+    if (_encrypted) {
+      await _saveEncryptedAttachment(
+        context,
+        widget.attachment,
+        widget.onSaveEncrypted,
+      );
+      return;
+    }
     await _downloadAttachmentToDisk(context, widget.attachment);
   }
 
@@ -1713,7 +1763,11 @@ class _ImageAttachmentTileState extends State<_ImageAttachmentTile> {
       barrierLabel: 'Close image preview',
       barrierColor: Colors.black.withValues(alpha: 0.82),
       pageBuilder: (context, animation, secondaryAnimation) {
-        return _ImagePreviewDialog(attachment: widget.attachment);
+        return _ImagePreviewDialog(
+          attachment: widget.attachment,
+          onDecrypt: widget.onDecrypt,
+          onSaveEncrypted: widget.onSaveEncrypted,
+        );
       },
     );
   }
@@ -1768,32 +1822,42 @@ class _ImageAttachmentTileState extends State<_ImageAttachmentTile> {
                       maxWidth: 520,
                       maxHeight: 360,
                     ),
-                    child: RoutedNetworkImage(
-                      widget.attachment.url,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) {
-                        return SizedBox(
-                          width: 260,
-                          height: 140,
-                          child: Center(
-                            child: Text(
-                              'Could not load image preview',
-                              style: TextStyle(color: NewChatColors.textMuted),
-                            ),
+                    child: _encrypted
+                        ? _DecryptedImage(
+                            attachment: widget.attachment,
+                            decrypt: widget.onDecrypt!,
+                            fit: BoxFit.contain,
+                          )
+                        : RoutedNetworkImage(
+                            widget.attachment.url,
+                            fit: BoxFit.contain,
+                            errorBuilder: (context, error, stackTrace) {
+                              return SizedBox(
+                                width: 260,
+                                height: 140,
+                                child: Center(
+                                  child: Text(
+                                    'Could not load image preview',
+                                    style: TextStyle(
+                                      color: NewChatColors.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                            loadingBuilder: (context, child, progress) {
+                              if (progress == null) return child;
+                              return const SizedBox(
+                                width: 260,
+                                height: 140,
+                                child: Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              );
+                            },
                           ),
-                        );
-                      },
-                      loadingBuilder: (context, child, progress) {
-                        if (progress == null) return child;
-                        return const SizedBox(
-                          width: 260,
-                          height: 140,
-                          child: Center(
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        );
-                      },
-                    ),
                   ),
                   if (_hovering)
                     Positioned(
@@ -1845,16 +1909,29 @@ class _ImageAttachmentTileState extends State<_ImageAttachmentTile> {
 
 class _FileAttachmentTile extends StatelessWidget {
   final ChatAttachment attachment;
+
+  /// Set for a file from an encrypted chat, which has no address to load.
+  final DecryptAttachmentToFile? onDecrypt;
+  final Future<void> Function(ChatAttachment attachment)? onSaveEncrypted;
   final VoidCallback? onEditMessage;
   final VoidCallback? onDeleteMessage;
 
   const _FileAttachmentTile({
     required this.attachment,
+    this.onDecrypt,
+    this.onSaveEncrypted,
     this.onEditMessage,
     this.onDeleteMessage,
   });
 
+  bool get _encrypted => attachment.url.isEmpty;
+
   bool get _isPreviewableText {
+    if (_encrypted &&
+        (onDecrypt == null ||
+            !DecryptedAttachmentCache.canPreviewText(attachment))) {
+      return false;
+    }
     final mime = attachment.mimeType.toLowerCase();
     final name = attachment.name.toLowerCase();
 
@@ -1878,10 +1955,20 @@ class _FileAttachmentTile extends StatelessWidget {
   }
 
   Future<void> _downloadFile(BuildContext context) async {
+    if (_encrypted) {
+      await _saveEncryptedAttachment(context, attachment, onSaveEncrypted);
+      return;
+    }
     await _downloadAttachmentToDisk(context, attachment);
   }
 
   Future<void> _confirmOpen(BuildContext context) async {
+    // A file from an encrypted chat has no address the system could open,
+    // so it is saved first.
+    if (_encrypted) {
+      await _downloadFile(context);
+      return;
+    }
     final action = await showDialog<String>(
       context: context,
       builder: (dialogContext) {
@@ -2011,7 +2098,9 @@ class _FileAttachmentTile extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Icon(
-                      Icons.open_in_new_rounded,
+                      _encrypted
+                          ? Icons.download_rounded
+                          : Icons.open_in_new_rounded,
                       size: 18,
                       color: NewChatColors.textMuted,
                     ),
@@ -2023,7 +2112,7 @@ class _FileAttachmentTile extends StatelessWidget {
         ),
         if (_isPreviewableText) ...[
           const SizedBox(height: 8),
-          _TextFilePreview(attachment: attachment),
+          _TextFilePreview(attachment: attachment, onDecrypt: onDecrypt),
         ],
       ],
     );
@@ -2032,8 +2121,9 @@ class _FileAttachmentTile extends StatelessWidget {
 
 class _TextFilePreview extends StatefulWidget {
   final ChatAttachment attachment;
+  final DecryptAttachmentToFile? onDecrypt;
 
-  const _TextFilePreview({required this.attachment});
+  const _TextFilePreview({required this.attachment, this.onDecrypt});
 
   @override
   State<_TextFilePreview> createState() => _TextFilePreviewState();
@@ -2050,6 +2140,15 @@ class _TextFilePreviewState extends State<_TextFilePreview> {
   }
 
   Future<String> _loadPreview() async {
+    if (widget.attachment.url.isEmpty) {
+      final bytes = await DecryptedAttachmentCache.instance.bytesFor(
+        widget.attachment,
+        widget.onDecrypt!,
+      );
+      final text = utf8.decode(bytes, allowMalformed: true);
+      if (text.isEmpty) return '(empty file)';
+      return text.length > 12000 ? '${text.substring(0, 12000)}\n\n…' : text;
+    }
     final uri = Uri.tryParse(widget.attachment.url);
     if (uri == null) {
       throw Exception('Invalid preview URL.');
@@ -2139,8 +2238,14 @@ class _TextFilePreviewState extends State<_TextFilePreview> {
 
 class _ImagePreviewDialog extends StatefulWidget {
   final ChatAttachment attachment;
+  final DecryptAttachmentToFile? onDecrypt;
+  final Future<void> Function(ChatAttachment attachment)? onSaveEncrypted;
 
-  const _ImagePreviewDialog({required this.attachment});
+  const _ImagePreviewDialog({
+    required this.attachment,
+    this.onDecrypt,
+    this.onSaveEncrypted,
+  });
 
   @override
   State<_ImagePreviewDialog> createState() => _ImagePreviewDialogState();
@@ -2162,7 +2267,12 @@ class _ImagePreviewDialogState extends State<_ImagePreviewDialog> {
 
   Future<void> _loadSourceSize() async {
     try {
-      final bytes = await NetworkAssetScope.of(context)(widget.attachment.url);
+      final bytes = _encrypted
+          ? await DecryptedAttachmentCache.instance.bytesFor(
+              widget.attachment,
+              widget.onDecrypt!,
+            )
+          : await NetworkAssetScope.of(context)(widget.attachment.url);
       if (!mounted) return;
       final stream = MemoryImage(
         bytes,
@@ -2207,7 +2317,17 @@ class _ImagePreviewDialogState extends State<_ImagePreviewDialog> {
     });
   }
 
+  bool get _encrypted => widget.attachment.url.isEmpty;
+
   Future<void> _downloadFile(BuildContext context) async {
+    if (_encrypted) {
+      await _saveEncryptedAttachment(
+        context,
+        widget.attachment,
+        widget.onSaveEncrypted,
+      );
+      return;
+    }
     await _downloadAttachmentToDisk(context, widget.attachment);
   }
 
@@ -2256,31 +2376,37 @@ class _ImagePreviewDialogState extends State<_ImagePreviewDialog> {
                         child: SizedBox(
                           width: imageSize.width,
                           height: imageSize.height,
-                          child: RoutedNetworkImage(
-                            widget.attachment.url,
-                            fit: BoxFit.fill,
-                            errorBuilder: (context, error, stackTrace) {
-                              return Container(
-                                width: 500,
-                                height: 260,
-                                decoration: BoxDecoration(
-                                  color: NewChatColors.panel,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: NewChatColors.outline,
-                                  ),
+                          child: _encrypted
+                              ? _DecryptedImage(
+                                  attachment: widget.attachment,
+                                  decrypt: widget.onDecrypt!,
+                                  fit: BoxFit.fill,
+                                )
+                              : RoutedNetworkImage(
+                                  widget.attachment.url,
+                                  fit: BoxFit.fill,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return Container(
+                                      width: 500,
+                                      height: 260,
+                                      decoration: BoxDecoration(
+                                        color: NewChatColors.panel,
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: NewChatColors.outline,
+                                        ),
+                                      ),
+                                      child: Center(
+                                        child: Text(
+                                          'Could not load image',
+                                          style: TextStyle(
+                                            color: NewChatColors.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
-                                child: Center(
-                                  child: Text(
-                                    'Could not load image',
-                                    style: TextStyle(
-                                      color: NewChatColors.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
                         ),
                       ),
                     ),
@@ -2297,12 +2423,16 @@ class _ImagePreviewDialogState extends State<_ImagePreviewDialog> {
                         tooltip: 'Download file',
                         onTap: () => _downloadFile(context),
                       ),
-                      const SizedBox(width: 8),
-                      _PreviewButton(
-                        icon: Icons.open_in_new_rounded,
-                        tooltip: 'Open in system viewer',
-                        onTap: _openInSystem,
-                      ),
+                      // A picture from an encrypted chat has no address the
+                      // system viewer could open.
+                      if (!_encrypted) ...[
+                        const SizedBox(width: 8),
+                        _PreviewButton(
+                          icon: Icons.open_in_new_rounded,
+                          tooltip: 'Open in system viewer',
+                          onTap: _openInSystem,
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       _PreviewButton(
                         icon: Icons.close_rounded,

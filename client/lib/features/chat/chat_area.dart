@@ -61,6 +61,10 @@ class ChatArea extends StatefulWidget {
   onEditMessage;
   final Future<void> Function(ChatMessage message)? onDeleteMessage;
 
+  /// For a message of this device that could not be sent.
+  final ValueChanged<ChatMessage>? onRetryUnsentMessage;
+  final ValueChanged<ChatMessage>? onDiscardUnsentMessage;
+
   /// Runs `/clear`. Null when this account may not clear messages.
   final Future<({int deleted, bool more})> Function(ClearCommand command)?
   onClearMessages;
@@ -139,6 +143,8 @@ class ChatArea extends StatefulWidget {
     super.key,
     required this.channel,
     required this.messages,
+    this.onRetryUnsentMessage,
+    this.onDiscardUnsentMessage,
     required this.onSend,
     this.composerAction,
     this.onSendWithAttachments,
@@ -296,10 +302,20 @@ class _ChatAreaState extends State<ChatArea> {
       widget.channel.hasTextFeed &&
       widget.voiceChatWidth != null;
 
-  bool get _canAttach =>
-      widget.channel.type == ChannelType.text &&
-      widget.channel.allowsPlaintextMessaging &&
-      widget.onUploadAttachment != null;
+  /// Whether files dropped on this chat can be attached: the chat has to be
+  /// showing its message box, which then sends them the way this channel
+  /// needs (plain upload, or encrypted for encrypted text and voice chats).
+  bool get _canAttach {
+    final channel = widget.channel;
+    if (!channel.hasTextFeed) return false;
+    if (_isVoiceDeck && !_voiceChatOpen) return false;
+    if (channel.encryptionMode == ChannelEncryptionMode.e2ee) {
+      return widget.onSendEncryptedAttachment != null &&
+          widget.textE2eeStartup?.readiness == MlsChannelReadiness.ready;
+    }
+    return channel.allowsPlaintextMessaging &&
+        widget.onUploadAttachment != null;
+  }
 
   bool get _isVoiceDeck => widget.channel.type == ChannelType.voice;
 
@@ -1269,6 +1285,8 @@ class _ChatAreaState extends State<ChatArea> {
                     widget.onDownloadEncryptedAttachment,
                 onPreviewEncryptedAttachment:
                     widget.onPreviewEncryptedAttachment,
+                onRetryUnsentMessage: widget.onRetryUnsentMessage,
+                onDiscardUnsentMessage: widget.onDiscardUnsentMessage,
                 onToggleReaction:
                     widget.channel.encryptionMode == ChannelEncryptionMode.e2ee
                     ? widget.onToggleEncryptedReaction
