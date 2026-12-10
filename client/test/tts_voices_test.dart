@@ -303,7 +303,9 @@ void main() {
   // Lets real file and timer work finish between frames. A spinner means
   // something is still running (a slow disk, for example), so wait for it
   // rather than for a fixed time.
-  Future<void> pumpReal(WidgetTester tester) async {
+  // [until] names what the step is waiting for when nothing on screen
+  // shows it, such as a file being written before it is played.
+  Future<void> pumpReal(WidgetTester tester, {bool Function()? until}) async {
     for (var i = 0; i < 250; i += 1) {
       await tester.pump();
       await tester.runAsync(
@@ -311,7 +313,7 @@ void main() {
       );
       await tester.pump();
       final busy = find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
-      if (i >= 5 && !busy) break;
+      if (i >= 5 && !busy && (until == null || until())) break;
     }
     await tester.pumpAndSettle();
   }
@@ -426,7 +428,7 @@ void main() {
 
     // Hearing it goes through the cloning engine.
     await tester.tap(find.byTooltip('Hear this voice').first);
-    await pumpReal(tester);
+    await pumpReal(tester, until: () => played.isNotEmpty);
     expect(played, ['custom-sample']);
 
     // My voice has a menu; someone else's shared voice does not.
@@ -591,7 +593,7 @@ void main() {
     expect(find.text('Record again'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('tts-record-listen')));
-    await pumpReal(tester);
+    await pumpReal(tester, until: () => played.isNotEmpty);
     expect(played, ['recording']);
 
     final create = find.byKey(const ValueKey('tts-voice-create'));
@@ -701,7 +703,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.byTooltip('Play the recording'));
-    await pumpReal(tester);
+    await pumpReal(tester, until: () => played.isNotEmpty);
     expect(played, ['recording']);
     await tester.tap(find.widgetWithText(FilledButton, 'Approve'));
     await pumpReal(tester);
