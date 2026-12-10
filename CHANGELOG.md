@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Voice: fixed speech sounding laggy with the start of sentences cut off in
+  "When I talk" and push to talk. Yappa used to mute and unmute the
+  microphone through the server for every sentence; it now opens and closes
+  a gate inside the audio pipeline, which is instant. Muting yourself works
+  as before. Linux and Windows; not yet confirmed in a real call.
 - Custom voices made in the Synopti bot's Voice Studio can be brought into
   Yappa: on the server machine run
   `bash src/voice-worker/import-synopti-voices.sh` in the server folder,

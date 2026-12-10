@@ -53,6 +53,9 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ, TTS).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- Your voice no longer sounds laggy to others in "When I talk" and push to
+  talk: the first part of each sentence used to get cut off while Yappa
+  switched your microphone back on. It now switches instantly.
 - Much stronger noise suppression for your microphone. In App Settings >
   Voice, noise suppression is now Off, Standard or High. High is the new
   default: it runs on your own computer and removes keyboards, fans, traffic

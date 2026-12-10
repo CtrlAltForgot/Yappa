@@ -105,4 +105,21 @@ class YappaNoiseSuppression {
       return YappaNoiseSuppressionStatus.unavailable;
     }
   }
+
+  /// Opens or closes the microphone gate: while closed the microphone is
+  /// sent as silence, without muting the track. Returns false where the
+  /// plugin has no gate, so the caller can mute the track instead.
+  static Future<bool> setGateOpen(bool open) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'yappaSetMicGate',
+            <String, Object?>{'open': open},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 }
