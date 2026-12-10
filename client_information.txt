@@ -32,6 +32,9 @@ independent review justify that claim.
   your voices there, and pick any built-in voice too. Custom voices need a
   graphics card on the server; without one, or while it is busy, your
   messages are read in the built-in voice instead.
+- Server owners: voices already made in the Synopti bot can be brought over
+  with one command on the server, so nobody has to record them again. They
+  show up as shared voices for everyone to pick in the Voices tab.
 
 - Volume for one person is now a slider. Right-click someone in a call and
   drag to set how loud they are for you, anywhere from 0 to 150%. The small

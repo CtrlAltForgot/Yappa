@@ -12,6 +12,11 @@ a complete semantic-versioning policy.
   with a lower role. Needs the latest backend (no schema change); a new
   `moderateVoice` permission gates it.
 
+- Custom voices made in the Synopti bot's Voice Studio can be brought into
+  Yappa: on the server machine run
+  `bash src/voice-worker/import-synopti-voices.sh` in the server folder,
+  then open Server Admin > TTS. They arrive as shared voices owned by the
+  server owner, and everyone can pick one in the Voices tab.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.
