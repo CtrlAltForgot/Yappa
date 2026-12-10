@@ -219,6 +219,12 @@ class MessageInputState extends State<MessageInput> {
     await _uploadFiles(files);
   }
 
+  /// Shows why something dropped on the chat could not be attached.
+  void showAttachError(String message) {
+    if (!mounted) return;
+    setState(() => _uploadError = message);
+  }
+
   Future<void> _submit() async {
     final text = _controller.text.trim();
     if (_isEditing) {

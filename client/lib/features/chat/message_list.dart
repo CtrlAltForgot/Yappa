@@ -18,6 +18,7 @@ import '../../models/member_model.dart';
 import '../../models/message_model.dart';
 import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
+import 'attachment_players.dart';
 
 final RegExp _messageUrlRegex = RegExp(
   r'((?:https?:\/\/|www\.)[^\s<>()]+)',
@@ -1309,7 +1310,7 @@ class _LinkPreviewLoadedState extends State<_LinkPreviewLoaded> {
             borderRadius: BorderRadius.circular(10),
             child: AspectRatio(
               aspectRatio: preview.mediaAspectRatio,
-              child: _ViewportContainedWebView(controller: playerController),
+              child: ViewportContainedWebView(controller: playerController),
             ),
           ),
         ] else if (imageUrl.isNotEmpty) ...[
@@ -1391,94 +1392,6 @@ class _LinkPreviewLoadedState extends State<_LinkPreviewLoaded> {
           ),
         ],
       ],
-    );
-  }
-}
-
-/// Linux desktop WebViews are native GTK overlays, so Flutter cannot clip
-/// them at a scrolling viewport edge. Detach the native surface whenever the
-/// complete player is not inside the message viewport. This also prevents the
-/// player from painting over the composer while a message scrolls away.
-class _ViewportContainedWebView extends StatefulWidget {
-  final WebViewController controller;
-
-  const _ViewportContainedWebView({required this.controller});
-
-  @override
-  State<_ViewportContainedWebView> createState() =>
-      _ViewportContainedWebViewState();
-}
-
-class _ViewportContainedWebViewState extends State<_ViewportContainedWebView> {
-  final GlobalKey _boundsKey = GlobalKey();
-  ScrollPosition? _scrollPosition;
-  bool _fullyVisible = false;
-  bool _visibilityCheckScheduled = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final nextPosition = Scrollable.maybeOf(context)?.position;
-    if (!identical(nextPosition, _scrollPosition)) {
-      _scrollPosition?.removeListener(_scheduleVisibilityCheck);
-      _scrollPosition = nextPosition;
-      _scrollPosition?.addListener(_scheduleVisibilityCheck);
-    }
-    _scheduleVisibilityCheck();
-  }
-
-  @override
-  void dispose() {
-    _scrollPosition?.removeListener(_scheduleVisibilityCheck);
-    super.dispose();
-  }
-
-  void _scheduleVisibilityCheck() {
-    if (_visibilityCheckScheduled) return;
-    _visibilityCheckScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _visibilityCheckScheduled = false;
-      if (!mounted) return;
-      final playerBox =
-          _boundsKey.currentContext?.findRenderObject() as RenderBox?;
-      final viewportBox =
-          _scrollPosition?.context.storageContext.findRenderObject()
-              as RenderBox?;
-      var visible = false;
-      if (playerBox != null &&
-          viewportBox != null &&
-          playerBox.hasSize &&
-          viewportBox.hasSize) {
-        final playerRect =
-            playerBox.localToGlobal(Offset.zero) & playerBox.size;
-        final viewportRect =
-            viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
-        final intersection = playerRect.intersect(viewportRect);
-        visible =
-            intersection.width >= playerRect.width - 1 &&
-            intersection.height >= playerRect.height - 1;
-      }
-      if (visible != _fullyVisible) {
-        setState(() => _fullyVisible = visible);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox.expand(
-      key: _boundsKey,
-      child: _fullyVisible
-          ? WebViewWidget(controller: widget.controller)
-          : ColoredBox(
-              color: Colors.black,
-              child: Center(
-                child: Text(
-                  'Scroll the video fully into view to play',
-                  style: TextStyle(color: NewChatColors.textMuted),
-                ),
-              ),
-            ),
     );
   }
 }
@@ -1926,6 +1839,23 @@ class _FileAttachmentTile extends StatelessWidget {
 
   bool get _encrypted => attachment.url.isEmpty;
 
+  /// Whether the video or sound plays right in the chat.
+  bool get _playsInline {
+    if (!InlineMediaLimits.playsInline(attachment)) return false;
+    return !_encrypted || onDecrypt != null;
+  }
+
+  /// Fetches the file's bytes the way its chat needs: decrypted on this
+  /// device for an encrypted chat, downloaded otherwise.
+  AttachmentBytesLoader _bytesLoader(BuildContext context) {
+    if (_encrypted) {
+      return () =>
+          DecryptedAttachmentCache.instance.bytesFor(attachment, onDecrypt!);
+    }
+    final loader = NetworkAssetScope.of(context);
+    return () => loader(attachment.url);
+  }
+
   bool get _isPreviewableText {
     if (_encrypted &&
         (onDecrypt == null ||
@@ -2113,6 +2043,21 @@ class _FileAttachmentTile extends StatelessWidget {
         if (_isPreviewableText) ...[
           const SizedBox(height: 8),
           _TextFilePreview(attachment: attachment, onDecrypt: onDecrypt),
+        ],
+        if (_playsInline) ...[
+          const SizedBox(height: 8),
+          if (attachment.isVideo)
+            VideoAttachmentPlayer(
+              key: ValueKey('video-player-${attachment.id}'),
+              attachment: attachment,
+              loadBytes: _bytesLoader(context),
+            )
+          else
+            AudioAttachmentPlayer(
+              key: ValueKey('audio-player-${attachment.id}'),
+              attachment: attachment,
+              loadBytes: _bytesLoader(context),
+            ),
         ],
       ],
     );

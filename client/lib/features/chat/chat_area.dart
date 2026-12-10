@@ -13,6 +13,7 @@ import '../../data/audio_preferences.dart';
 import '../../data/media_e2ee_coordinator.dart';
 import '../../data/mls_channel_runtime.dart';
 import '../../data/voice_transport_service.dart';
+import '../../data/web_drop.dart';
 import '../../data/window_fullscreen.dart';
 import '../../models/channel_model.dart';
 import '../../models/member_model.dart';
@@ -58,6 +59,9 @@ class ChatArea extends StatefulWidget {
   final Future<void> Function(ChatMessage message, String emoji)?
   onToggleEncryptedReaction;
   final Future<LinkPreview?> Function(String url)? onLoadLinkPreview;
+
+  /// Downloads a picture dropped from a web browser. Tests replace it.
+  final Future<File> Function(Uri link)? fetchWebPicture;
   final Future<void> Function(ChatMessage message, String content)?
   onEditMessage;
   final Future<void> Function(ChatMessage message)? onDeleteMessage;
@@ -158,6 +162,7 @@ class ChatArea extends StatefulWidget {
     this.onPreviewEncryptedAttachment,
     this.onToggleEncryptedReaction,
     this.onLoadLinkPreview,
+    this.fetchWebPicture,
     this.onEditMessage,
     this.onDeleteMessage,
     this.onClearMessages,
@@ -275,6 +280,7 @@ class _ChatAreaState extends State<ChatArea> {
   final ScrollController _messageScrollController = ScrollController();
 
   bool _isDragActive = false;
+  bool _fetchingWebDrop = false;
   bool _isNearMessageBottom = true;
   bool _isNearMessageTop = false;
   bool _historyViewportShiftInProgress = false;
@@ -328,6 +334,7 @@ class _ChatAreaState extends State<ChatArea> {
   void initState() {
     super.initState();
     _messageScrollController.addListener(_handleMessageScroll);
+    WebLinkDrops.instance.addListener(_handleWebLinkDrop);
     _syncTicker();
     _syncFocusedParticipant();
     _syncKeyboardFocus();
@@ -395,6 +402,7 @@ class _ChatAreaState extends State<ChatArea> {
   @override
   void dispose() {
     _ticker?.cancel();
+    WebLinkDrops.instance.removeListener(_handleWebLinkDrop);
     if (_fullscreenVoiceMemberId != null) {
       unawaited(WindowFullscreen.set(false));
     }
@@ -1047,6 +1055,46 @@ class _ChatAreaState extends State<ChatArea> {
   Future<void> _handleDroppedFiles(List<File> files) async {
     if (!_canAttach || files.isEmpty) return;
     await _messageInputKey.currentState?.uploadDroppedFiles(files);
+  }
+
+  /// Pictures dragged from a web browser arrive as addresses, not files:
+  /// each is downloaded and then attached like a dropped file.
+  void _handleWebLinkDrop(List<Uri> links, Offset position) {
+    if (!mounted || !_canAttach || _fetchingWebDrop) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    if (!box.paintBounds.contains(box.globalToLocal(position))) return;
+    unawaited(_attachWebPictures(links));
+  }
+
+  Future<void> _attachWebPictures(List<Uri> links) async {
+    _fetchingWebDrop = true;
+    final fetch = widget.fetchWebPicture ?? fetchDroppedWebPicture;
+    final files = <File>[];
+    String? problem;
+    try {
+      for (final link in links) {
+        try {
+          files.add(await fetch(link));
+        } on WebDropException catch (error) {
+          problem ??= error.message;
+        } catch (_) {
+          problem ??= 'Could not download that picture.';
+        }
+      }
+      if (!mounted) return;
+      if (files.isNotEmpty) await _handleDroppedFiles(files);
+      if (problem != null) {
+        _messageInputKey.currentState?.showAttachError(problem);
+      }
+    } finally {
+      _fetchingWebDrop = false;
+      for (final file in files) {
+        try {
+          await file.parent.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> _setSpeakingPressed(bool value) async {

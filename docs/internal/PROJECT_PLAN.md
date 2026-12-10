@@ -2718,8 +2718,24 @@ Added 2026-12-09 (schema 10, deployed by Tristan with later releases).
   An attachment with an empty `url` is encrypted; its picture or small text
   preview comes from `DecryptedAttachmentCache` (memory only, see
   SECURITY_PLAN.md) and saving goes through the decrypt-and-save callback.
-  The old locked card with `Decrypt local preview` is gone. Videos and audio
-  are a file card in every chat; there is no inline player yet.
+  The old locked card with `Decrypt local preview` is gone.
+- Inline video and audio, 2026-12-10 (`attachment_players.dart`): the file
+  card stays and a player sits under it. Video: bytes are published on
+  `LocalMediaServer` (loopback, see SECURITY_PLAN.md) and played by a
+  `<video>` page in the web view, inside `ViewportContainedWebView` (the
+  Linux web view is a native overlay, so it detaches unless fully in view).
+  Audio: `audioplayers` from a private temporary file. Limits 150 MB video,
+  100 MB audio. Chosen over adding media_kit/libmpv to avoid a new native
+  dependency in the release bundles; revisit if WebKitGTK codec support
+  proves poor. Widget and server tests only; the web view and audio plugin
+  do not run in tests, so real playback is unverified.
+- Web browser picture drops, 2026-12-10, Linux only: the drop plugin drops
+  non-file addresses, so the runner (`my_application.cc`) also listens to
+  `drag-data-received` and sends http(s) addresses on `yappa/drop`;
+  `WebLinkDrops` and `ChatArea._attachWebPictures` download and attach them.
+  The GTK logic was exercised with a standalone harness under Xvfb (uri-list
+  and plain-text sources); not tried with a real browser on KDE Wayland.
+  Windows has no equivalent yet.
   `ChatArea._canAttach` now follows `hasTextFeed`, so files dropped anywhere
   on a voice deck (with its chat open) or an encrypted text channel are sent
   through the message box. Client only, no backend change. Covered by widget

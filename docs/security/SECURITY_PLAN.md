@@ -646,7 +646,35 @@ while the app runs. The normal save action remains separate and explicit.
 Tests prove plaintext inputs are rejected by the lease, Unix modes are
 private, cleanup is idempotent and recursive and also happens on failure,
 concurrent requests decrypt once, the cache evicts past its ceiling, and
-non-image binary files are not decrypted without a user action. Encrypted attachment send/save/preview failures are mapped
+non-image binary files are not decrypted without a user action. Inline video and audio (2026-12-10) are fetched only when the user presses
+play; nothing is downloaded or decrypted for them on display. The bytes come
+from the normal paths (authenticated download, or event-bound decryption into
+`DecryptedAttachmentCache` for encrypted chats). Video plays in the embedded
+web view, which needs an address, so `LocalMediaServer` serves the in-memory
+bytes over the loopback interface: bound to 127.0.0.1 on a system-chosen port
+only while a video is open, each video behind its own 192-bit random path,
+GET/HEAD only, the `Host` header must be the loopback address (DNS-rebinding
+guard), responses are `no-store` and `nosniff`, the player page carries a
+`default-src 'none'; media-src 'self'` policy and no script, and the web view
+may only navigate within that one path. Accepted tradeoff: while a video is
+open, another program on the same machine that learned the random path could
+read it; nothing is written to disk. Audio plays through the audio plugin,
+which reads a file, so the bytes (decrypted ones included) are written to a
+preview lease (private `0700` directory, `0600` file) for as long as the
+player widget lives and removed when it is disposed; a crash can leave that
+file in the temporary directory. Tests cover range handling, wrong host,
+wrong method, guessed paths, revocation and listener shutdown.
+
+Pictures dragged from a web browser (Linux, 2026-12-10) arrive as an http(s)
+address. The client downloads it itself (`fetchDroppedWebPicture`): only on a
+user's drop, only http/https, at most ten addresses, 25 MB and 20 s each, and
+only PNG/JPEG/GIF/WebP/BMP by response type (SVG and HTML are refused). The
+file name is rebuilt from safe characters. The request goes from the user's
+device straight to that website and so reveals the device's address to it,
+as the browser already did; the Yappa server is not involved. The downloaded
+copy is deleted once attached.
+
+Encrypted attachment send/save/preview failures are mapped
 to bounded authorization, rate-limit, size, connectivity, storage, and
 authentication messages. Tests prove raw server detail, local paths, and
 secretstream diagnostics do not reach the UI, while authentication failure
