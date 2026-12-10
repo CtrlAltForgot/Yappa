@@ -26,8 +26,17 @@ independent review justify that claim.
   channel is a soft glow of your color with no outline. If you would
   rather the background stood still, turn off App Settings > Appearance >
   Moving background. On computers where the movement slows things down,
-  Yappa stops it by itself. More screens will get this look in coming
-  updates.
+  Yappa stops it by itself. The channel list, member list and voice chat
+  now sit on soft rounded panels so they are easier to tell apart, and the
+  message box is a rounded pill that glows in your color while you type.
+  App Settings > Appearance > Glow sets how bright the background color
+  is. More screens will get this look in coming updates.
+- Looking at a voice deck now shows call controls under the call: a Join
+  button, or once you are in, microphone, sound, camera, screen share, the
+  call time and Leave. The small controls under the channel list are still
+  there for when you are looking at something else.
+- The green ring around whoever is talking no longer has its corners cut
+  off.
 - Profile pictures can now be up to 20 MB, so bigger animated GIFs work.
   Uploading one no longer fails with "The request body exceeds this server
   limit." Your server needs the latest Yappa backend for this; pictures

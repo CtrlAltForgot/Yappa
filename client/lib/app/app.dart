@@ -92,7 +92,10 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
     return Stack(
       fit: StackFit.expand,
       children: [
-        AmbientBackground(moving: YappaAppearance.movingBackground),
+        AmbientBackground(
+          moving: YappaAppearance.movingBackground,
+          glow: YappaAppearance.glowLevel,
+        ),
         child,
       ],
     );

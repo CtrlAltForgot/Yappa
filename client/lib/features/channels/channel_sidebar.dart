@@ -1640,7 +1640,12 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     final bannerUrl = _resolvedAssetUrl(widget.server.bannerUrl);
 
     return Container(
-      color: NewChatColors.chrome,
+      margin: const EdgeInsets.only(
+        right: yappaPanelGap,
+        bottom: yappaPanelGap,
+      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: yappaPanelDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

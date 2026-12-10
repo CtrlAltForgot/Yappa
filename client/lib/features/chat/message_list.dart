@@ -713,22 +713,23 @@ class _MessageDayDivider extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-      child: Row(
-        children: [
-          Expanded(child: Divider(color: NewChatColors.outline)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: NewChatColors.textMuted,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
+      // A small pill in the middle; no lines across the chat.
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(
+            color: NewChatColors.hover,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: NewChatColors.textMuted,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          Expanded(child: Divider(color: NewChatColors.outline)),
-        ],
+        ),
       ),
     );
   }
@@ -773,7 +774,6 @@ class _MessageHoverActions extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       child: Container(
         decoration: BoxDecoration(
-          border: Border.all(color: NewChatColors.outline),
           borderRadius: BorderRadius.circular(10),
           boxShadow: const [
             BoxShadow(

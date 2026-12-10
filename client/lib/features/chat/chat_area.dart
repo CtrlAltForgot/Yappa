@@ -22,6 +22,7 @@ import '../../models/message_model.dart';
 import '../../models/voice_models.dart';
 import '../../shared/avatar_image.dart';
 import '../../shared/avatar_palette.dart';
+import '../voice/call_control_bar.dart';
 import '../voice/video_stage.dart';
 import 'message_input.dart';
 import 'message_list.dart';
@@ -1487,6 +1488,23 @@ class _ChatAreaState extends State<ChatArea> {
                     onToggleStrip: _toggleVoiceStrip,
                     onPointerDown: _handleVoicePointerDown,
                     onPointerUp: _handleVoicePointerUp,
+                    callBar: CallControlBar(
+                      inCall: widget.isInSelectedVoiceDeck,
+                      busy: widget.isBusy,
+                      micMuted: widget.micMuted,
+                      audioMuted: widget.audioMuted,
+                      cameraEnabled: widget.cameraEnabled,
+                      screenShareEnabled: widget.screenShareEnabled,
+                      elapsedLabel: widget.voiceDeckState?.activeSince == null
+                          ? null
+                          : _formatElapsed(widget.voiceDeckState?.activeSince),
+                      onJoin: widget.onJoinVoiceDeck,
+                      onLeave: widget.onLeaveVoiceDeck,
+                      onSetMicMuted: widget.onSetMicMuted,
+                      onSetAudioMuted: widget.onSetAudioMuted,
+                      onSetCameraEnabled: widget.onSetCameraEnabled,
+                      onSetScreenShareEnabled: widget.onSetScreenShareEnabled,
+                    ),
                   ),
                 )
               else
@@ -1705,13 +1723,16 @@ class _VoiceDeckWithSideChat extends StatelessWidget {
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {},
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: NewChatColors.background,
-                      border: Border(
-                        left: BorderSide(color: NewChatColors.hairline),
-                      ),
+                  // The same soft panel as the member list it replaces.
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(
+                      yappaPanelGap,
+                      0,
+                      yappaPanelGap,
+                      yappaPanelGap,
                     ),
+                    clipBehavior: Clip.antiAlias,
+                    decoration: yappaPanelDecoration(),
                     child: Column(
                       children: [const _VoiceChatHeader(), ...chatChildren],
                     ),
@@ -1751,9 +1772,6 @@ class _VoiceChatHeader extends StatelessWidget {
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: NewChatColors.hairline)),
-      ),
       child: Row(
         children: [
           Icon(
@@ -1919,6 +1937,9 @@ class _VoiceDeckRoom extends StatelessWidget {
   final PointerDownEventListener onPointerDown;
   final ValueChanged<PointerEvent> onPointerUp;
 
+  /// The call controls docked under the tiles.
+  final Widget callBar;
+
   const _VoiceDeckRoom({
     required this.channel,
     required this.isInSelectedVoiceDeck,
@@ -1968,6 +1989,7 @@ class _VoiceDeckRoom extends StatelessWidget {
     required this.onToggleStrip,
     required this.onPointerDown,
     required this.onPointerUp,
+    required this.callBar,
   });
 
   double _volumeFor(Member member) {
@@ -2091,6 +2113,11 @@ class _VoiceDeckRoom extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.black,
           borderRadius: BorderRadius.circular(22),
+        ),
+        // Drawn over the video so the picture cannot cover the ring's
+        // rounded corners.
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(
             color: speakingFor(member)
                 ? const Color(0xFF54D17A)
@@ -2195,6 +2222,7 @@ class _VoiceDeckRoom extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
+              bottom: 76,
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
                 switchInCurve: Curves.easeOutCubic,
@@ -2206,6 +2234,7 @@ class _VoiceDeckRoom extends StatelessWidget {
                 child: stage,
               ),
             ),
+            Positioned(left: 0, right: 0, bottom: 0, child: callBar),
             if (isInSelectedVoiceDeck)
               Positioned(
                 top: 10,
@@ -2298,9 +2327,8 @@ class _VoiceDeckEmptyState extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 420),
           padding: const EdgeInsets.all(28),
           decoration: BoxDecoration(
-            color: NewChatColors.surface,
+            color: NewChatColors.hover,
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: NewChatColors.outline),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2487,6 +2515,11 @@ class _VoiceStageTile extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: NewChatColors.surface,
+                borderRadius: BorderRadius.circular(compact ? 16 : 22),
+              ),
+              // Drawn over the tile so its fill cannot cover the ring's
+              // rounded corners.
+              foregroundDecoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(compact ? 16 : 22),
                 border: Border.all(
                   color: _speakingActive
