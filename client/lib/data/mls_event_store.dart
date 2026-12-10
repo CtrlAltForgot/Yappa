@@ -720,6 +720,7 @@ class MlsEventStore {
     var count = 0;
     var offset = _journalHeaderBytes;
     var torn = false;
+    var outOfOrder = false;
     while (offset < bytes.length) {
       if (bytes.length - offset < 4) {
         torn = true;
@@ -768,10 +769,15 @@ class MlsEventStore {
       } else {
         if (event.channelId != _channelId ||
             events.length >= _maxEvents ||
-            !eventIds.add(event.eventId) ||
-            (events.isNotEmpty &&
-                event.serverSequence <= events.last.serverSequence)) {
+            !eventIds.add(event.eventId)) {
           throw const FormatException('Invalid encrypted MLS history.');
+        }
+        // Normally newer than everything in the snapshot. It can be older
+        // when an earlier Yappa, which knows nothing of the journal, ran in
+        // between and wrote a snapshot without these events.
+        if (events.isNotEmpty &&
+            event.serverSequence < events.last.serverSequence) {
+          outOfOrder = true;
         }
         events.add(event);
         sequences[event.serverSequence] = event;
@@ -780,11 +786,14 @@ class MlsEventStore {
       count += 1;
       offset += 4 + sealedLength;
     }
+    if (outOfOrder) {
+      events.sort((a, b) => a.serverSequence.compareTo(b.serverSequence));
+    }
     _events = events;
     _journalId = journalId;
     _journalCount = count;
     _journalLastMac = previousMac;
-    _journalNeedsCompaction = torn;
+    _journalNeedsCompaction = torn || outOfOrder;
   }
 
   Future<void> close() async {

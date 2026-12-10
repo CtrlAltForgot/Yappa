@@ -760,6 +760,9 @@ whom, or which checks run before a message is accepted.
   complete record that fails authentication is rejected like a tampered
   snapshot. As before, nothing detects an attacker with disk access rolling
   the files back to an older valid state or truncating the newest records.
+  If an older Yappa (which ignores the journal) runs in between and writes a
+  snapshot, the next replay merges the journal's authenticated events back in
+  by server sequence instead of failing.
   Tests: `client/test/mls_event_store_test.dart`.
 - **YUID binding verification is remembered** per `MlsKeyPackageService` for
   the exact bytes that verified (message, YUID public key, signature). The
