@@ -87,6 +87,7 @@ RUNTIME_FILES=(
   "src/config.js"
   "src/file-library.js"
   "src/agents.js"
+  "src/watch.js"
   "src/agent-runner.mjs"
   "src/db.js"
   "src/dj.js"

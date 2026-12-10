@@ -17,6 +17,7 @@ class _Apps extends ChangeNotifier {
     ServerAppIds.dj: true,
     ServerAppIds.voices: true,
     ServerAppIds.agents: false,
+    ServerAppIds.watch: true,
   };
   String? refuse;
 

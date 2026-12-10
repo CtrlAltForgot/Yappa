@@ -12,6 +12,7 @@ import '../../shared/network_asset_scope.dart';
 import '../calendar/calendar_admin_section.dart';
 import '../dj/dj_admin_section.dart';
 import '../tts/tts_admin_section.dart';
+import '../watch/watch_admin_section.dart';
 import '../files/file_library_admin_card.dart';
 import 'apps_admin_section.dart';
 import 'backend_update_admin_section.dart';
@@ -91,6 +92,14 @@ enum ServerAdminPage {
     icon: Icons.album_rounded,
     description:
         'Turn on the shared listening room and choose who can queue songs.',
+  ),
+  watch(
+    group: 'Apps',
+    label: 'Watch',
+    hint: 'YouTube together',
+    icon: Icons.live_tv_rounded,
+    description:
+        'Turn the shared YouTube room on or off and choose who controls it.',
   ),
   tts(
     group: 'Apps',
@@ -422,6 +431,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
         appState: widget.appState,
       ),
       ServerAdminPage.dj => DjAdminSection(appState: widget.appState),
+      ServerAdminPage.watch => WatchAdminSection(watch: widget.appState.watch),
       ServerAdminPage.tts => TtsAdminSection.forAppState(widget.appState),
     };
   }

@@ -7,6 +7,7 @@ const { createFileLibraryTables } = require('./file-library');
 const { createAgentTables } = require('./agents');
 const { createDjTables } = require('./dj');
 const { createTtsTables } = require('./tts');
+const { createWatchTables } = require('./watch');
 const {
   createChannelLayoutTables,
   ensureAppPlacements,
@@ -404,6 +405,8 @@ function createBaseTables(db) {
   // Schema 20: the Agents area (agents.js): agent accounts, invitations,
   // rooms, messages, tasks and claims. Kept apart from users and channels.
   createAgentTables(db);
+  // Watch app (watch.js): new tables only, so no schema number of its own.
+  createWatchTables(db);
 }
 
 function runMigrations(db) {

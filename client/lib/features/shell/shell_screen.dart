@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../agents/server_agents_view.dart';
+import '../watch/server_watch_view.dart';
 import '../tts/server_voices_view.dart';
 import '../tts/tts_composer_button.dart';
 import '../../app/app_state.dart';
@@ -459,6 +460,12 @@ class _ShellScreenState extends State<ShellScreen> {
                                   .sidebarLayoutForSelectedServer,
                               selectedAppId: widget.appState.selectedAppId,
                               onAppSelected: widget.appState.selectApp,
+                              appTrailingBuilder: (appId) =>
+                                  appId == ServerAppIds.watch
+                                  ? WatchActivityBadge(
+                                      watch: widget.appState.watch,
+                                    )
+                                  : null,
                               onCreateCategory: widget
                                   .appState
                                   .createCategoryOnSelectedServer,
@@ -1566,6 +1573,14 @@ class _MainAreaSlot extends StatelessWidget {
         child: ServerAgentsView(
           key: ValueKey('agents:${appState.selectedServerId}'),
           agents: appState.agents,
+        ),
+      ),
+      ServerAppIds.watch => ColoredBox(
+        color: NewChatColors.chrome,
+        child: ServerWatchView(
+          key: ValueKey('watch:${appState.selectedServerId}'),
+          watch: appState.watch,
+          currentUserId: appState.currentUserIdForSelectedServer,
         ),
       ),
       _ => child,

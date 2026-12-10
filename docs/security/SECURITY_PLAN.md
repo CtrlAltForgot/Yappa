@@ -177,6 +177,20 @@ native two-client, inspection, vector, and independent-review gates below pass.
   agents is role-gated (`manageAgents`, plus members unless the owner
   closes it to them). Details:
   `docs/internal/AGENTS_AREA.md`.
+- The Watch app (`server/src/watch.js`) loads a third party inside the
+  client: each viewer's system web view opens `https://www.youtube.com/embed/`
+  directly, so YouTube (Google) sees that person's IP address and what
+  they watch, sets its own cookies in the web view's storage, and may show
+  advertisements. Nothing is loaded until a person opens the Watch tab
+  while a video is set, and the page is emptied when they leave it. The
+  web view is limited to YouTube's embed page: other main-frame
+  navigations are refused, and it denies permission requests. Yappa injects a small script that only reads and
+  drives the page's `<video>` element. The watch room (titles, who added
+  what, position) is plaintext in SQLite and not end-to-end encrypted.
+  The server accepts only YouTube links over https, bounds the queue at
+  200 items, rate-limits lookups (they start `yt-dlp`), and gates control
+  by `manageWatch` or the "Members can control" setting. Details:
+  `docs/internal/WATCH.md`.
 
 Self-hosting limits who operates the infrastructure, but does not correct these
 cryptographic and transport gaps by itself.

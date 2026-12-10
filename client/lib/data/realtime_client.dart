@@ -152,6 +152,15 @@ class RealtimeClient {
   /// Something changed in the Agents area: a message, the roster, a room.
   final void Function(Map<String, dynamic> event)? onAgentsEvent;
 
+  /// The Watch room changed; only sent while this device is watching.
+  final void Function(Map<String, dynamic> state)? onWatchState;
+
+  /// Whether a video is on in the Watch room and how many people are there.
+  final void Function(Map<String, dynamic> activity)? onWatchActivity;
+
+  /// Watch settings changed.
+  final RealtimeLifecycleCallback? onWatchChanged;
+
   /// A short DJ room message, such as a song that was skipped.
   final void Function(String message)? onDjNotice;
 
@@ -219,6 +228,9 @@ class RealtimeClient {
     this.onDjState,
     this.onAgentsEvent,
     this.onDjNotice,
+    this.onWatchState,
+    this.onWatchActivity,
+    this.onWatchChanged,
     this.onDjChanged,
     this.onDjPlaylists,
     this.onTtsSpeak,
@@ -526,6 +538,24 @@ class RealtimeClient {
       }
     });
 
+    socket.on('watch:state', (payload) {
+      try {
+        onWatchState?.call(_asMap(payload));
+      } catch (error) {
+        onError('Failed to parse Watch update: $error');
+      }
+    });
+
+    socket.on('watch:activity', (payload) {
+      try {
+        onWatchActivity?.call(_asMap(payload));
+      } catch (_) {}
+    });
+
+    socket.on('watch:changed', (_) {
+      onWatchChanged?.call();
+    });
+
     socket.on('dj:notice', (payload) {
       try {
         final message = _asMap(payload)['message']?.toString() ?? '';
@@ -760,6 +790,13 @@ class RealtimeClient {
   void setDjListening(bool listening) {
     try {
       _socket?.emit('dj:listen', {'listening': listening});
+    } catch (_) {}
+  }
+
+  /// Tells the server whether this device has the Watch room open.
+  void setWatchWatching(bool watching) {
+    try {
+      _socket?.emit('watch:watching', {'watching': watching});
     } catch (_) {}
   }
 

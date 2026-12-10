@@ -66,6 +66,7 @@ const {
 const { registerAgentRoutes } = require('./agents');
 const { registerDjRoutes, registerDjSocket } = require('./dj');
 const djSources = require('./dj-sources');
+const { registerWatchRoutes, registerWatchSocket, youtubeOembed } = require('./watch');
 const { registerTtsRoutes } = require('./tts');
 const {
   describeLayout: describeChannelLayout,
@@ -8158,6 +8159,22 @@ const djRuntime = registerDjRoutes({
   log: (...parts) => console.warn(`[dj] ${parts.filter((part) => part != null && part !== '').join(': ')}`),
 });
 
+// Watch: synced YouTube. The server only keeps the shared state and looks
+// up titles; the DJ's yt-dlp does the lookups when it is installed.
+const watchRuntime = registerWatchRoutes({
+  app,
+  db,
+  io,
+  authRequired,
+  managerOnly: requirePermission('manageWatch'),
+  settingsRateLimit: accountMutationRateLimit,
+  contentRateLimit: contentMutationRateLimit,
+  lookupRateLimit: expensiveOperationRateLimit,
+  apiError,
+  providers: { metadata: djSources.metadata, oembed: youtubeOembed },
+  log: (...parts) => console.warn(`[watch] ${parts.filter((part) => part != null && part !== '').join(': ')}`),
+});
+
 registerTtsRoutes({
   app,
   db,
@@ -8621,6 +8638,7 @@ io.on('connection', (socket) => {
   });
 
   registerDjSocket(socket, djRuntime, db);
+  registerWatchSocket(socket, watchRuntime, db);
 
   socket.on('presence:ping', () => {
     if (!allowSocketEvent(socket, 'control', socketControlLimit)) return;

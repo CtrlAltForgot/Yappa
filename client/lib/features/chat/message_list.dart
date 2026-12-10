@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
 
+import '../../shared/embedded_web.dart';
 import '../../app/theme.dart';
 import '../../app/yappa_fonts.dart';
 import '../../data/decrypted_attachment_cache.dart';
@@ -1166,6 +1167,7 @@ class _LinkPreviewLoadedState extends State<_LinkPreviewLoaded> {
       _playerError = null;
     });
     try {
+      await prepareEmbeddedWeb();
       final controller = WebViewController(
         onPermissionRequest: (request) {
           request.deny();

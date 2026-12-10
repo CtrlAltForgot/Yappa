@@ -6,8 +6,19 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- New Watch tab: watch YouTube videos together. Paste a link or search,
+  videos line up in a shared queue, and play, pause and seeking are shared
+  by everyone who has the tab open (clients follow the server's clock;
+  two test clients stayed about 30 ms apart). Each client plays YouTube's
+  own embed in the system web view; the server carries no video. The room
+  pauses when nobody is watching, DJ music fades out while a video plays,
+  and the sidebar shows who is watching. Server Admin > Watch can turn the
+  tab off or limit control to roles with the new `manageWatch`
+  permission. Needs the matching backend update; new tables only, no
+  schema number change. Not yet run against real YouTube or on Windows
+  (`docs/internal/WATCH.md`).
 - Server Admin has a new "All apps" page with one switch per app tab
-  (Calendar, Files, DJ, Voices, Agents). An app that is off has no tab in
+  (Calendar, Files, DJ, Voices, Agents, Watch). An app that is off has no tab in
   the channel list for anyone, and nothing in it is deleted. The Agents tab
   now also hides for its managers while Agents is off. Client only.
 - Fixed animated GIF profile pictures that are not square looking squashed

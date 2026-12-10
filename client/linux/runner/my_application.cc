@@ -87,6 +87,17 @@ static void window_method_call_cb(FlMethodChannel* channel,
       g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
       response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
     }
+  } else if (strcmp(fl_method_call_get_name(method_call), "focusView") == 0) {
+    // An embedded web view takes the keyboard when it is made or clicked
+    // and never gives it back; Yappa asks for it again when the person
+    // clicks anywhere in Yappa's own interface.
+    GtkWidget* view = GTK_WIDGET(
+        g_object_get_data(G_OBJECT(window), "yappa-flutter-view"));
+    if (view != nullptr && !gtk_widget_has_focus(view)) {
+      gtk_widget_grab_focus(view);
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -227,6 +238,7 @@ static void my_application_activate(GApplication* application) {
   self->window_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "yappa/window", FL_METHOD_CODEC(window_codec));
+  g_object_set_data(G_OBJECT(window), "yappa-flutter-view", view);
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
   yappa_window_chrome_set_channel(window_chrome, self->window_channel);

@@ -63,6 +63,10 @@ class ChannelSidebar extends StatefulWidget {
   /// selected only while no app is open.
   final String? selectedAppId;
   final ValueChanged<String>? onAppSelected;
+
+  /// Something small to show at the end of an app's row, such as how many
+  /// people are in the Watch room.
+  final Widget? Function(String appId)? appTrailingBuilder;
   final Future<void> Function(String name)? onCreateCategory;
   final Future<void> Function(String categoryId, String name)? onRenameCategory;
   final Future<void> Function(String categoryId)? onDeleteCategory;
@@ -93,6 +97,7 @@ class ChannelSidebar extends StatefulWidget {
     this.layout,
     this.selectedAppId,
     this.onAppSelected,
+    this.appTrailingBuilder,
     this.onCreateCategory,
     this.onRenameCategory,
     this.onDeleteCategory,
@@ -1589,6 +1594,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
               title: label,
               icon: icon,
               selected: isSelectedApp,
+              trailing: widget.appTrailingBuilder?.call(appId),
               onTap: () => widget.onAppSelected?.call(appId),
               onSecondaryTapDown: (details) =>
                   _showAppContextMenu(details: details, item: item),
@@ -2210,6 +2216,7 @@ class _AppTile extends StatefulWidget {
   final String title;
   final IconData icon;
   final bool selected;
+  final Widget? trailing;
   final VoidCallback onTap;
   final ValueChanged<TapDownDetails> onSecondaryTapDown;
 
@@ -2217,6 +2224,7 @@ class _AppTile extends StatefulWidget {
     required this.title,
     required this.icon,
     required this.selected,
+    this.trailing,
     required this.onTap,
     required this.onSecondaryTapDown,
   });
@@ -2264,6 +2272,7 @@ class _AppTileState extends State<_AppTile> {
                       ),
                     ),
                   ),
+                  ?widget.trailing,
                 ],
               ),
             ),
