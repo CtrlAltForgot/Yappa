@@ -13,6 +13,7 @@ import '../calendar/calendar_admin_section.dart';
 import '../dj/dj_admin_section.dart';
 import '../tts/tts_admin_section.dart';
 import '../files/file_library_admin_card.dart';
+import 'apps_admin_section.dart';
 import 'backend_update_admin_section.dart';
 import 'bans_admin_section.dart';
 import '../settings/settings_shell.dart';
@@ -67,6 +68,14 @@ enum ServerAdminPage {
     hint: 'Banned accounts',
     icon: Icons.block_outlined,
     description: 'See who is banned from this server and lift a ban.',
+  ),
+  apps(
+    group: 'Apps',
+    label: 'All apps',
+    hint: 'Turn app tabs on or off',
+    icon: Icons.apps_rounded,
+    description:
+        'Choose which apps this server has. Each one that is on gets a tab in the channel list.',
   ),
   calendar(
     group: 'Apps',
@@ -402,6 +411,13 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
       ServerAdminPage.members => MembersAdminSection(appState: widget.appState),
       ServerAdminPage.roles => RolesAdminSection(appState: widget.appState),
       ServerAdminPage.bans => BansAdminSection(appState: widget.appState),
+      ServerAdminPage.apps => AppsAdminSection.forAppState(
+        widget.appState,
+        onOpenPage: (page) => setState(() {
+          _selectedPage = page;
+          _lastServerAdminPage = page;
+        }),
+      ),
       ServerAdminPage.calendar => CalendarAdminSection(
         appState: widget.appState,
       ),

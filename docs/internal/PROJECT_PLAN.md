@@ -2419,6 +2419,16 @@ Added 2026-12-09 (backend schema 9, `server/src/channel-layout.js`):
   order, below the uncategorized ones. `POST /api/admin/channels` accepts an
   optional `categoryId`; without it the new channel joins the category of the
   last channel of the same type. Every change emits `server:update`.
+- Turning app tabs on or off (2026-12-10, client only, no backend change):
+  every app keeps its own `enabled` setting and PATCH route (calendar, file
+  library, DJ, TTS custom voices, agents). Server Admin > All apps
+  (`client/lib/features/admin/apps_admin_section.dart`) lists them with one
+  switch each, from the registry `serverAppSwitchesFor` in
+  `server_app_switches.dart`. A new app tab joins by adding its id to
+  `ServerAppIds`, an icon to `serverAppIcon` and one entry to that registry.
+  An app that is off has no tab for anyone; this now includes Agents, whose
+  tab used to stay visible to its managers while off. Verified by widget
+  tests only, not against a live server.
 - Client: `SidebarLayout` (`client/lib/models/channel_layout_model.dart`)
   builds the sidebar and computes moves. The owner drags channels, apps and
   category headings (or uses Move to Category), and the move is shown at once

@@ -9,6 +9,11 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Server owners can now turn every app tab on or off in one place. Open
+  Server Admin > All apps and flip the switch next to Calendar, Files, DJ,
+  Voices or Agents. An app that is off has no tab in the channel list for
+  anyone. Nothing in it is deleted, so it is all back when you turn it on
+  again.
 - Fixed animated profile pictures that are wider or taller than a square
   looking squashed next to a chat message until you moved the mouse over
   it. They now look the same still and moving.

@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Server Admin has a new "All apps" page with one switch per app tab
+  (Calendar, Files, DJ, Voices, Agents). An app that is off has no tab in
+  the channel list for anyone, and nothing in it is deleted. The Agents tab
+  now also hides for its managers while Agents is off. Client only.
 - Fixed animated GIF profile pictures that are not square looking squashed
   while they were still (for example next to a chat message until the
   mouse was over it). The still frame is now stored in the picture's own
