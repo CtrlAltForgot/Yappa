@@ -2680,6 +2680,18 @@ Added 2026-12-09 (schema 10, deployed by Tristan with later releases).
   the member list's place the same way (`CalendarMonthPanel.dayPanelWidth`).
   Push-to-talk key presses are ignored while a text field has focus, and taps
   in the panel do not hand keyboard focus back to the call.
+- Media in encrypted feeds, 2026-12-10: attachments in voice channel chats
+  and encrypted text channels render with the same tiles as legacy channels
+  (`_ImageAttachmentTile`, `_FileAttachmentTile` in `message_list.dart`).
+  An attachment with an empty `url` is encrypted; its picture or small text
+  preview comes from `DecryptedAttachmentCache` (memory only, see
+  SECURITY_PLAN.md) and saving goes through the decrypt-and-save callback.
+  The old locked card with `Decrypt local preview` is gone. Videos and audio
+  are a file card in every chat; there is no inline player yet.
+  `ChatArea._canAttach` now follows `hasTextFeed`, so files dropped anywhere
+  on a voice deck (with its chat open) or an encrypted text channel are sent
+  through the message box. Client only, no backend change. Covered by widget
+  tests; not yet tried in a real call.
 - Deployment: the backend change needs schema 10 on the Unraid server. Until
   it is deployed, voice channels there stay legacy; `hasTextFeed` is false for
   a legacy voice channel, so the client simply shows no Chat button.

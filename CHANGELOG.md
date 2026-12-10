@@ -23,6 +23,15 @@ a complete semantic-versioning policy.
   sync, and saving a message no longer rewrites the channel's whole local
   history. A send that lost its connection no longer blocks later messages.
   Client only.
+- Pictures in a voice channel's chat, and in every other encrypted chat,
+  now show inline like in any other text chat instead of a locked file card
+  with a "Decrypt local preview" button. The picture is decrypted on the
+  device when its message is shown and kept in memory only; click it for
+  the full view, right-click for Download, Edit and Delete. Other files
+  show the usual file card (click to save) and small text files show their
+  text. Pictures over 32 MB keep the file card.
+- Dragging files onto a chat now works in voice channel chats and encrypted
+  text channels. It only worked in old unencrypted channels before.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.

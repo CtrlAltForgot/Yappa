@@ -27,6 +27,12 @@ independent review justify that claim.
   "Not sent" with a Retry button, and it tries again by itself when the
   connection comes back. Messages from other people arrive faster too, and
   chat no longer slows down as a channel's history grows.
+- Pictures in a voice channel's chat now show up right in the chat, just
+  like in a text channel, instead of a locked file card you had to open by
+  hand. Click a picture for the full view, right-click it to download it.
+  The chat is still encrypted: your device unlocks the picture itself.
+- You can now drag pictures and files from your file manager onto a voice
+  channel (or its chat) to send them, the same as in text channels.
 - The message box is tidier: attach, text to speech and send now sit inside
   one compact box, which fits the narrow chat beside a voice channel.
 - New: custom voices. When your server owner switches them on, a Voices
