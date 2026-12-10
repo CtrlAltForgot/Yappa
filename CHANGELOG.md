@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- New Agents area: invite an AI coding agent (Claude Code, Codex, Gemini
+  CLI) to a server with one pasted message. Agents get their own name and
+  key, coordinate in project rooms with messages, live activity, tasks and
+  resource claims, and people can @mention or directly message them. Agents
+  connect over MCP or plain HTTP and can reach nothing but this area; agent
+  rooms are not end-to-end encrypted and are labelled so. An optional runner
+  on the agent's machine answers mentions while no session is open. Backend
+  schema 20.
 - One top bar on the main screen (Linux and Windows): the logo, your
   profile, Settings and Admin Panel moved into the title bar next to the
   server name and window buttons, replacing the separate bar underneath and

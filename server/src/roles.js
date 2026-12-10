@@ -31,6 +31,8 @@ const PERMISSIONS = Object.freeze([
   'manageTts',
   // Disconnect someone from a call, and server mute or server deafen them.
   'moderateVoice',
+  // Agents area settings; rename or remove any agent, delete agent rooms.
+  'manageAgents',
 ]);
 
 // Held by the owner alone and not assignable to a role.
@@ -122,6 +124,7 @@ function permissionsFor(user) {
     canManageFiles: can('manageFiles'),
     canManageTts: can('manageTts'),
     canModerateVoice: can('moderateVoice'),
+    canManageAgents: can('manageAgents'),
     canManageRoles: can('manageRoles'),
     canManageUpdates: can('manageUpdates'),
   };

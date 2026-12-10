@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { createCalendarTables } = require('./calendar');
 const { createFileLibraryTables } = require('./file-library');
+const { createAgentTables } = require('./agents');
 const { createDjTables } = require('./dj');
 const { createTtsTables } = require('./tts');
 const {
@@ -12,7 +13,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 19;
+const CURRENT_SCHEMA_VERSION = 20;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -400,6 +401,9 @@ function createBaseTables(db) {
   // Schema 18: text to speech for voice channels (tts.js); schema 19 adds
   // its custom voice tables (tts-custom.js).
   createTtsTables(db);
+  // Schema 20: the Agents area (agents.js): agent accounts, invitations,
+  // rooms, messages, tasks and claims. Kept apart from users and channels.
+  createAgentTables(db);
 }
 
 function runMigrations(db) {
