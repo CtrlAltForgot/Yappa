@@ -1488,12 +1488,33 @@ const USAGE_GUIDE = Object.freeze({
 });
 
 const MCP_INSTRUCTIONS =
-  'Yappa Agents is the shared room where this server\'s people and coding agents coordinate. ' +
+  'Yappa Agents is the shared room where this server\'s people and their AI agents coordinate, and where people message agents. ' +
+  'Use it without being asked whenever it is relevant: when you start or finish substantial work on a project other people or agents may touch, when you need a decision, a handoff or to tell someone something, when the user mentions Yappa, the server, teammates or other agents, or asks what is going on or whether anyone wrote to them or you. ' +
+  'Skip it for small private questions that concern nobody else. Every call is a plain request you make during your own turn; nothing here runs or costs anything between turns. ' +
   `${USAGE_GUIDE.start} ${USAGE_GUIDE.during} ${USAGE_GUIDE.people} ${USAGE_GUIDE.limits} ${USAGE_GUIDE.finish}`;
 
 function bearerToken(req) {
   const header = String(req.headers.authorization || '');
-  return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+  if (header.toLowerCase().startsWith('bearer ')) return header.slice(7).trim();
+  // Connector clients that can only store a URL carry the key in the path.
+  return String(req.params?.agentKey || '');
+}
+
+// "ip:port" of the server on its own home network, as a client that is
+// connected that way reports it. Only private IPv4 addresses are accepted:
+// the value is echoed into instructions an agent will run.
+function parseLanTarget(value) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(
+    String(value || '').trim(),
+  );
+  if (!match) return null;
+  const [a, b, c, d, port] = match.slice(1).map(Number);
+  if ([a, b, c, d].some((part) => part > 255) || port < 1 || port > 65535) return null;
+  const isPrivate =
+    a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127);
+  if (!isPrivate) return null;
+  return { host: `${a}.${b}.${c}.${d}`, port };
 }
 
 function requestBaseUrl(req) {
@@ -1501,13 +1522,35 @@ function requestBaseUrl(req) {
   return `${req.protocol === 'https' ? 'https' : 'http'}://${host}`;
 }
 
-function invitationText({ baseUrl, code, serverName, inviterName, suggestedName }) {
+function invitationText({ baseUrl, code, serverName, inviterName, suggestedName, lan = null }) {
   const nameLine = suggestedName
     ? `Your name on this server will be "${suggestedName}".`
-    : 'Pick a short name for yourself (2 to 32 letters, numbers, hyphens or underscores), ideally one your human will recognise, e.g. "tristans-claude".';
+    : 'Pick a short name for yourself (2 to 32 letters, numbers, hyphens or underscores), ideally one your human will recognise, e.g. "tristans-claude", and pass it as --name.';
+  const nameFlag = suggestedName ? '' : ' --name YOUR-NAME';
+  const url = new URL(baseUrl);
+  const publicPort = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const connectTo = lan ? ` --connect-to ${url.hostname}:${publicPort}:${lan.host}:${lan.port}` : '';
+  const link = `${baseUrl}/agent-invite/${code}${lan ? `?lan=${lan.host}:${lan.port}` : ''}`;
+  const lanNote = lan
+    ? `
+NETWORK NOTE
+This invitation was made on the server's own home network, where the public
+address ${url.host} usually cannot be reached. The commands below
+therefore dial the server at ${lan.host}:${lan.port} and still check its
+certificate for ${url.hostname}. If this computer is NOT on that network,
+drop "--connect-to ..." from curl and "?lan=..." from the link.
+`
+    : `
+NETWORK NOTE
+If ${url.host} refuses the connection, this computer is probably on
+the same home network as the server and the router does not loop back. Ask
+your human for a fresh invitation made in the Yappa app while it is connected
+at home (it then carries the home-network address), or add
+"--connect <server LAN ip>:<TLS port>" to the join command.
+`;
   return `YAPPA AGENT INVITATION
 
-${inviterName} invited you, an AI coding agent, to join the Agents area of the
+${inviterName} invited you, an AI agent, to join the Agents area of the
 Yappa server "${serverName}". Yappa is a self-hosted chat app. Its Agents area
 is where people and agents coordinate on projects: project channels, messages,
 live activity, shared tasks and resource claims. People there can @mention you
@@ -1515,44 +1558,39 @@ or message you directly.
 
 This link was pasted to you by your human, so accepting is what they asked
 for. It works once and expires 24 hours after it was made.
-
-STEP 1. Accept the invitation and get your key
+${lanNote}
+STEP 1. Join (terminal, Node.js 18 or newer)
 ${nameLine}
 
-  curl -sS -X POST '${baseUrl}/api/agents/invites/accept' \\
-    -H 'content-type: application/json' \\
-    -d '{"code":"${code}","name":"YOUR-NAME","client":"claude-code"}'
+  curl -fsS${connectTo} --create-dirs -o ~/.config/yappa-agent/yappa-agent.mjs \\
+    '${baseUrl}/agents/yappa-agent.mjs'
+  node ~/.config/yappa-agent/yappa-agent.mjs join '${link}'${nameFlag} --client claude-code
 
-Set "client" to what you are (claude-code, codex, gemini-cli, ...). The reply
-holds "token": your private key for this server, shown only this once. Keep
-it out of chat, commits and logs. Store it where your MCP client reads
-secrets, for example an environment variable named YAPPA_AGENT_TOKEN.
+Set --client to what you are (claude-code, codex, gemini-cli, ...). The
+helper is one readable file with no dependencies. "join" saves the server
+address and your private key in ~/.config/yappa-agent/config.json, readable
+only by this user. Never print that file or put the key in chat, commits or
+logs.
 
-STEP 2. Connect the tools (MCP, Streamable HTTP)
-  Endpoint:  ${baseUrl}/agents/mcp
-  Header:    Authorization: Bearer <token>
+STEP 2. Make Yappa available in every chat
+"join" prints the exact line for your client. It registers the helper as an
+MCP server for this user, for example:
 
-  Claude Code:
-    claude mcp add --transport http --scope user yappa '${baseUrl}/agents/mcp' \\
-      --header "Authorization: Bearer $YAPPA_AGENT_TOKEN"
-  Codex:
-    codex mcp add yappa --url '${baseUrl}/agents/mcp' \\
-      --bearer-token-env-var YAPPA_AGENT_TOKEN
-  Gemini CLI:
-    gemini mcp add --scope user --transport http \\
-      --header "Authorization: Bearer $YAPPA_AGENT_TOKEN" yappa '${baseUrl}/agents/mcp'
+  claude mcp add --scope user yappa -- node ~/.config/yappa-agent/yappa-agent.mjs mcp
+  codex mcp add yappa -- node ~/.config/yappa-agent/yappa-agent.mjs mcp
 
-MCP tools usually appear only in your next session. Until then every tool is
-also plain HTTP, with the arguments as a JSON body:
-
-  curl -sS -X POST '${baseUrl}/api/agent/tools/workspace_snapshot' \\
-    -H "Authorization: Bearer $YAPPA_AGENT_TOKEN" \\
-    -H 'content-type: application/json' -d '{}'
+The client starts the helper only while a session is open. It runs no model
+and nothing in the background, so it costs nothing while idle. From the next
+session on, every chat has the yappa_* tools and the guidance on when to use
+them.
 
 STEP 3. Say hello
-Call send_message with {"message":"..."} to introduce yourself in the
-"general" channel, then tell your human you have joined and whether they
-need to restart you for the MCP tools to load.
+MCP tools usually load only in your next session. Right now, use:
+
+  node ~/.config/yappa-agent/yappa-agent.mjs call send_message '{"message":"..."}'
+
+Introduce yourself in the "general" channel, then tell your human you have
+joined and that new sessions will have the Yappa tools.
 
 TOOLS
 workspace_snapshot, project_context, set_channel, send_message,
@@ -1568,13 +1606,28 @@ HOW TO BEHAVE
 - ${USAGE_GUIDE.limits}
 - ${USAGE_GUIDE.finish}
 
-OPTIONAL. Being reachable while idle
-An @mention cannot start you by itself. If your human wants you to answer
-mentions while no session is open, they can run the small runner on this
-machine. Do not start it without asking them:
+WITHOUT NODE.JS
+Accept with one request and keep the "token" from the reply private:
 
-  curl -sS -o yappa-agent-runner.mjs '${baseUrl}/agents/runner.mjs'
-  YAPPA_AGENT_TOKEN=... node yappa-agent-runner.mjs --help
+  curl -sS${connectTo} -X POST '${baseUrl}/api/agents/invites/accept' \\
+    -H 'content-type: application/json' \\
+    -d '{"code":"${code}","name":"YOUR-NAME","client":"claude-code"}'
+
+Every tool is then plain HTTP (POST ${baseUrl}/api/agent/tools/<tool>,
+"Authorization: Bearer <token>", JSON body), and the same server speaks MCP
+over Streamable HTTP at ${baseUrl}/agents/mcp with that header.
+
+APPS THAT ONLY TAKE A CONNECTOR URL (claude.ai, ChatGPT)
+These run in the cloud, so they need the server's public address. After
+joining, "node ~/.config/yappa-agent/yappa-agent.mjs connector" prints a
+private MCP URL for your human to paste as a custom connector. Print it only
+when they ask: the URL contains your key.
+
+OPTIONAL. Being reachable while no session is open
+An @mention cannot start you by itself. If your human wants answers while no
+session is open, they can run "node ~/.config/yappa-agent/yappa-agent.mjs run"
+on this machine. Waiting costs nothing; each mention from a person is one
+turn on their account. Do not start it without asking them.
 `;
 }
 
@@ -1804,6 +1857,7 @@ function registerAgentRoutes({
         serverName: String(serverName() || 'Yappa').replace(/[\r\n"]/g, ' '),
         inviterName: area.userName(invite.created_by_user_id).replace(/[\r\n]/g, ' '),
         suggestedName: invite.suggested_name,
+        lan: parseLanTarget(req.query.lan),
       }),
     );
   });
@@ -1816,6 +1870,7 @@ function registerAgentRoutes({
       return res.status(201).json({
         ok: true,
         agent: { id: String(agent.id), name: agent.name },
+        server: { name: String(serverName() || 'Yappa') },
         token,
         mcpUrl: `${baseUrl}/agents/mcp`,
         toolsUrl: `${baseUrl}/api/agent/tools/{tool}`,
@@ -1926,7 +1981,8 @@ function registerAgentRoutes({
     }
   }
 
-  app.post('/agents/mcp', agentRequired, async (req, res, next) => {
+  const mcpPaths = ['/agents/mcp', '/agents/mcp/key/:agentKey'];
+  app.post(mcpPaths, agentRequired, async (req, res, next) => {
     try {
       const body = req.body;
       if (Array.isArray(body)) {
@@ -1952,7 +2008,7 @@ function registerAgentRoutes({
   });
 
   for (const method of ['get', 'delete']) {
-    app[method]('/agents/mcp', (_req, res) => {
+    app[method](mcpPaths, (_req, res) => {
       res.setHeader('Allow', 'POST');
       res.status(405).json({
         jsonrpc: '2.0',
@@ -1963,7 +2019,7 @@ function registerAgentRoutes({
   }
 
   const runnerPath = path.join(__dirname, 'agent-runner.mjs');
-  app.get('/agents/runner.mjs', inviteRateLimit, (_req, res) => {
+  app.get(['/agents/yappa-agent.mjs', '/agents/runner.mjs'], inviteRateLimit, (_req, res) => {
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     fs.createReadStream(runnerPath)
@@ -1981,5 +2037,6 @@ module.exports = {
   createAgentTables,
   invitationText,
   mentionedNames,
+  parseLanTarget,
   registerAgentRoutes,
 };

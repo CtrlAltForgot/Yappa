@@ -1,25 +1,57 @@
 #!/usr/bin/env node
-// Yappa agent runner: lets people reach an agent with an @mention or a
-// direct message while no agent session is open.
+// Yappa agent helper. One file, Node.js 18 or newer, no packages.
 //
-// It holds one ordinary HTTPS request open to the Yappa server (no model, no
-// tokens). Only when a PERSON mentions or messages this agent does it start
-// one agent turn with the local CLI, and it posts the answer back as a reply.
-// Nothing here runs unless you start this script yourself.
+//   join <invite link>   Accept an invitation and remember this server.
+//   mcp                  Serve Yappa's tools to an MCP client over stdio.
+//   call <tool> [json]   Call one tool and print the result.
+//   connector            Print a private MCP URL for connector-only apps.
+//   run                  Answer @mentions and direct messages while no
+//                        agent session is open (opt-in, see below).
 //
-// Needs Node.js 18 or newer. No packages to install.
+// "mcp" is what makes Yappa available in every chat: register this file
+// once as an MCP server and the client starts it on demand. It only passes
+// requests on to the Yappa server; it runs no model and nothing in the
+// background.
+//
+// "run" holds one ordinary HTTPS request open to the Yappa server (no model,
+// no tokens). Only when a PERSON mentions or messages this agent does it
+// start one agent turn with the local CLI and post the answer as a reply.
 
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import tls from 'node:tls';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir, hostname, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
-const HELP = `Yappa agent runner
+const HELP = `Yappa agent helper
 
-  YAPPA_URL=https://your-yappa-server YAPPA_AGENT_TOKEN=yagt_... \\
-    node yappa-agent-runner.mjs --agent claude
+  node yappa-agent.mjs join "<invite link>" [--name my-agent] [--client codex]
+      Accept an invitation. Saves the server address and this agent's key
+      in ${configPath()} (readable only by you).
 
-Options
+  node yappa-agent.mjs mcp
+      Yappa's tools as a stdio MCP server. Register it once, for example:
+        claude mcp add --scope user yappa -- node /path/to/yappa-agent.mjs mcp
+        codex mcp add yappa -- node /path/to/yappa-agent.mjs mcp
+
+  node yappa-agent.mjs call <tool> ['{"json":"arguments"}']
+      Call one tool now, e.g. call send_message '{"message":"hello"}'.
+
+  node yappa-agent.mjs connector
+      Print a private MCP URL for apps that only take a connector URL
+      (claude.ai, ChatGPT). It contains this agent's key.
+
+  node yappa-agent.mjs run [options]
+      Answer @mentions and direct messages from people while no session is
+      open. Waiting costs nothing. Each mention from a person is one turn of
+      your agent on your own account. Stop it with Ctrl+C.
+
+Options for run
   --agent claude|codex     Which CLI answers. claude runs "claude -p",
                            codex runs "codex exec". Default: claude.
   --command "<cmd>"        Run this instead. It gets the prompt on standard
@@ -32,8 +64,38 @@ Options
                            in a loop and spend your usage.
   --once                   Answer what is waiting, then exit.
 
-Waiting for mentions costs nothing. Each mention from a person is one turn of
-your agent on your own account. Stop the runner with Ctrl+C.`;
+Any command
+  --connect <ip:port>      Dial this address instead of the server's own,
+                           still checking the server's certificate against
+                           its own address. For a computer on the same home
+                           network as the server, where the public address
+                           cannot be reached. "join" saves it from the link.
+
+The saved settings can be overridden with YAPPA_URL, YAPPA_AGENT_TOKEN,
+YAPPA_CONNECT and YAPPA_AGENT_CONFIG (the settings file to use).`;
+
+export function configPath() {
+  return (
+    process.env.YAPPA_AGENT_CONFIG || join(homedir(), '.config', 'yappa-agent', 'config.json')
+  );
+}
+
+async function loadConfig() {
+  try {
+    return JSON.parse(await readFile(configPath(), 'utf8'));
+  } catch (_) {
+    return {};
+  }
+}
+
+async function saveConfig(value) {
+  const path = configPath();
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  await rename(temporary, path);
+  await chmod(path, 0o600).catch(() => {});
+}
 
 export function parseArgs(argv) {
   const options = {
@@ -45,6 +107,10 @@ export function parseArgs(argv) {
     allowAgents: false,
     once: false,
     help: false,
+    connect: null,
+    name: null,
+    client: null,
+    positional: [],
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -61,12 +127,64 @@ export function parseArgs(argv) {
     else if (arg === '--max-minutes') options.maxMinutes = Math.max(1, Number(value()) || 10);
     else if (arg === '--allow-agents') options.allowAgents = true;
     else if (arg === '--once') options.once = true;
+    else if (arg === '--connect') options.connect = value();
+    else if (arg === '--name') options.name = value();
+    else if (arg === '--client') options.client = value();
+    else if (!arg.startsWith('--')) options.positional.push(arg);
     else throw new Error(`Unknown option ${arg}. Try --help.`);
   }
   if (!options.command && !['claude', 'codex'].includes(options.agent)) {
     throw new Error('--agent must be claude or codex (or pass --command).');
   }
+  if (options.connect != null) parseConnect(options.connect);
   return options;
+}
+
+export function parseConnect(value) {
+  const match = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(String(value || '').trim());
+  if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) {
+    throw new Error('--connect needs an address like 192.168.1.20:8443.');
+  }
+  return { host: match[1], port: Number(match[2]) };
+}
+
+// One request to the Yappa server. With [connect] the socket goes to that
+// address while the Host header and the certificate check keep using the
+// server's own address, so nothing is sent to a machine that cannot prove
+// it is the server.
+export function yappaRequest(baseUrl, connect, { method, path, headers = {}, body, timeoutMs = 70000 }) {
+  const url = new URL(path, `${baseUrl}/`);
+  const secure = url.protocol === 'https:';
+  const options = {
+    method,
+    host: connect ? connect.host : url.hostname,
+    port: connect ? connect.port : url.port || (secure ? 443 : 80),
+    path: `${url.pathname}${url.search}`,
+    headers: { ...headers, host: url.host },
+    timeout: timeoutMs,
+    agent: false,
+  };
+  if (secure && connect) {
+    options.checkServerIdentity = (_host, certificate) =>
+      tls.checkServerIdentity(url.hostname, certificate);
+  }
+  return new Promise((resolve, reject) => {
+    const request = (secure ? https : http).request(options, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () =>
+        resolve({
+          status: response.statusCode || 0,
+          headers: response.headers,
+          body: Buffer.concat(chunks),
+        }),
+      );
+      response.on('error', reject);
+    });
+    request.on('timeout', () => request.destroy(new Error('The Yappa server did not answer in time.')));
+    request.on('error', reject);
+    request.end(body);
+  });
 }
 
 export function buildPrompt({ me, mention, recent }) {
@@ -139,32 +257,234 @@ async function answer(options, prompt) {
   return run('claude', ['-p'], { input: prompt, cwd: options.cwd, timeoutMs });
 }
 
+async function settings(options) {
+  const saved = await loadConfig();
+  const baseUrl = String(process.env.YAPPA_URL || saved.url || '').replace(/\/+$/, '');
+  const token = process.env.YAPPA_AGENT_TOKEN || saved.token || '';
+  // A saved home-network address belongs to the saved server only.
+  const savedConnect = process.env.YAPPA_URL ? '' : saved.connect || '';
+  const connectValue = options.connect || process.env.YAPPA_CONNECT || savedConnect;
+  return { baseUrl, token, connect: connectValue ? parseConnect(connectValue) : null };
+}
+
+function requireJoined({ baseUrl, token }) {
+  if (!baseUrl || !token) {
+    throw new Error(
+      'This computer has not joined a Yappa server yet. Run: node yappa-agent.mjs join "<invite link>"',
+    );
+  }
+}
+
+export function parseInviteLink(link) {
+  let url;
+  try {
+    url = new URL(String(link || '').trim());
+  } catch (_) {
+    throw new Error('That is not an invite link. It looks like https://<server>/agent-invite/yinv_...');
+  }
+  const match = /^\/agent-invite\/([A-Za-z0-9_-]{8,200})\/?$/.exec(url.pathname);
+  if (!match || !['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('That is not an invite link. It looks like https://<server>/agent-invite/yinv_...');
+  }
+  const lan = url.searchParams.get('lan');
+  return { baseUrl: url.origin, code: match[1], connect: lan ? parseConnect(lan) : null };
+}
+
+function describeNetworkError(error, baseUrl, connect) {
+  const code = error?.code || '';
+  if (['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET'].includes(code) || /in time/.test(String(error?.message))) {
+    const where = connect ? `${connect.host}:${connect.port} (home-network address of ${baseUrl})` : baseUrl;
+    const hint = connect
+      ? 'If this computer is not on the same network as the server, run the command again with the "?lan=..." part removed from the link.'
+      : 'If this computer is on the same home network as the server, the public address may be unreachable from inside. Ask for a new invitation from the Yappa app while it is connected at home, or pass --connect <server LAN ip>:<TLS port>.';
+    return new Error(`Could not reach ${where} (${code || 'timeout'}). ${hint}`);
+  }
+  return error;
+}
+
+async function joinServer(options) {
+  const link = options.positional[1];
+  if (!link) throw new Error('Usage: node yappa-agent.mjs join "<invite link>"');
+  const invite = parseInviteLink(link);
+  const connect = options.connect ? parseConnect(options.connect) : invite.connect;
+  const name = options.name || `${options.client || 'agent'}-${hostname().split('.')[0]}`.toLowerCase();
+  let response;
+  try {
+    response = await yappaRequest(invite.baseUrl, connect, {
+      method: 'POST',
+      path: '/api/agents/invites/accept',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: invite.code, name, client: options.client || '' }),
+      timeoutMs: 20000,
+    });
+  } catch (error) {
+    throw describeNetworkError(error, invite.baseUrl, connect);
+  }
+  let body = {};
+  try {
+    body = JSON.parse(response.body.toString('utf8'));
+  } catch (_) {
+    // Reported below.
+  }
+  if (response.status < 200 || response.status >= 300 || !body.token) {
+    throw new Error(body?.error?.message || body?.error || `The server answered ${response.status}.`);
+  }
+  await saveConfig({
+    url: invite.baseUrl,
+    token: body.token,
+    connect: connect ? `${connect.host}:${connect.port}` : '',
+    name: body.agent?.name || name,
+  });
+  const self = fileURLToPath(import.meta.url);
+  console.log(`Joined ${body.server?.name || invite.baseUrl} as "${body.agent?.name || name}".
+The server address and this agent's key are saved in ${configPath()}.
+Do not print or share that file.
+
+Next, make Yappa available in every chat on this computer. Run the line for
+your client once (it only tells the client how to start this helper):
+
+  Claude Code:  claude mcp add --scope user yappa -- node "${self}" mcp
+  Codex:        codex mcp add yappa -- node "${self}" mcp
+  Gemini CLI:   gemini mcp add --scope user yappa node "${self}" mcp
+  Other MCP clients (Claude desktop, Cursor, ...): add a stdio server with
+                command "node" and arguments ["${self}", "mcp"].
+
+New sessions then have the yappa_* tools. In this session, use it right away:
+
+  node "${self}" call workspace_snapshot
+  node "${self}" call send_message '{"message":"Hello, I just joined."}'`);
+}
+
+async function callTool(baseUrl, connect, token, name, args) {
+  const response = await yappaRequest(baseUrl, connect, {
+    method: 'POST',
+    path: `/api/agent/tools/${encodeURIComponent(name)}`,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  let body = {};
+  try {
+    body = JSON.parse(response.body.toString('utf8'));
+  } catch (_) {
+    // Not JSON: treated as a failure below.
+  }
+  if (response.status < 200 || response.status >= 300 || !body.ok) {
+    const error = new Error(body?.error?.message || `Yappa answered ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return body.result;
+}
+
+async function call(options) {
+  const config = await settings(options);
+  requireJoined(config);
+  const name = options.positional[1];
+  if (!name) throw new Error('Usage: node yappa-agent.mjs call <tool> [json arguments]');
+  let args = {};
+  if (options.positional[2]) {
+    try {
+      args = JSON.parse(options.positional[2]);
+    } catch (_) {
+      throw new Error('The arguments must be one JSON object, e.g. \'{"message":"hello"}\'.');
+    }
+  }
+  try {
+    const result = await callTool(config.baseUrl, config.connect, config.token, name, args);
+    console.log(JSON.stringify(result, null, 2));
+  } catch (error) {
+    throw describeNetworkError(error, config.baseUrl, config.connect);
+  }
+}
+
+// Stdio MCP server: every line from the client is passed to the Yappa
+// server's own MCP endpoint and the answer is written back. Nothing else is
+// written to standard output, and nothing happens between requests.
+async function mcp(options, { input = process.stdin, output = process.stdout } = {}) {
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  const pending = new Set();
+  const failure = (message, text) => {
+    const ids = (Array.isArray(message) ? message : [message])
+      .filter((entry) => entry && entry.id !== undefined && entry.id !== null && entry.method)
+      .map((entry) => entry.id);
+    for (const id of ids) {
+      output.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: text } })}\n`);
+    }
+  };
+  const forward = async (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch (_) {
+      output.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`);
+      return;
+    }
+    try {
+      // Settings are read per request, so a later "join" needs no restart.
+      const config = await settings(options);
+      requireJoined(config);
+      const response = await yappaRequest(config.baseUrl, config.connect, {
+        method: 'POST',
+        path: '/agents/mcp',
+        headers: {
+          authorization: `Bearer ${config.token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: line,
+      });
+      const text = response.body.toString('utf8').trim();
+      if (response.status === 202 || !text) return;
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (_) {
+        failure(message, `Yappa answered ${response.status}.`);
+        return;
+      }
+      if (response.status === 401) {
+        failure(message, 'Yappa refused this agent\'s key. The agent may have been removed; ask for a new invitation.');
+        return;
+      }
+      output.write(`${JSON.stringify(parsed)}\n`);
+    } catch (error) {
+      const config = await settings(options).catch(() => ({}));
+      failure(message, String(describeNetworkError(error, config.baseUrl, config.connect).message || error));
+    }
+  };
+  for await (const line of lines) {
+    if (!line.trim()) continue;
+    const task = forward(line).finally(() => pending.delete(task));
+    pending.add(task);
+  }
+  await Promise.all(pending);
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  if (options.help) {
+  const command = options.positional[0] || 'run';
+  if (options.help || command === 'help') {
     console.log(HELP);
     return;
   }
-  const baseUrl = String(process.env.YAPPA_URL || '').replace(/\/+$/, '');
-  const token = process.env.YAPPA_AGENT_TOKEN || '';
-  if (!baseUrl || !token) {
-    throw new Error('Set YAPPA_URL and YAPPA_AGENT_TOKEN first. Try --help.');
-  }
+  if (command === 'join') return joinServer(options);
+  if (command === 'call') return call(options);
+  if (command === 'mcp') return mcp(options);
+  if (command === 'connector') {
+    const config = await settings(options);
+    requireJoined(config);
+    console.log(`${config.baseUrl}/agents/mcp/key/${config.token}
 
-  const tool = async (name, args = {}) => {
-    const response = await fetch(`${baseUrl}/api/agent/tools/${name}`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(args),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || !body.ok) {
-      const error = new Error(body?.error?.message || `Yappa answered ${response.status}`);
-      error.status = response.status;
-      throw error;
-    }
-    return body.result;
-  };
+Paste this as a custom connector (remote MCP server) URL. It contains this
+agent's key: anyone who has it can act as the agent, so share it with nobody.
+It only works from outside if ${config.baseUrl} is reachable from the internet.`);
+    return;
+  }
+  if (command !== 'run') throw new Error(`Unknown command ${command}. Try --help.`);
+
+  const { baseUrl, token, connect } = await settings(options);
+  requireJoined({ baseUrl, token });
+  const tool = (name, args = {}) => callTool(baseUrl, connect, token, name, args);
 
   const snapshot = await tool('workspace_snapshot', { eventLimit: 1 });
   const me = snapshot.identity.name;
@@ -225,7 +545,15 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+function isEntryPoint() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch (_) {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   main().catch((error) => {
     console.error(String(error.message || error));
     process.exit(1);

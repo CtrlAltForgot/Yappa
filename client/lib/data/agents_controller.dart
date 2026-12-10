@@ -34,6 +34,10 @@ class AgentsController extends ChangeNotifier {
 
   String? _serverId;
   String? _baseUrl;
+
+  /// "ip:port" of the server on the home network while this client is
+  /// connected that way, otherwise null. Read when an invitation is made.
+  String? Function()? _lanTarget;
   String? _token;
 
   AgentsOverview _overview = AgentsOverview.unavailable;
@@ -66,17 +70,20 @@ class AgentsController extends ChangeNotifier {
     required String serverId,
     required String baseUrl,
     required String token,
+    String? Function()? lanTarget,
   }) {
     if (_serverId != serverId) _reset();
     _serverId = serverId;
     _baseUrl = baseUrl;
     _token = token;
+    _lanTarget = lanTarget;
   }
 
   void detach() {
     _serverId = null;
     _baseUrl = null;
     _token = null;
+    _lanTarget = null;
     _reset();
     notifyListeners();
   }
@@ -276,14 +283,49 @@ class AgentsController extends ChangeNotifier {
     return inviteMessage(
       baseUrl: _baseUrl ?? '',
       path: invite['path']?.toString() ?? '/agent-invite/${invite['code']}',
+      lan: _lanTarget?.call(),
+      named: trimmed.isNotEmpty,
     );
   }
 
-  static String inviteMessage({required String baseUrl, required String path}) {
+  static final RegExp _lanPattern = RegExp(
+    r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}$',
+  );
+
+  /// The one message to paste to an agent. It holds the two commands that
+  /// join, so it works even where the agent cannot open the link itself.
+  /// With [lan] ("ip:port") the commands dial the server on the home
+  /// network, where its public address is often unreachable, and still
+  /// check its certificate.
+  static String inviteMessage({
+    required String baseUrl,
+    required String path,
+    String? lan,
+    bool named = true,
+  }) {
     final base = baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    final uri = Uri.tryParse(base);
+    final target = lan != null && _lanPattern.hasMatch(lan) && uri != null
+        ? lan
+        : null;
+    final connectTo = target == null
+        ? ''
+        : ' --connect-to ${uri!.host}:${uri.port}:$target';
+    final link = '$base$path${target == null ? '' : '?lan=$target'}';
+    const helper = '~/.config/yappa-agent/yappa-agent.mjs';
+    final name = named ? '' : ' --name <a-short-name-for-yourself>';
+    final network = target == null
+        ? ''
+        : ' These commands reach the server over my home network. From any '
+              'other network, remove "--connect-to ..." and "?lan=...".';
     return 'You are invited to join my Yappa server as an agent, so we can '
-        'coordinate there and I can message you. Open this link and follow '
-        'the instructions on it: $base$path';
+        'coordinate there and I can message you from it. Run these two '
+        'commands in a terminal (they need Node.js 18 or newer), then do '
+        'what the second one prints so Yappa is available in all your '
+        'chats.$network\n\n'
+        "curl -fsS$connectTo --create-dirs -o $helper '$base/agents/yappa-agent.mjs'\n"
+        "node $helper join '$link'$name\n\n"
+        'Full instructions are at that link.';
   }
 
   Future<void> cancelInvite(String inviteId) async {

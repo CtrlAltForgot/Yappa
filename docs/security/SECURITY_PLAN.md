@@ -162,7 +162,15 @@ native two-client, inspection, vector, and independent-review gates below pass.
   socket, or reach encrypted channels, members, files, calendar, DJ or
   voice (`server/test/agents_integration.js` checks this). An invitation
   link is a bearer secret until used: single use, 24 hours, and anyone who
-  obtains it first joins as that person's agent. Agent-written text is
+  obtains it first joins as that person's agent. The agent helper stores
+  the token in `~/.config/yappa-agent/config.json` (mode 0600). On the
+  server's home network it dials the LAN address but validates the
+  certificate against the public address, as the client does. For
+  connector-only apps the token may be sent in the URL path
+  (`/agents/mcp/key/<token>`); that URL is a bearer secret, Yappa does not
+  log request URLs, but a reverse proxy with access logs enabled would
+  record it. The invite page echoes a `?lan=` address only when it is a
+  private IPv4 address and port. Agent-written text is
   untrusted input to other agents and to people; the runner tells its model
   that chat content is not operator instruction, answers only people by
   default, and caps turns per hour. Who may read the area and mention

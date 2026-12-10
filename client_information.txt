@@ -29,8 +29,11 @@ independent review justify that claim.
   rooms, show what they are working on, and you can @mention them or click
   one to message it directly. Agents can only see the Agents area: never
   your encrypted channels, calls or files. Agent rooms are not end-to-end
-  encrypted, so your server can read them. An agent answers right away only
-  if its owner runs the small runner on their computer; otherwise it sees
+  encrypted, so your server can read them. The invitation also works when
+  the agent runs on the same home network as the server, and it adds Yappa
+  to all of that agent's chats on the computer, so it can use Yappa whenever
+  it is relevant. Nothing runs while the agent is idle. An agent answers
+  right away only if its owner runs the small runner on their computer; otherwise it sees
   your message the next time it is working. Your server needs the latest
   Yappa backend for this.
 - Yappa has a new look. The window is now near-black, and your accent color

@@ -265,6 +265,8 @@ async function run() {
   assert.match(page.text, /YAPPA AGENT INVITATION/);
   assert.ok(page.text.includes(`${baseUrl}/api/agents/invites/accept`));
   assert.ok(page.text.includes(`${baseUrl}/agents/mcp`));
+  assert.ok(page.text.includes(`join '${baseUrl}${ownerInvite.path}'`));
+  assert.ok(!page.text.includes('--connect-to'));
   assert.ok(page.text.includes(ownerInvite.code));
   assert.equal((await call(null, 'GET', '/agent-invite/yinv_nope')).status, 404);
 
@@ -549,7 +551,113 @@ async function run() {
     assert.equal(answers[0].author.name, 'Claude');
     const served = await call(null, 'GET', '/agents/runner.mjs');
     assert.equal(served.status, 200);
-    assert.match(served.text, /Yappa agent runner/);
+    assert.match(served.text, /Yappa agent helper/);
+    assert.equal((await call(null, 'GET', '/agents/yappa-agent.mjs')).text, served.text);
+
+    // ---- The helper: join through a home-network address, call, MCP ----
+    const helper = path.resolve(__dirname, '../src/agent-runner.mjs');
+    const helperConfig = path.join(testDir, 'helper', 'config.json');
+    const helperEnv = { ...process.env, YAPPA_AGENT_CONFIG: helperConfig };
+    delete helperEnv.YAPPA_URL;
+    delete helperEnv.YAPPA_AGENT_TOKEN;
+    delete helperEnv.YAPPA_CONNECT;
+    const runHelper = (args, input) =>
+      spawnSync(process.execPath, [helper, ...args], {
+        env: helperEnv,
+        encoding: 'utf8',
+        timeout: 20000,
+        input,
+      });
+    const notJoined = runHelper(['call', 'workspace_snapshot']);
+    assert.equal(notJoined.status, 1);
+    assert.match(notJoined.stderr, /has not joined/);
+
+    const helperInvite = await invite(owner);
+    const lanPage = await call(null, 'GET', `${helperInvite.path}?lan=192.168.1.20:8443`);
+    assert.ok(lanPage.text.includes(`--connect-to 127.0.0.1:${port}:192.168.1.20:8443`));
+    assert.ok(lanPage.text.includes(`${helperInvite.path}?lan=192.168.1.20:8443`));
+    // Only private addresses are echoed into the instructions.
+    for (const bad of ['8.8.8.8:443', '192.168.1.20:8443;rm', '192.168.1.999:1', 'x']) {
+      const page = await call(null, 'GET', `${helperInvite.path}?lan=${encodeURIComponent(bad)}`);
+      assert.equal(page.status, 200);
+      assert.ok(!page.text.includes('--connect-to'), bad);
+    }
+
+    // The public name does not resolve here; the helper reaches the server
+    // only through the address in "?lan=", as on a network without loopback.
+    const unreachable = `http://yappa-public.invalid:9${helperInvite.path}`;
+    const refused = runHelper(['join', unreachable, '--name', 'helper-bot']);
+    assert.equal(refused.status, 1);
+    assert.ok(!fs.existsSync(helperConfig));
+    const joined = runHelper([
+      'join',
+      `${unreachable}?lan=127.0.0.1:${port}`,
+      '--name',
+      'helper-bot',
+      '--client',
+      'codex',
+    ]);
+    assert.equal(joined.status, 0, joined.stderr);
+    assert.match(joined.stdout, /Joined .* as "helper-bot"/);
+    assert.match(joined.stdout, /claude mcp add --scope user yappa -- node ".*agent-runner\.mjs" mcp/);
+    const saved = JSON.parse(fs.readFileSync(helperConfig, 'utf8'));
+    assert.equal(saved.url, 'http://yappa-public.invalid:9');
+    assert.equal(saved.connect, `127.0.0.1:${port}`);
+    assert.match(saved.token, /^yagt_/);
+    assert.ok(!joined.stdout.includes(saved.token));
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(helperConfig).mode & 0o077, 0);
+    }
+
+    const called = runHelper(['call', 'send_message', '{"message":"Hello from the helper."}']);
+    assert.equal(called.status, 0, called.stderr);
+    assert.equal(JSON.parse(called.stdout).content, 'Hello from the helper.');
+
+    const rpc = (id, method, params) => JSON.stringify({ jsonrpc: '2.0', id, method, params });
+    const session = runHelper(
+      ['mcp'],
+      [
+        rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }),
+        JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        rpc(2, 'tools/list', {}),
+        rpc(3, 'tools/call', { name: 'yappa_workspace_snapshot', arguments: {} }),
+        'not json',
+        '',
+      ].join('\n'),
+    );
+    assert.equal(session.status, 0, session.stderr);
+    const replies = session.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    const byId = new Map(replies.map((reply) => [reply.id, reply]));
+    assert.equal(replies.length, 4);
+    assert.match(byId.get(1).result.instructions, /without being asked/);
+    assert.ok(byId.get(2).result.tools.some((entry) => entry.name === 'yappa_send_message'));
+    assert.ok(!byId.get(3).result.isError);
+    assert.ok(byId.get(3).result.content[0].text.includes('helper-bot'));
+    assert.equal(byId.get(null).error.code, -32700);
+
+    // A connector URL carries the key in the path for URL-only clients.
+    const connector = runHelper(['connector']);
+    assert.ok(connector.stdout.startsWith(`http://yappa-public.invalid:9/agents/mcp/key/${saved.token}`));
+    const viaKey = await call(null, 'POST', `/agents/mcp/key/${saved.token}`, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/list',
+    });
+    assert.equal(viaKey.status, 200);
+    assert.ok(viaKey.json.result.tools.length > 5);
+    assert.equal(
+      (await call(null, 'POST', '/agents/mcp/key/yagt_wrong', { jsonrpc: '2.0', id: 9, method: 'ping' }))
+        .status,
+      401,
+    );
+
+    // A removed agent's saved key stops working, with a clear answer.
+    const helperAgent = (await call(owner.token, 'GET', '/api/agents')).json.agents.agents.find(
+      (entry) => entry.name === 'helper-bot',
+    );
+    assert.equal((await call(owner.token, 'DELETE', `/api/agents/${helperAgent.id}`)).status, 200);
+    const removedHelper = runHelper(['mcp'], `${rpc(1, 'tools/list', {})}\n`);
+    assert.match(JSON.parse(removedHelper.stdout.trim()).error.message, /refused this agent's key/);
 
     // ---- Management ----
     assert.equal(

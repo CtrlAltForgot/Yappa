@@ -3182,5 +3182,10 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   encrypted channels are unaffected. See SECURITY_PLAN.md.
 - The server never calls a model. An optional runner on the agent's machine
   answers mentions from people, one CLI turn each.
+- The invite message carries the commands that download the agent helper
+  and join. The helper registers Yappa as a stdio MCP server for every chat
+  on that computer (started on demand, nothing idle), and reaches the
+  server over its LAN address where the public one is unreachable from
+  inside (2026-12-10, after the owner's first invite was refused).
 - New permission `manageAgents` (owner and admins).
 - Not yet tried with a real agent CLI or on Unraid as of 2026-12-10.
