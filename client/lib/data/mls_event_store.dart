@@ -321,8 +321,22 @@ class MlsEventStore {
   final String _channelId;
   final File _file;
   final File _pending;
+
+  /// New events are appended here one encrypted record at a time, so storing
+  /// a message costs the same however long the history is. The journal is
+  /// folded into the snapshot file every [_journalCompactAfter] events.
+  final File _journal;
+  Uint8List? _journalId;
+  int _journalCount = 0;
+  Uint8List _journalLastMac = Uint8List(16);
+  bool _journalNeedsCompaction = false;
   List<MlsApplicationEvent> _events;
   Map<String, MlsHistoryRecoveryReceipt> _recoveries;
+
+  static const _journalMagic = [0x59, 0x4d, 0x4a, 0x31]; // "YMJ1"
+  static const _journalHeaderBytes = 20;
+  static const _journalCompactAfter = 256;
+  static const _maxJournalRecordBytes = 512 * 1024;
 
   MlsEventStore._({
     required Uint8List key,
@@ -338,6 +352,7 @@ class MlsEventStore {
        _channelId = channelId,
        _file = file,
        _pending = File('${file.path}.pending'),
+       _journal = File(_journalPath(file)),
        _events = events,
        _recoveries = recoveries;
 
@@ -368,7 +383,10 @@ class MlsEventStore {
     final pending = File('${file.path}.pending');
     final keyName = '$_keyPrefix$scope';
     var encodedKey = await secretStorage.read(keyName);
-    final hasFile = await file.exists() || await pending.exists();
+    final hasFile =
+        await file.exists() ||
+        await pending.exists() ||
+        await File(_journalPath(file)).exists();
     if (encodedKey == null && hasFile) {
       throw const FormatException(
         'Encrypted MLS history exists but its OS-protected key is missing.',
@@ -412,7 +430,13 @@ class MlsEventStore {
       store._events = snapshot.events;
       store._recoveries = snapshot.recoveries;
     }
+    await store._replayJournal();
     return store;
+  }
+
+  static String _journalPath(File file) {
+    final path = file.path;
+    return '${path.substring(0, path.length - '.bin'.length)}.journal';
   }
 
   List<MlsApplicationEvent> get events => List.unmodifiable(_events);
@@ -601,9 +625,166 @@ class MlsEventStore {
       target: target,
       senderIsOwner: senderIsOwner,
     );
-    final next = [..._events, event];
-    await _persist(next);
-    _events = next;
+    if (_journalNeedsCompaction || _journalCount >= _journalCompactAfter) {
+      final next = [..._events, event];
+      await _persist(next);
+      _events = next;
+      return;
+    }
+    await _appendToJournal(event);
+    _events = [..._events, event];
+  }
+
+  Uint8List _journalAad(Uint8List journalId, int index, List<int> previousMac) {
+    return Uint8List.fromList([
+      ..._aad,
+      ...utf8.encode(
+        '|journal-v1|${base64Url.encode(journalId)}|$index|'
+        '${base64Url.encode(previousMac)}',
+      ),
+    ]);
+  }
+
+  /// Each record is sealed to its position and to the record before it, so a
+  /// record cannot be removed from the middle, reordered, or moved between
+  /// journals without failing authentication.
+  Future<void> _appendToJournal(MlsApplicationEvent event) async {
+    final creating = _journalId == null;
+    final journalId =
+        _journalId ??
+        Uint8List.fromList(
+          await SecretKeyData.random(length: 16).extractBytes(),
+        );
+    final plaintext = Uint8List.fromList(
+      utf8.encode(jsonEncode(_encodeEvent(event))),
+    );
+    final nonce = _cipher.newNonce();
+    final box = await _cipher.encrypt(
+      plaintext,
+      secretKey: SecretKey(_key),
+      nonce: nonce,
+      aad: _journalAad(journalId, _journalCount, _journalLastMac),
+    );
+    plaintext.fillRange(0, plaintext.length, 0);
+    final sealedLength = nonce.length + box.cipherText.length + 16;
+    if (sealedLength > _maxJournalRecordBytes) {
+      throw const FormatException('Encrypted MLS history record is oversized.');
+    }
+    final length = ByteData(4)..setUint32(0, sealedLength);
+    final bytes = Uint8List.fromList([
+      if (creating) ..._journalMagic,
+      if (creating) ...journalId,
+      ...length.buffer.asUint8List(),
+      ...nonce,
+      ...box.cipherText,
+      ...box.mac.bytes,
+    ]);
+    try {
+      await _journal.writeAsBytes(
+        bytes,
+        mode: creating ? FileMode.write : FileMode.append,
+        flush: true,
+      );
+      if (creating) await _restrictFile(_journal);
+    } catch (_) {
+      // Whatever reached the disk is unknown: rewrite everything next time
+      // instead of appending after a possibly half-written record.
+      _journalNeedsCompaction = true;
+      rethrow;
+    }
+    _journalId = journalId;
+    _journalCount += 1;
+    _journalLastMac = Uint8List.fromList(box.mac.bytes);
+  }
+
+  Future<void> _replayJournal() async {
+    if (!await _journal.exists()) return;
+    final bytes = await _journal.readAsBytes();
+    if (bytes.length < _journalHeaderBytes) {
+      // The app stopped while the very first record was being written.
+      _journalNeedsCompaction = true;
+      return;
+    }
+    for (var index = 0; index < _journalMagic.length; index += 1) {
+      if (bytes[index] != _journalMagic[index]) {
+        throw const FormatException('Invalid encrypted MLS history.');
+      }
+    }
+    final journalId = Uint8List.fromList(
+      bytes.sublist(_journalMagic.length, _journalHeaderBytes),
+    );
+    final events = [..._events];
+    final sequences = {for (final event in events) event.serverSequence: event};
+    final eventIds = {for (final event in events) event.eventId};
+    var previousMac = Uint8List(16);
+    var count = 0;
+    var offset = _journalHeaderBytes;
+    var torn = false;
+    while (offset < bytes.length) {
+      if (bytes.length - offset < 4) {
+        torn = true;
+        break;
+      }
+      final sealedLength = ByteData.sublistView(
+        bytes,
+        offset,
+        offset + 4,
+      ).getUint32(0);
+      if (sealedLength < 28 || sealedLength > _maxJournalRecordBytes) {
+        throw const FormatException('Invalid encrypted MLS history.');
+      }
+      if (bytes.length - offset - 4 < sealedLength) {
+        // Only a record cut short by the app stopping mid-write may be
+        // dropped. A complete record that fails authentication is tampering.
+        torn = true;
+        break;
+      }
+      final sealed = bytes.sublist(offset + 4, offset + 4 + sealedLength);
+      final mac = sealed.sublist(sealed.length - 16);
+      late final MlsApplicationEvent event;
+      try {
+        final plaintext = await _cipher.decrypt(
+          SecretBox(
+            sealed.sublist(12, sealed.length - 16),
+            nonce: sealed.sublist(0, 12),
+            mac: Mac(mac),
+          ),
+          secretKey: SecretKey(_key),
+          aad: _journalAad(journalId, count, previousMac),
+        );
+        event = _decodeEvent(
+          Map<String, dynamic>.from(jsonDecode(utf8.decode(plaintext)) as Map),
+        );
+      } catch (_) {
+        throw const FormatException('Invalid encrypted MLS history.');
+      }
+      final existing = sequences[event.serverSequence];
+      if (existing != null) {
+        // Already folded into the snapshot before the journal was removed.
+        if (_canonicalJson(_encodeEvent(existing)) !=
+            _canonicalJson(_encodeEvent(event))) {
+          throw const FormatException('Invalid encrypted MLS history.');
+        }
+      } else {
+        if (event.channelId != _channelId ||
+            events.length >= _maxEvents ||
+            !eventIds.add(event.eventId) ||
+            (events.isNotEmpty &&
+                event.serverSequence <= events.last.serverSequence)) {
+          throw const FormatException('Invalid encrypted MLS history.');
+        }
+        events.add(event);
+        sequences[event.serverSequence] = event;
+      }
+      previousMac = Uint8List.fromList(mac);
+      count += 1;
+      offset += 4 + sealedLength;
+    }
+    _events = events;
+    _journalId = journalId;
+    _journalCount = count;
+    _journalLastMac = previousMac;
+    _journalNeedsCompaction = torn;
   }
 
   Future<void> close() async {
@@ -648,6 +829,13 @@ class MlsEventStore {
     if (await _file.exists()) await _file.delete();
     await _pending.rename(_file.path);
     await _restrictFile(_file);
+    // The snapshot now holds everything the journal did. If the app stops
+    // before this delete, replaying the journal finds its events present.
+    if (await _journal.exists()) await _journal.delete();
+    _journalId = null;
+    _journalCount = 0;
+    _journalLastMac = Uint8List(16);
+    _journalNeedsCompaction = false;
   }
 
   Future<_MlsEventStoreSnapshot> _decode(List<int> encrypted) async {

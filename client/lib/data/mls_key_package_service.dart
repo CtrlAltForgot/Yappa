@@ -55,6 +55,15 @@ class MlsKeyPackageService {
   final String token;
   final Ed25519 _ed25519 = Ed25519();
 
+  /// The last credential directory the server returned, and its age.
+  List<MlsDeviceCredential>? _credentials;
+  Stopwatch? _credentialsFetchedAt;
+
+  /// Bindings whose YUID signature already verified. The check is a pure
+  /// function of these bytes, so repeating it for every message only cost
+  /// time: the directory is re-read on each sync and rarely changes.
+  final Set<String> _verifiedBindings = {};
+
   MlsKeyPackageService({
     required this.api,
     required this.localDevice,
@@ -151,22 +160,41 @@ class MlsKeyPackageService {
     return VerifiedMlsKeyPackage(claimed: claimed, binding: binding);
   }
 
-  Future<List<VerifiedMlsDeviceBinding>> fetchVerifiedDirectory() async {
-    return _fetchVerifiedDirectory(activeOnly: true);
+  /// [maxAge] lets a caller that only renders messages reuse a directory
+  /// fetched moments ago. Anything that changes or checks group membership
+  /// keeps the default and always asks the server.
+  Future<List<VerifiedMlsDeviceBinding>> fetchVerifiedDirectory({
+    Duration maxAge = Duration.zero,
+  }) async {
+    return _fetchVerifiedDirectory(activeOnly: true, maxAge: maxAge);
   }
 
-  Future<List<VerifiedMlsDeviceBinding>>
-  fetchVerifiedHistoricalDirectory() async {
-    return _fetchVerifiedDirectory(activeOnly: false);
+  Future<List<VerifiedMlsDeviceBinding>> fetchVerifiedHistoricalDirectory({
+    Duration maxAge = Duration.zero,
+  }) async {
+    return _fetchVerifiedDirectory(activeOnly: false, maxAge: maxAge);
   }
 
   Future<List<VerifiedMlsDeviceBinding>> _fetchVerifiedDirectory({
     required bool activeOnly,
+    required Duration maxAge,
   }) async {
-    final credentials = await api.fetchMlsDeviceCredentials(
-      baseUrl: baseUrl,
-      token: token,
-    );
+    final cached = _credentials;
+    final cachedAt = _credentialsFetchedAt;
+    final List<MlsDeviceCredential> credentials;
+    if (cached != null &&
+        cachedAt != null &&
+        maxAge > Duration.zero &&
+        cachedAt.elapsed < maxAge) {
+      credentials = cached;
+    } else {
+      credentials = await api.fetchMlsDeviceCredentials(
+        baseUrl: baseUrl,
+        token: token,
+      );
+      _credentials = credentials;
+      _credentialsFetchedAt = Stopwatch()..start();
+    }
     if (credentials.length > 10000) {
       throw const FormatException('The MLS credential directory is oversized.');
     }
@@ -281,17 +309,25 @@ class MlsKeyPackageService {
       'yappa-mls-credential-v1|${localDevice.serverId}|$yuid|'
       '$deviceId|$canonicalSignatureKey',
     );
-    final valid = await _ed25519.verify(
-      message,
-      signature: Signature(
-        identityBindingSignature,
-        publicKey: SimplePublicKey(yuidPublicKey, type: KeyPairType.ed25519),
-      ),
-    );
-    if (!valid) {
-      throw const FormatException(
-        'The MLS credential is not authorized by its YUID.',
+    final verifiedKey =
+        '${base64Url.encode(message)}|'
+        '${base64Url.encode(yuidPublicKey)}|'
+        '${base64Url.encode(identityBindingSignature)}';
+    if (!_verifiedBindings.contains(verifiedKey)) {
+      final valid = await _ed25519.verify(
+        message,
+        signature: Signature(
+          identityBindingSignature,
+          publicKey: SimplePublicKey(yuidPublicKey, type: KeyPairType.ed25519),
+        ),
       );
+      if (!valid) {
+        throw const FormatException(
+          'The MLS credential is not authorized by its YUID.',
+        );
+      }
+      if (_verifiedBindings.length >= 20000) _verifiedBindings.clear();
+      _verifiedBindings.add(verifiedKey);
     }
     return VerifiedMlsDeviceBinding(
       yuid: yuid,
