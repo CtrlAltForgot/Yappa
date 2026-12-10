@@ -149,6 +149,9 @@ class RealtimeClient {
   /// The DJ room changed: the song, votes, queue or listeners.
   final void Function(Map<String, dynamic> state)? onDjState;
 
+  /// Something changed in the Agents area: a message, the roster, a room.
+  final void Function(Map<String, dynamic> event)? onAgentsEvent;
+
   /// A short DJ room message, such as a song that was skipped.
   final void Function(String message)? onDjNotice;
 
@@ -214,6 +217,7 @@ class RealtimeClient {
     this.onFilesChanged,
     this.onPermissionsChanged,
     this.onDjState,
+    this.onAgentsEvent,
     this.onDjNotice,
     this.onDjChanged,
     this.onDjPlaylists,
@@ -504,6 +508,14 @@ class RealtimeClient {
 
     socket.on('files:changed', (_) {
       onFilesChanged?.call();
+    });
+
+    socket.on('agents:event', (payload) {
+      try {
+        onAgentsEvent?.call(_asMap(payload));
+      } catch (error) {
+        onError('Failed to parse agents update: $error');
+      }
     });
 
     socket.on('dj:state', (payload) {

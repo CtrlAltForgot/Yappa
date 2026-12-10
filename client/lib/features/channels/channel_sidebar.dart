@@ -1624,6 +1624,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     ServerAppIds.files => Icons.folder_shared_rounded,
     ServerAppIds.dj => Icons.album_rounded,
     ServerAppIds.voices => Icons.record_voice_over_rounded,
+    ServerAppIds.agents => Icons.smart_toy_rounded,
     _ => Icons.apps_rounded,
   };
 

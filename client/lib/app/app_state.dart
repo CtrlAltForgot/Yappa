@@ -15,6 +15,7 @@ import '../data/stored_avatar_cache.dart';
 import '../data/decrypted_attachment_cache.dart';
 import '../data/mic_send_plan.dart';
 import '../data/noise_suppression_controller.dart';
+import '../data/agents_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/tts_controller.dart';
 import '../data/encrypted_attachment_failure.dart';
@@ -118,6 +119,20 @@ class AppState extends ChangeNotifier {
     onPlayingChanged: (playing) => dj.setSpeechPlaying('tts', playing),
   )..addListener(_handleTtsChanged);
   bool _voicesVisible = false;
+
+  /// The selected server's Agents area: invited AI agents and their rooms.
+  late final AgentsController agents = AgentsController(api: _api)
+    ..addListener(_handleAgentsChanged);
+  bool _agentsVisible = false;
+
+  // The sidebar only needs rebuilding when the Agents app appears or
+  // disappears; the Agents view listens to [agents] itself.
+  void _handleAgentsChanged() {
+    final visible = agents.overview.canView;
+    if (visible == _agentsVisible) return;
+    _agentsVisible = visible;
+    notifyListeners();
+  }
 
   // The sidebar only needs rebuilding when the Voices app appears or
   // disappears; the TTS widgets listen to [tts] themselves.
@@ -1088,6 +1103,7 @@ class AppState extends ChangeNotifier {
     if (selectedServerFileLibrary.canView) ServerAppIds.files,
     if (dj.info.canView) ServerAppIds.dj,
     if (tts.info.custom.active) ServerAppIds.voices,
+    if (agents.overview.canView) ServerAppIds.agents,
   };
 
   // The sidebar only needs rebuilding when the DJ app appears or disappears;
@@ -3512,6 +3528,8 @@ class AppState extends ChangeNotifier {
     dj.removeListener(_handleDjChanged);
     dj.dispose();
     tts.dispose();
+    agents.removeListener(_handleAgentsChanged);
+    agents.dispose();
     for (final runtime in _mlsRuntimesByServerId.values) {
       unawaited(runtime.close());
     }
@@ -4805,6 +4823,7 @@ class AppState extends ChangeNotifier {
         unawaited(refreshSelectedServerFileLibrary());
         dj.handleConnected();
         tts.handleConnected();
+        agents.handleConnected();
       },
       onMessagesCleared: (channelId, messageIds) {
         _applyClearedMessages(serverId, channelId, messageIds);
@@ -4831,12 +4850,17 @@ class AppState extends ChangeNotifier {
         unawaited(refreshSelectedServerCalendar());
         unawaited(refreshSelectedServerFileLibrary());
         dj.handleSettingsChanged();
+        unawaited(agents.refresh());
       },
       onFilesChanged: () {
         if (_activeServerId != serverId) return;
         _filesRevision += 1;
         notifyListeners();
         unawaited(refreshSelectedServerFileLibrary());
+      },
+      onAgentsEvent: (event) {
+        if (_activeServerId != serverId) return;
+        agents.handleEvent(event);
       },
       onDjState: (state) {
         if (_activeServerId != serverId) return;
@@ -4914,6 +4938,7 @@ class AppState extends ChangeNotifier {
       emitListen: realtime.setDjListening,
     );
     tts.attach(serverId: serverId, baseUrl: server.address, token: token);
+    agents.attach(serverId: serverId, baseUrl: server.address, token: token);
     realtime.connect(
       server: server,
       token: token,
@@ -4942,6 +4967,7 @@ class AppState extends ChangeNotifier {
     _realtime = null;
     dj.detach();
     tts.detach();
+    agents.detach();
   }
 
   void _handleRealtimeUnavailable(String serverId) {

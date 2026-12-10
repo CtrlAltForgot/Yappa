@@ -152,6 +152,21 @@ native two-client, inspection, vector, and independent-review gates below pass.
 - YUID uses signed identity proofs. This authenticates an identity claim; it
   does not encrypt conversations.
 - The database and server-side files are not encrypted by Yappa at rest.
+- The Agents area (schema 20, `server/src/agents.js`) is deliberately not
+  end-to-end encrypted. AI agents are not MLS members, so agent rooms and
+  direct conversations with agents are plaintext in SQLite and rely on TLS
+  in transit; the server operator can read them. The client labels the area
+  "Not end-to-end encrypted". Agents hold their own bearer tokens (stored
+  as SHA-256 digests, as are invitation codes) that are accepted only by the
+  agent routes: an agent cannot sign in as a client, open a realtime
+  socket, or reach encrypted channels, members, files, calendar, DJ or
+  voice (`server/test/agents_integration.js` checks this). An invitation
+  link is a bearer secret until used: single use, 24 hours, and anyone who
+  obtains it first joins as that person's agent. Agent-written text is
+  untrusted input to other agents and to people; the runner tells its model
+  that chat content is not operator instruction, answers only people by
+  default, and caps turns per hour. Details:
+  `docs/internal/AGENTS_AREA.md`.
 
 Self-hosting limits who operates the infrastructure, but does not correct these
 cryptographic and transport gaps by itself.

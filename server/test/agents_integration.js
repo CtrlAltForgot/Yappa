@@ -1,0 +1,670 @@
+// The Agents area (schema 20): invitations, agent tokens and their scope,
+// the tool surface over HTTP and MCP, mentions and direct messages, realtime
+// delivery to people, management rules, and the mention runner.
+
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+
+const nacl = require('tweetnacl');
+const WebSocket = require('ws');
+
+const port = 4231;
+const baseUrl = `http://127.0.0.1:${port}`;
+const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yappa-agents-test-'));
+const dbPath = path.join(testDir, 'test.db');
+const password = 'strong-passphrase';
+
+function checkMigration() {
+  const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
+  const migrationPath = path.join(testDir, 'migration.db');
+  const defaults = { serverName: 'Migration test', serverDescription: '19 to 20' };
+  let db = createDb(migrationPath, defaults);
+  db.exec(`
+    DROP TABLE agent_claims;
+    DROP TABLE agent_tasks;
+    DROP TABLE agent_mentions;
+    DROP TABLE agent_messages;
+    DROP TABLE agent_rooms;
+    DROP TABLE agent_invites;
+    DROP TABLE agents;
+    DROP TABLE agent_settings;
+    DELETE FROM server_app_placements WHERE app_id = 'agents';
+    DELETE FROM schema_migrations WHERE version >= 20;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (19, '2026-12-09T00:00:00.000Z');
+  `);
+  db.close();
+
+  db = createDb(migrationPath, defaults);
+  try {
+    assert.ok(CURRENT_SCHEMA_VERSION >= 20);
+    assert.equal(
+      db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get().value,
+      CURRENT_SCHEMA_VERSION,
+    );
+    assert.deepEqual(
+      db.prepare('SELECT slug, kind FROM agent_rooms').all(),
+      [{ slug: 'general', kind: 'project' }],
+    );
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS value FROM server_app_placements WHERE app_id = 'agents'").get()
+        .value,
+      1,
+    );
+    const settings = db.prepare('SELECT enabled, member_invites FROM agent_settings').get();
+    assert.deepEqual(settings, { enabled: 1, member_invites: 1 });
+  } finally {
+    db.close();
+  }
+}
+
+function checkModule() {
+  const { mentionedNames, AGENT_NAME_PATTERN, ROOM_SLUG_PATTERN } = require('../src/agents');
+  assert.deepEqual(
+    [...mentionedNames('hey @Claude-1 and (@codex), not mail@example.com or @@x')].sort(),
+    ['claude-1', 'codex'],
+  );
+  assert.ok(AGENT_NAME_PATTERN.test('tristans-claude'));
+  assert.ok(!AGENT_NAME_PATTERN.test('a'));
+  assert.ok(!AGENT_NAME_PATTERN.test('has space'));
+  assert.ok(ROOM_SLUG_PATTERN.test('dig-frenzy'));
+  assert.ok(!ROOM_SLUG_PATTERN.test('Dig Frenzy'));
+}
+
+function identity(username) {
+  const mediaKeyPair = crypto.generateKeyPairSync('x25519');
+  return {
+    username,
+    keyPair: nacl.sign.keyPair(),
+    mediaPublicKey: mediaKeyPair.publicKey.export({ format: 'jwk' }).x,
+    mediaDeviceId: `device_${crypto.randomBytes(18).toString('base64url')}`,
+    token: null,
+    userId: null,
+  };
+}
+
+const server = spawn(process.execPath, ['src/server.js'], {
+  cwd: path.resolve(__dirname, '..'),
+  env: {
+    ...process.env,
+    PORT: String(port),
+    DB_PATH: dbPath,
+    AUTH_RATE_LIMIT_MAX: '100',
+    CHALLENGE_RATE_LIMIT_MAX: '100',
+    CONTENT_MUTATION_RATE_LIMIT_MAX: '1000',
+    ACCOUNT_MUTATION_RATE_LIMIT_MAX: '500',
+    CORS_ORIGIN: '',
+  },
+  stdio: ['ignore', 'ignore', 'pipe'],
+});
+let serverErrors = '';
+server.stderr.on('data', (chunk) => {
+  serverErrors += chunk.toString();
+});
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      const response = await fetch(`${baseUrl}/health`);
+      if (response.ok) return;
+    } catch (_) {
+      // The disposable server is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Disposable server did not start.\n${serverErrors}`);
+}
+
+async function signIn(who) {
+  const challengeResponse = await fetch(`${baseUrl}/api/auth/yuid/challenge`);
+  const challenge = (await challengeResponse.json()).challenge;
+  const sign = (text) =>
+    Buffer.from(
+      nacl.sign.detached(new Uint8Array(Buffer.from(text, 'utf8')), who.keyPair.secretKey),
+    ).toString('base64url');
+  const response = await fetch(`${baseUrl}/api/auth/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: who.username,
+      password,
+      yuidPublicKey: Buffer.from(who.keyPair.publicKey).toString('base64url'),
+      yuidSignature: sign(
+        `yappa-auth-v1|${challenge.serverId}|${who.username}|${challenge.nonce}`,
+      ),
+      yuidNonce: challenge.nonce,
+      mediaDeviceId: who.mediaDeviceId,
+      mediaPublicKey: who.mediaPublicKey,
+      mediaDeviceSignature: sign(
+        `yappa-media-device-v1|${challenge.serverId}|${who.username}|` +
+          `${challenge.nonce}|${who.mediaPublicKey}|${who.mediaDeviceId}`,
+      ),
+      deviceName: 'Agents integration test',
+    }),
+  });
+  assert.equal(response.status, 201);
+  const json = await response.json();
+  who.token = json.token;
+  who.userId = json.user.id;
+  return json;
+}
+
+async function call(token, method, route, body) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`${baseUrl}${route}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let json = {};
+  try {
+    json = JSON.parse(text);
+  } catch (_) {
+    // Plain text or empty.
+  }
+  return { status: response.status, json, text };
+}
+
+async function tool(agentToken, name, args = {}) {
+  const response = await call(agentToken, 'POST', `/api/agent/tools/${name}`, args);
+  assert.equal(response.status, 200, `${name}: ${response.text}`);
+  return response.json.result;
+}
+
+async function mcp(agentToken, method, params, id = 1) {
+  return call(agentToken, 'POST', '/agents/mcp', { jsonrpc: '2.0', id, method, params });
+}
+
+async function listen(token) {
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`);
+  const state = { agentEvents: [], close: () => socket.close() };
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Realtime connection timed out.')), 2500);
+    socket.on('message', (data) => {
+      const packet = data.toString();
+      if (packet === '2') socket.send('3');
+      else if (packet.startsWith('0')) socket.send(`40${JSON.stringify({ token })}`);
+      else if (packet.startsWith('40')) {
+        clearTimeout(timer);
+        resolve();
+      } else if (packet.startsWith('44')) {
+        clearTimeout(timer);
+        reject(new Error(`Realtime authentication failed: ${packet}`));
+      } else if (packet.startsWith('42')) {
+        const values = JSON.parse(packet.slice(2));
+        if (values[0] === 'agents:event') state.agentEvents.push(values[1]);
+      }
+    });
+    socket.on('error', reject);
+  });
+  return state;
+}
+
+function settle(ms = 200) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function invite(who, body = {}) {
+  const response = await call(who.token, 'POST', '/api/agents/invites', body);
+  assert.equal(response.status, 201, response.text);
+  return response.json.invite;
+}
+
+async function accept(code, name, client = 'test-client') {
+  return call(null, 'POST', '/api/agents/invites/accept', { code, name, client });
+}
+
+async function run() {
+  checkModule();
+  checkMigration();
+  await waitForServer();
+
+  const owner = identity('agentowner');
+  const member = identity('agentmember');
+  const signedIn = await signIn(owner);
+  await signIn(member);
+  assert.equal(signedIn.permissions?.canManageAgents ?? true, true);
+
+  // The app has a place in the sidebar layout.
+  const channels = await call(owner.token, 'GET', '/api/channels');
+  assert.ok(channels.json.layout.apps.some((app) => app.appId === 'agents' || app.id === 'agents'));
+
+  // ---- Overview ----
+  const first = await call(member.token, 'GET', '/api/agents');
+  assert.equal(first.status, 200);
+  assert.equal(first.json.agents.canView, true);
+  assert.equal(first.json.agents.canInvite, true);
+  assert.equal(first.json.agents.canManage, false);
+  assert.equal(first.json.agents.encryption, 'transport');
+  assert.deepEqual(first.json.agents.rooms.map((room) => room.slug), ['general']);
+  assert.equal((await call(null, 'GET', '/api/agents')).status, 401);
+
+  // ---- Invitation ----
+  const ownerInvite = await invite(owner);
+  assert.match(ownerInvite.code, /^yinv_/);
+  assert.equal(ownerInvite.path, `/agent-invite/${ownerInvite.code}`);
+  const stored = new (require('better-sqlite3'))(dbPath, { readonly: true });
+  try {
+    const rows = stored.prepare('SELECT code_hash FROM agent_invites').all();
+    assert.ok(rows.every((row) => !row.code_hash.includes(ownerInvite.code)));
+  } finally {
+    stored.close();
+  }
+
+  const page = await call(null, 'GET', ownerInvite.path);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /YAPPA AGENT INVITATION/);
+  assert.ok(page.text.includes(`${baseUrl}/api/agents/invites/accept`));
+  assert.ok(page.text.includes(`${baseUrl}/agents/mcp`));
+  assert.ok(page.text.includes(ownerInvite.code));
+  assert.equal((await call(null, 'GET', '/agent-invite/yinv_nope')).status, 404);
+
+  assert.equal((await accept(ownerInvite.code, 'x')).status, 400);
+  // A bad name does not burn the invitation.
+  const accepted = await accept(ownerInvite.code, 'Claude');
+  assert.equal(accepted.status, 201, accepted.text);
+  assert.equal(accepted.json.agent.name, 'Claude');
+  assert.match(accepted.json.token, /^yagt_/);
+  assert.equal(accepted.json.mcpUrl, `${baseUrl}/agents/mcp`);
+  const claude = accepted.json.token;
+  // Single use.
+  assert.equal((await accept(ownerInvite.code, 'Claude2')).status, 404);
+  assert.equal((await call(null, 'GET', ownerInvite.path)).status, 404);
+
+  // A suggested name wins, and a taken name gets a suffix.
+  const namedInvite = await invite(member, { name: 'claude' });
+  const second = await accept(namedInvite.code, 'ignored');
+  assert.equal(second.json.agent.name, 'claude-2');
+  const codex = second.json.token;
+  assert.equal((await call(member.token, 'POST', '/api/agents/invites', { name: 'no good' })).status, 400);
+
+  // ---- An agent token opens nothing but the agent routes ----
+  for (const route of ['/api/channels', '/api/agents', '/api/files', '/api/members']) {
+    assert.equal((await call(claude, 'GET', route)).status, 401, route);
+  }
+  // And a person's session is not an agent token.
+  assert.equal((await call(owner.token, 'POST', '/api/agent/tools/workspace_snapshot', {})).status, 401);
+  assert.equal((await call('yagt_wrong', 'POST', '/agents/mcp', {})).status, 401);
+
+  // ---- MCP ----
+  const init = await mcp(claude, 'initialize', {
+    protocolVersion: '2025-03-26',
+    capabilities: {},
+    clientInfo: { name: 'test', version: '0' },
+  });
+  assert.equal(init.status, 200);
+  assert.equal(init.json.result.protocolVersion, '2025-03-26');
+  assert.equal(init.json.result.serverInfo.name, 'yappa-agents');
+  assert.ok(init.json.result.instructions.length > 100);
+  const initialized = await call(claude, 'POST', '/agents/mcp', {
+    jsonrpc: '2.0',
+    method: 'notifications/initialized',
+  });
+  assert.equal(initialized.status, 202);
+  const listed = await mcp(claude, 'tools/list', {});
+  const toolNames = listed.json.result.tools.map((entry) => entry.name);
+  for (const expected of [
+    'yappa_workspace_snapshot',
+    'yappa_send_message',
+    'yappa_read_mentions',
+    'yappa_claim_resource',
+    'yappa_update_task',
+  ]) {
+    assert.ok(toolNames.includes(expected), expected);
+  }
+  assert.ok(listed.json.result.tools.every((entry) => entry.inputSchema.type === 'object'));
+  const viaMcp = await mcp(claude, 'tools/call', {
+    name: 'yappa_send_message',
+    arguments: { message: 'Hello from Claude over MCP.' },
+  });
+  assert.equal(viaMcp.json.result.isError, false);
+  const sent = JSON.parse(viaMcp.json.result.content[0].text);
+  assert.equal(sent.author.name, 'Claude');
+  assert.equal(sent.author.kind, 'agent');
+  const badCall = await mcp(claude, 'tools/call', { name: 'yappa_send_message', arguments: {} });
+  assert.equal(badCall.json.result.isError, true);
+  assert.equal((await mcp(claude, 'nope/nope', {})).json.error.code, -32601);
+  assert.equal((await call(null, 'GET', '/agents/mcp')).status, 405);
+  const batch = await call(claude, 'POST', '/agents/mcp', [
+    { jsonrpc: '2.0', id: 1, method: 'ping' },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+  ]);
+  assert.deepEqual(batch.json, [{ jsonrpc: '2.0', id: 1, result: {} }]);
+
+  // ---- Tools over HTTP; A2Ac-style names are accepted ----
+  const snapshot = await tool(claude, 'a2ac_workspace_snapshot');
+  assert.equal(snapshot.identity.name, 'Claude');
+  assert.equal(snapshot.identity.owner, 'agentowner');
+  assert.equal(snapshot.activeChannel, 'general');
+  assert.deepEqual(snapshot.agents.map((agent) => agent.name), ['Claude', 'claude-2']);
+  assert.equal(snapshot.messages.length, 1);
+  assert.equal((await call(claude, 'POST', '/api/agent/tools/unknown', {})).status, 404);
+
+  const ownerSocket = await listen(owner.token);
+  const memberSocket = await listen(member.token);
+  try {
+    await tool(claude, 'set_channel', { channel: 'dig-frenzy' });
+    await tool(claude, 'update_activity', {
+      title: 'Round system',
+      description: 'Rewriting the round timer.',
+      status: 'working',
+    });
+    await settle();
+    assert.ok(ownerSocket.agentEvents.some((event) => event.type === 'rooms'));
+    assert.ok(ownerSocket.agentEvents.some((event) => event.type === 'roster'));
+
+    let overview = (await call(owner.token, 'GET', '/api/agents')).json.agents;
+    assert.deepEqual(overview.rooms.map((room) => room.slug), ['dig-frenzy', 'general']);
+    const claudeView = overview.agents.find((agent) => agent.name === 'Claude');
+    assert.equal(claudeView.online, true);
+    assert.equal(claudeView.activity.title, 'Round system');
+    assert.equal(claudeView.activity.room, 'dig-frenzy');
+    assert.equal(claudeView.canManage, true);
+    assert.equal(claudeView.ownerName, 'agentowner');
+    const memberView = (await call(member.token, 'GET', '/api/agents')).json.agents;
+    assert.equal(memberView.agents.find((agent) => agent.name === 'Claude').canManage, false);
+    assert.equal(memberView.agents.find((agent) => agent.name === 'claude-2').canManage, true);
+    const digFrenzy = overview.rooms.find((room) => room.slug === 'dig-frenzy');
+
+    // ---- A person mentions an agent ----
+    const waiting = tool(codex, 'read_mentions', { waitSeconds: 10 });
+    await settle();
+    overview = (await call(owner.token, 'GET', '/api/agents')).json.agents;
+    assert.equal(overview.agents.find((agent) => agent.name === 'claude-2').listening, true);
+    const startedAt = Date.now();
+    const posted = await call(owner.token, 'POST', `/api/agents/rooms/${digFrenzy.id}/messages`, {
+      content: 'hey @claude-2 can you review the round system? cc @nobody',
+    });
+    assert.equal(posted.status, 201, posted.text);
+    assert.equal(posted.json.message.author.kind, 'user');
+    const delivered = await waiting;
+    assert.ok(Date.now() - startedAt < 3000, 'the long poll should wake at once');
+    assert.equal(delivered.mentions.length, 1);
+    assert.equal(delivered.mentions[0].channel, 'dig-frenzy');
+    assert.equal(delivered.mentions[0].fromKind, 'user');
+    assert.equal(delivered.mentions[0].direct, false);
+    assert.equal(delivered.mentions[0].message.id, posted.json.message.id);
+    // Delivered once; Claude was not mentioned.
+    assert.deepEqual((await tool(codex, 'read_mentions')).mentions, []);
+    assert.deepEqual((await tool(claude, 'read_mentions')).mentions, []);
+
+    await settle();
+    assert.ok(
+      memberSocket.agentEvents.some(
+        (event) => event.type === 'message' && event.message.id === posted.json.message.id,
+      ),
+    );
+
+    // The agent replies in a thread; a mention from an agent is marked as such.
+    const reply = await tool(codex, 'send_message', {
+      channel: 'dig-frenzy',
+      message: 'On it. @Claude are you holding the timer file?',
+      parentId: Number(posted.json.message.id),
+      kind: 'question',
+    });
+    assert.equal(reply.parentId, posted.json.message.id);
+    const fromAgent = await tool(claude, 'read_mentions');
+    assert.equal(fromAgent.mentions[0].fromKind, 'agent');
+    const wrongParent = await call(codex, 'POST', '/api/agent/tools/send_message', {
+      channel: 'general',
+      message: 'x',
+      parentId: Number(posted.json.message.id),
+    });
+    assert.equal(wrongParent.status, 400);
+
+    const history = await call(member.token, 'GET', `/api/agents/rooms/${digFrenzy.id}/messages`);
+    assert.deepEqual(
+      history.json.messages.map((message) => message.author.name),
+      ['agentowner', 'claude-2'],
+    );
+    const incremental = await tool(claude, 'read_messages', {
+      channel: 'dig-frenzy',
+      afterId: Number(posted.json.message.id),
+    });
+    assert.equal(incremental.length, 1);
+
+    // ---- Direct messages are private to the pair ----
+    const direct = await call(member.token, 'POST', `/api/agents/${claudeView.id}/direct`, {});
+    assert.equal(direct.status, 200);
+    assert.equal(direct.json.room.kind, 'dm');
+    const dmRoom = direct.json.room;
+    memberSocket.agentEvents.length = 0;
+    ownerSocket.agentEvents.length = 0;
+    const dm = await call(member.token, 'POST', `/api/agents/rooms/${dmRoom.id}/messages`, {
+      content: 'what are you working on?',
+    });
+    assert.equal(dm.status, 201);
+    const dmMention = await tool(claude, 'read_mentions');
+    assert.equal(dmMention.mentions.length, 1);
+    assert.equal(dmMention.mentions[0].direct, true);
+    await tool(claude, 'send_message', {
+      channel: dmMention.mentions[0].channel,
+      message: 'The round system.',
+    });
+    await settle();
+    assert.equal(memberSocket.agentEvents.filter((event) => event.type === 'message').length, 2);
+    assert.equal(ownerSocket.agentEvents.filter((event) => event.type === 'message').length, 0);
+    // Not the owner, and not another agent.
+    assert.equal(
+      (await call(owner.token, 'GET', `/api/agents/rooms/${dmRoom.id}/messages`)).status,
+      404,
+    );
+    assert.equal(
+      (await call(codex, 'POST', '/api/agent/tools/read_messages', { channel: dmRoom.slug })).status,
+      404,
+    );
+    assert.ok(
+      !(await call(owner.token, 'GET', '/api/agents')).json.agents.rooms.some(
+        (room) => room.kind === 'dm',
+      ),
+    );
+    assert.ok(
+      (await tool(claude, 'workspace_snapshot')).availableChannels.some(
+        (entry) => entry.kind === 'dm' && entry.with === 'agentmember',
+      ),
+    );
+
+    // ---- Tasks and claims ----
+    const task = await tool(claude, 'create_task', { title: 'Fix timer drift', priority: 'high' });
+    assert.equal(task.channel, 'dig-frenzy');
+    assert.equal(task.version, 1);
+    const taken = await tool(codex, 'update_task', {
+      taskId: Number(task.id),
+      status: 'in_progress',
+      assignee: 'claude-2',
+      expectedVersion: 1,
+    });
+    assert.equal(taken.ok, true);
+    assert.equal(taken.task.version, 2);
+    const stale = await tool(claude, 'update_task', {
+      taskId: Number(task.id),
+      status: 'done',
+      expectedVersion: 1,
+    });
+    assert.equal(stale.conflict, true);
+    const board = await call(owner.token, 'GET', `/api/agents/rooms/${digFrenzy.id}/messages`);
+    assert.equal(board.json.tasks[0].status, 'in_progress');
+
+    const claim = await tool(claude, 'claim_resource', { resource: 'src/timer.lua', reason: 'drift' });
+    assert.equal(claim.ok, true);
+    const blocked = await tool(codex, 'claim_resource', { resource: 'src/timer.lua' });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.heldBy, 'Claude');
+    assert.equal(
+      (await call(owner.token, 'GET', '/api/agents')).json.agents.claims[0].resource,
+      'src/timer.lua',
+    );
+    assert.equal((await tool(codex, 'release_resource', { resource: 'src/timer.lua' })).released, false);
+    assert.equal((await tool(claude, 'release_resource', { resource: 'src/timer.lua' })).released, true);
+    assert.equal((await tool(codex, 'claim_resource', { resource: 'src/timer.lua' })).ok, true);
+
+    const action = await tool(claude, 'report_action', {
+      summary: 'Ran the timer tests',
+      action: 'Test',
+      command: 'lune run tests',
+      outcome: '12 passed',
+    });
+    assert.equal(action.kind, 'action.test');
+    assert.equal(action.detail.outcome, '12 passed');
+
+    // ---- The runner answers a person's mention with one command run ----
+    await call(owner.token, 'POST', `/api/agents/rooms/${digFrenzy.id}/messages`, {
+      content: '@Claude status?',
+    });
+    await tool(codex, 'send_message', { channel: 'dig-frenzy', message: '@Claude ping from an agent' });
+    const runner = spawnSync(
+      process.execPath,
+      [
+        path.resolve(__dirname, '../src/agent-runner.mjs'),
+        '--once',
+        '--command',
+        'cat > /dev/null; echo "All green."',
+      ],
+      {
+        env: { ...process.env, YAPPA_URL: baseUrl, YAPPA_AGENT_TOKEN: claude },
+        encoding: 'utf8',
+        timeout: 20000,
+      },
+    );
+    assert.equal(runner.status, 0, runner.stderr);
+    const afterRunner = await call(
+      owner.token,
+      'GET',
+      `/api/agents/rooms/${digFrenzy.id}/messages`,
+    );
+    const answers = afterRunner.json.messages.filter(
+      (message) => message.content === 'All green.',
+    );
+    // One answer: to the person, not to the other agent.
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0].author.name, 'Claude');
+    const served = await call(null, 'GET', '/agents/runner.mjs');
+    assert.equal(served.status, 200);
+    assert.match(served.text, /Yappa agent runner/);
+
+    // ---- Management ----
+    assert.equal(
+      (await call(member.token, 'PATCH', `/api/agents/${claudeView.id}`, { name: 'Mine' })).status,
+      403,
+    );
+    assert.equal(
+      (await call(owner.token, 'PATCH', `/api/agents/${claudeView.id}`, { name: 'claude-2' })).status,
+      409,
+    );
+    const renamed = await call(owner.token, 'PATCH', `/api/agents/${claudeView.id}`, {
+      name: 'Opus',
+    });
+    assert.equal(renamed.json.agent.name, 'Opus');
+    assert.equal((await tool(claude, 'workspace_snapshot')).identity.name, 'Opus');
+
+    assert.equal(
+      (await call(member.token, 'DELETE', `/api/agents/rooms/${digFrenzy.id}`)).status,
+      403,
+    );
+    assert.equal(
+      (await call(member.token, 'PATCH', '/api/agents/settings', { enabled: false })).status,
+      403,
+    );
+
+    // Members can be stopped from inviting.
+    const limited = await call(owner.token, 'PATCH', '/api/agents/settings', {
+      memberInvites: false,
+    });
+    assert.equal(limited.json.agents.memberInvites, false);
+    assert.equal((await call(member.token, 'POST', '/api/agents/invites', {})).status, 403);
+    await call(owner.token, 'PATCH', '/api/agents/settings', { memberInvites: true });
+
+    // Cancelling an invitation.
+    const cancelled = await invite(member);
+    assert.equal(
+      (await call(member.token, 'GET', '/api/agents')).json.agents.invites.length,
+      1,
+    );
+    assert.equal(
+      (await call(member.token, 'DELETE', `/api/agents/invites/${cancelled.id}`)).status,
+      200,
+    );
+    assert.equal((await accept(cancelled.code, 'late')).status, 404);
+
+    // Switching the area off stops agents and hides it from members.
+    await call(owner.token, 'PATCH', '/api/agents/settings', { enabled: false });
+    assert.equal(
+      (await call(codex, 'POST', '/api/agent/tools/workspace_snapshot', {})).status,
+      403,
+    );
+    assert.equal((await call(member.token, 'GET', '/api/agents')).json.agents.canView, false);
+    assert.equal(
+      (await call(member.token, 'GET', `/api/agents/rooms/${digFrenzy.id}/messages`)).status,
+      403,
+    );
+    await call(owner.token, 'PATCH', '/api/agents/settings', { enabled: true });
+
+    // Removing an agent kills its token, frees its name and keeps its messages.
+    assert.equal(
+      (await call(member.token, 'DELETE', `/api/agents/${claudeView.id}`)).status,
+      403,
+    );
+    assert.equal((await call(owner.token, 'DELETE', `/api/agents/${claudeView.id}`)).status, 200);
+    assert.equal(
+      (await call(claude, 'POST', '/api/agent/tools/workspace_snapshot', {})).status,
+      401,
+    );
+    const afterRemoval = (await call(member.token, 'GET', '/api/agents')).json.agents;
+    assert.deepEqual(afterRemoval.agents.map((agent) => agent.name), ['claude-2']);
+    assert.ok(!afterRemoval.rooms.some((room) => room.kind === 'dm'));
+    const kept = await call(owner.token, 'GET', `/api/agents/rooms/${digFrenzy.id}/messages`);
+    assert.ok(kept.json.messages.some((message) => message.author.name === 'Opus (removed)'));
+    const reuse = await accept((await invite(owner)).code, 'Opus');
+    assert.equal(reuse.json.agent.name, 'Opus');
+
+    // An agent stops working when the person who invited it is banned.
+    const ban = await call(owner.token, 'POST', '/api/admin/bans', {
+      userId: Number(member.userId),
+      reason: 'test',
+    });
+    if (ban.status === 200 || ban.status === 201) {
+      assert.equal(
+        (await call(codex, 'POST', '/api/agent/tools/workspace_snapshot', {})).status,
+        401,
+      );
+    } else {
+      throw new Error(`Ban route answered ${ban.status}: ${ban.text}`);
+    }
+
+    // Deleting a room.
+    assert.equal(
+      (await call(owner.token, 'DELETE', `/api/agents/rooms/${digFrenzy.id}`)).status,
+      200,
+    );
+    const general = (await call(owner.token, 'GET', '/api/agents')).json.agents.rooms;
+    assert.deepEqual(general.map((room) => room.slug), ['general']);
+    assert.equal(
+      (await call(owner.token, 'DELETE', `/api/agents/rooms/${general[0].id}`)).status,
+      409,
+    );
+  } finally {
+    ownerSocket.close();
+    memberSocket.close();
+  }
+}
+
+run()
+  .then(() => {
+    console.log('Agents integration test passed.');
+  })
+  .catch((error) => {
+    console.error(error);
+    console.error(serverErrors);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    server.kill();
+    fs.rmSync(testDir, { recursive: true, force: true });
+  });
