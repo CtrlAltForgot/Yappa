@@ -307,6 +307,13 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
     );
   }
 
+  Future<void> _setGlowLevel(double value, {required bool save}) async {
+    await YappaAppearance.setGlowLevel(value, save: save);
+    if (!mounted) return;
+    setState(() {});
+    if (save) widget.onChanged();
+  }
+
   Future<void> _setMovingBackground(bool value) async {
     await YappaAppearance.setMovingBackground(value);
     if (!mounted) return;
@@ -454,20 +461,55 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
             ],
           ),
           const SizedBox(height: 10),
-          SwitchListTile.adaptive(
-            key: const ValueKey('moving-background-switch'),
-            value: YappaAppearance.movingBackground,
-            onChanged: _setMovingBackground,
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Moving background',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              'Your color drifts slowly around the window. Turn it off for a '
-              'still background.',
-              style: TextStyle(color: NewChatColors.textMuted, height: 1.35),
-            ),
+          const _FieldLabel('Background'),
+          // One compact row, so the page still fits without scrolling.
+          Row(
+            children: [
+              Tooltip(
+                message:
+                    'How much of your color shows behind the window. '
+                    'Slide it up and a light color looks light.',
+                child: Text(
+                  'Glow',
+                  style: TextStyle(
+                    color: NewChatColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  key: const ValueKey('glow-level-slider'),
+                  value: YappaAppearance.glowLevel,
+                  inactiveColor: NewChatColors.surfaceSoft,
+                  semanticFormatterCallback: (value) =>
+                      'Background glow ${(value * 100).round()} percent',
+                  onChanged: (value) => _setGlowLevel(value, save: false),
+                  onChangeEnd: (value) => _setGlowLevel(value, save: true),
+                ),
+              ),
+              Tooltip(
+                message:
+                    'Your color drifts slowly around the window. Turn it off '
+                    'for a still background.',
+                child: Text(
+                  'Moving',
+                  style: TextStyle(
+                    color: NewChatColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Semantics(
+                label: 'Moving background',
+                child: Switch.adaptive(
+                  key: const ValueKey('moving-background-switch'),
+                  value: YappaAppearance.movingBackground,
+                  onChanged: _setMovingBackground,
+                ),
+              ),
+            ],
           ),
         ],
       ),

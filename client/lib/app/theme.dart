@@ -66,6 +66,24 @@ LinearGradient yappaAccentGradient() {
   );
 }
 
+/// A floating part of the window, such as the channel list or member list: a
+/// soft rounded shape a little lighter than the background, fading toward the
+/// bottom. It sets the part apart from its neighbors without drawing a line.
+BoxDecoration yappaPanelDecoration({double radius = YappaRadii.card}) {
+  return BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    gradient: const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [Color(0x13FFFFFF), Color(0x09FFFFFF)],
+    ),
+  );
+}
+
+/// Space left around a [yappaPanelDecoration] part so the background shows
+/// between it and its neighbors.
+const double yappaPanelGap = 8;
+
 /// The look of a row in a list: clear at rest, a faint lift on hover, and the
 /// accent fading out to the right when selected. No outline in any state.
 BoxDecoration yappaRowDecoration({
@@ -112,6 +130,7 @@ class YappaAppearance {
   static const _customAccentKey = 'yappa_custom_accent_hex';
   static const _interfaceFontKey = 'yappa_interface_font';
   static const _movingBackgroundKey = 'yappa_moving_background';
+  static const _glowLevelKey = 'yappa_glow_level';
   // Earlier font settings, read once to carry a choice over.
   static const _legacyFontPresetKey = 'yappa_font_preset';
   static const _legacyFontFamilyKey = 'yappa_font_family';
@@ -130,6 +149,12 @@ class YappaAppearance {
   /// same background perfectly still.
   static bool movingBackground = true;
 
+  /// How bright the accent glow behind the window is, from 0 (barely there)
+  /// to 1 (bright, in the lightest shade of the accent). [defaultGlowLevel]
+  /// is the dark look Yappa ships with.
+  static double glowLevel = defaultGlowLevel;
+  static const double defaultGlowLevel = 0.35;
+
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -146,6 +171,9 @@ class YappaAppearance {
 
     interfaceFontId = await _loadInterfaceFont(prefs);
     movingBackground = prefs.getBool(_movingBackgroundKey) ?? true;
+    glowLevel = (prefs.getDouble(_glowLevelKey) ?? defaultGlowLevel)
+        .clamp(0.0, 1.0)
+        .toDouble();
 
     _applyAccentPreset(accentPreset);
   }
@@ -177,6 +205,16 @@ class YappaAppearance {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_movingBackgroundKey, value);
     notifier.value = notifier.value + 1;
+  }
+
+  /// Sets the glow brightness at once. Pass [save] false while a slider is
+  /// still being dragged, and true when it is let go.
+  static Future<void> setGlowLevel(double value, {bool save = true}) async {
+    glowLevel = value.clamp(0.0, 1.0).toDouble();
+    notifier.value = notifier.value + 1;
+    if (!save) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_glowLevelKey, glowLevel);
   }
 
   static Future<String?> _loadInterfaceFont(SharedPreferences prefs) async {

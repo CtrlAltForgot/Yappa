@@ -28,6 +28,11 @@ visible. The owner is the frontend designer: visible changes need his eyes.
   look (accent into black); `yappaRowDecoration()` is every list row
   (clear, faint hover, accent fading out to the right when selected, never
   an outline).
+- `yappaPanelDecoration()` is a soft panel: a very faint white veil with
+  round corners and no outline. The channel list, member list and voice
+  side chat are panels, set `yappaPanelGap` (8) apart. The owner asked for
+  this on 2026-12-10 after the first pass: the areas should read as
+  separate, without lines.
 - `YappaRadii` (row 12, control 16, card 22, sheet 28) and `YappaMotion`
   (feedback 120 ms, enter 220 ms, ease-out cubic).
 
@@ -42,6 +47,11 @@ loops). Modeled on the owner's gaze project.
   window is not in front or the system asks for no animations.
 - App Settings > Appearance > Moving background turns the drift off (local
   preference `yappa_moving_background`, default on).
+- App Settings > Appearance > Glow sets how strong the background is (local
+  preference `yappa_glow_level`, 0 to 1, default 0.35). Above the default
+  the color also moves toward the lightest accent shade. The owner asked
+  for a lighter option on 2026-12-10. A real light theme does not exist;
+  white text is assumed all over the client.
 - It measures frame times while moving. If the typical frame is slower than
   8 ms for three windows of 60 frames in a row, it halves its pace (20, 10,
   5) and then stops until the next start.
@@ -55,6 +65,16 @@ it cost 0%. Not yet measured on a computer with a graphics card.
 
 - Done (first pass): tokens, ambient background, clear shell chrome, server
   rail buttons, channel/app/voice rows, softer dividers, round dialogs.
-- Not done: chat messages and composer, voice tiles and DJ panel, settings
-  and admin screens, entrance animations, the connect screen's layout. Many
-  screens still have outlined cards; they inherit the new colors only.
+- Done (second pass): soft panels, glow slider, pill message box with an
+  accent glow when focused, day marker as a pill, member rows without
+  boxes, voice side chat and the empty call card, and the call controls
+  under the call view (`client/lib/features/voice/call_control_bar.dart`:
+  Join when outside the call; microphone, sound, camera, screen share, call
+  time and Leave when in it). The speaking ring is now painted over the
+  tile, so tile content no longer covers its corners.
+- The call bar and the ring fix were not seen in a live call: the build
+  sandbox has no voice server. Widget tests cover the bar.
+- Not done: device pickers on the call bar's microphone and sound buttons,
+  the DJ panel, settings and admin screens, entrance animations, the
+  connect screen's layout. Many screens still have outlined cards; they
+  inherit the new colors only.
