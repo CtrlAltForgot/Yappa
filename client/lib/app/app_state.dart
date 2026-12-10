@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
+import '../data/decrypted_attachment_cache.dart';
 import '../data/noise_suppression_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/tts_controller.dart';
@@ -2901,6 +2902,8 @@ class AppState extends ChangeNotifier {
         await _api.logout(baseUrl: server.address, token: token);
       } catch (_) {}
     }
+    // Decrypted previews live in memory only; a sign-out drops them.
+    DecryptedAttachmentCache.instance.clear();
 
     _tokensByServerId.remove(serverId);
     _rememberedUsersByServer.remove(serverId);
@@ -3008,6 +3011,8 @@ class AppState extends ChangeNotifier {
         await _api.logout(baseUrl: server.address, token: token);
       } catch (_) {}
     }
+    // Decrypted previews live in memory only; a sign-out drops them.
+    DecryptedAttachmentCache.instance.clear();
 
     final removedChannelIds = _channels
         .where((channel) => channel.serverId == serverId)

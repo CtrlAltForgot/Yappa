@@ -296,10 +296,20 @@ class _ChatAreaState extends State<ChatArea> {
       widget.channel.hasTextFeed &&
       widget.voiceChatWidth != null;
 
-  bool get _canAttach =>
-      widget.channel.type == ChannelType.text &&
-      widget.channel.allowsPlaintextMessaging &&
-      widget.onUploadAttachment != null;
+  /// Whether files dropped on this chat can be attached: the chat has to be
+  /// showing its message box, which then sends them the way this channel
+  /// needs (plain upload, or encrypted for encrypted text and voice chats).
+  bool get _canAttach {
+    final channel = widget.channel;
+    if (!channel.hasTextFeed) return false;
+    if (_isVoiceDeck && !_voiceChatOpen) return false;
+    if (channel.encryptionMode == ChannelEncryptionMode.e2ee) {
+      return widget.onSendEncryptedAttachment != null &&
+          widget.textE2eeStartup?.readiness == MlsChannelReadiness.ready;
+    }
+    return channel.allowsPlaintextMessaging &&
+        widget.onUploadAttachment != null;
+  }
 
   bool get _isVoiceDeck => widget.channel.type == ChannelType.voice;
 

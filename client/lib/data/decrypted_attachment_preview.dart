@@ -12,9 +12,9 @@ class DecryptedAttachmentPreview {
   static Future<DecryptedAttachmentPreview> create(
     ChatAttachment attachment,
   ) async {
-    if (!attachment.isImage || attachment.url.isNotEmpty) {
+    if (attachment.url.isNotEmpty) {
       throw const FormatException(
-        'Only encrypted images can use a local preview.',
+        'Only encrypted attachments can use a local preview.',
       );
     }
     final directory = await Directory.systemTemp.createTemp(
@@ -24,7 +24,7 @@ class DecryptedAttachmentPreview {
       await _chmod(directory.path, '700');
       final file = File(
         '${directory.path}${Platform.pathSeparator}'
-        'preview.${_extensionFor(attachment.mimeType)}',
+        'preview.${attachment.isImage ? _extensionFor(attachment.mimeType) : 'bin'}',
       );
       return DecryptedAttachmentPreview._(directory: directory, file: file);
     } catch (_) {
