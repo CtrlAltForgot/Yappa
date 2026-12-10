@@ -3306,6 +3306,70 @@ class ApiClient {
     }
   }
 
+  /// Sends a recording to become a custom TTS voice. The body is the audio
+  /// file itself.
+  Future<Map<String, dynamic>> uploadTtsVoice({
+    required String baseUrl,
+    required String token,
+    required String name,
+    required Uint8List audio,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final uri = Uri.parse(
+      '$normalized/api/tts/custom-voices'
+      '?name=${Uri.encodeQueryComponent(name)}&confirmed=1',
+    );
+    final client = _clientFor(uri);
+    try {
+      final response = await client
+          .post(
+            uri,
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+              'Content-Type': 'application/octet-stream',
+            },
+            body: audio,
+          )
+          .timeout(const Duration(seconds: 90));
+      return _decodeJsonResponse(response);
+    } on TimeoutException {
+      throw ApiException(
+        'The server did not respond in time.',
+        code: 'connection_timeout',
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  /// The clip a custom TTS voice was made from.
+  Future<Uint8List> downloadTtsReference({
+    required String baseUrl,
+    required String token,
+    required String voiceId,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final uri = Uri.parse(
+      '$normalized/api/tts/custom-voices/${Uri.encodeComponent(voiceId)}/reference',
+    );
+    final client = _clientFor(uri);
+    try {
+      final response = await client
+          .get(uri, headers: {'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException(
+          'That recording is not available.',
+          statusCode: response.statusCode,
+        );
+      }
+      return response.bodyBytes;
+    } finally {
+      client.close();
+    }
+  }
+
   /// Downloads one prepared DJ song into [destination]. The file is written
   /// next to it first and renamed into place only once it is complete.
   Future<void> downloadDjAudio({

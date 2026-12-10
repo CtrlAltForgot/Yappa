@@ -1124,7 +1124,7 @@ migration designs, automated negative tests, real multi-client validation,
 production deployment verification, accurate user disclosures, and
 documentation before they can satisfy the full-public-release gate.
 
-Current text to speech state (schema 18, 2026-12-09; design in
+Current text to speech state (schema 18 and 19, 2026-12-10; design in
 `docs/internal/TTS.md`):
 
 - Plaintext exposure: voice channel chats are end-to-end encrypted, and the
@@ -1160,6 +1160,28 @@ Current text to speech state (schema 18, 2026-12-09; design in
   becomes an argument or a file name. Voice files are opened only from the
   image's `/opt/tts-voices` and the server's own `tts/voices` folder, by
   keys that match a strict pattern.
+- Custom voices (schema 19, 2026-12-10, off by default): a custom voice is
+  a recording of a person's voice, which is biometric material. The
+  recording (at most 15 seconds, WAV) is stored unencrypted in the server's
+  data folder under `tts/custom/`, readable by the server operator, and is
+  included in backups. Only the voice's maker and accounts with
+  `manageTts` can fetch it; other members can use a voice only after it is
+  shared, which needs approval by an account with `manageTts`, and never
+  receive the recording itself. Adding a voice requires the member to
+  state it is their own voice or that they have permission; the server
+  cannot check that, so impersonation by a member with a recording of
+  someone else is limited by the off-by-default switch, the approval step
+  for sharing, deletion by managers, and the announced name before a
+  change of speaker. Uploads are capped at 24 MB, written under a server
+  generated name, decoded only by FFmpeg restricted to the `file` and
+  `pipe` protocols with no shell, and discarded after the kept part is
+  extracted. Voice ids are random UUIDs matched against a strict pattern
+  before any file path is built. The cloning worker is a separate
+  container with no published port, a read-only root and no capabilities;
+  the backend authenticates to it with a random bearer token kept in
+  `.env` and a root-created token file, and sends it the text to speak and
+  the reference clip. The worker address comes only from the operator's
+  environment, never from a request.
 - External requests: only an account with `manageTts` can trigger them, and only to Piper's
   voice library on `huggingface.co` (its list, then the two files of the
   chosen voice, by paths from that list that pass a character allowlist).

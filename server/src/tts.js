@@ -19,6 +19,12 @@ const { pipeline } = require('stream/promises');
 
 const text = require('./tts-text');
 const { PiperEngine, encodeMp3 } = require('./tts-piper');
+const {
+  CloneEngine,
+  CustomVoices,
+  createCustomVoiceTables,
+  registerCustomVoiceRoutes,
+} = require('./tts-custom');
 
 const DEFAULT_VOICE_KEY = 'en_US-lessac-medium';
 const DEFAULT_BUILTIN_DIR = '/opt/tts-voices';
@@ -78,6 +84,8 @@ function createTtsTables(db) {
   );
   `);
   db.prepare('INSERT OR IGNORE INTO tts_settings (id, updated_at) VALUES (1, ?)').run(nowIso());
+  // Schema 19: custom voices (tts-custom.js).
+  createCustomVoiceTables(db);
 }
 
 // ---- Settings ----
@@ -187,10 +195,12 @@ function describeVoiceKey(key) {
 }
 
 class TtsRuntime {
-  constructor({ db, io, dataRoot, engine, encode, voice, log, builtinDir, catalogUrl, fetchImpl }) {
+  constructor({ db, io, dataRoot, engine, encode, voice, log, builtinDir, catalogUrl, fetchImpl, clone = null }) {
     this.db = db;
     this.io = io;
     this.engine = engine;
+    this.clone = clone;
+    this.custom = null;
     this.encode = encode;
     this.voice = voice;
     this.log = log;
@@ -306,6 +316,7 @@ class TtsRuntime {
       voiceKey: row?.voice_key || null,
       speaker: Number.isInteger(row?.speaker) ? row.speaker : null,
       speak: row ? row.speak !== 0 : true,
+      customVoiceId: this.custom?.chosenId(userId) || null,
     };
   }
 
@@ -315,6 +326,12 @@ class TtsRuntime {
     }
     const current = this.prefsFor(userId);
     const next = { ...current };
+    if (body.customVoiceId !== undefined && this.custom) {
+      this.custom.setChoice(userId, body.customVoiceId, settings);
+    } else if (body.voiceKey !== undefined && this.custom) {
+      // Picking a built-in voice (or the server's) ends a custom choice.
+      this.custom.setChoice(userId, null, settings);
+    }
     if (body.speak !== undefined) {
       if (typeof body.speak !== 'boolean') throw ttsError(400, 'tts_invalid_prefs', 'speak must be on or off.');
       next.speak = body.speak;
@@ -349,18 +366,24 @@ class TtsRuntime {
       ON CONFLICT(user_id) DO UPDATE SET voice_key = excluded.voice_key, speaker = excluded.speaker,
         speak = excluded.speak, updated_at = excluded.updated_at
     `).run(userId, next.voiceKey, next.speaker, next.speak ? 1 : 0, nowIso());
-    return next;
+    return { ...next, customVoiceId: this.custom?.chosenId(userId) || null };
   }
 
-  /** The voice a person's messages are read in: their choice, else the server default. */
+  /**
+   * The voice a person's messages are read in: their custom voice when they
+   * chose one, else their built-in choice, else the server default. A
+   * custom voice keeps the built-in one beside it as its fallback.
+   */
   voiceFor(userId, settings) {
     const prefs = this.prefsFor(userId);
+    const custom = this.custom?.voiceFor(userId, settings) || null;
     if (settings.voiceChoice && prefs.voiceKey) {
       const chosen = this.usableVoice(prefs.voiceKey);
-      if (chosen) return { row: chosen, speaker: prefs.speaker };
+      if (chosen) return { row: chosen, speaker: prefs.speaker, custom };
     }
     const fallback = this.usableVoice(settings.defaultVoice);
-    return fallback ? { row: fallback, speaker: null } : null;
+    if (fallback) return { row: fallback, speaker: null, custom };
+    return custom ? { row: null, speaker: null, custom } : null;
   }
 
   // -- Clips --
@@ -393,8 +416,41 @@ class TtsRuntime {
     return found;
   }
 
-  async render({ row, speaker, words }) {
+  async render({ row, speaker, words, custom = null }) {
+    if (custom) {
+      try {
+        return await this.renderCustom({ custom, words, quick: true });
+      } catch (error) {
+        if (!row) throw error;
+        // Busy, still loading or gone: this clip is read by the built-in voice.
+        if (!error?.clone || error.clone === 'failed') this.log('custom voice fell back', error?.message);
+      }
+    }
     const wav = await this.engine.synthesize({ model: this.modelPath(row), text: words, speaker });
+    return this.finishClip(wav, words);
+  }
+
+  /**
+   * Speaks in a cloned voice. With `quick`, a worker that is busy or has
+   * not loaded its model yet is not waited for: it is told to get ready and
+   * the caller falls back, so a message is never held up by a cold start.
+   */
+  async renderCustom({ custom, words, quick = false }) {
+    if (!this.clone?.configured) throw Object.assign(new Error('No voice cloning engine is set up.'), { clone: 'unconfigured' });
+    if (quick) {
+      const status = await this.clone.status();
+      if (!status.available) throw Object.assign(new Error(status.reason || 'engine not ready'), { clone: 'busy' });
+      if (!status.warm) {
+        this.clone.statusAt = 0;
+        void this.clone.activity(true);
+        throw Object.assign(new Error('engine is loading'), { clone: 'cold' });
+      }
+    }
+    const wav = await this.clone.synthesize({ text: words, voiceId: custom.id, referencePath: custom.referencePath });
+    return this.finishClip(wav, words);
+  }
+
+  async finishClip(wav, words) {
     const seconds = text.wavDurationSeconds(wav);
     if (seconds == null) throw new Error('The speech engine returned something that is not audio.');
     if (seconds > text.speechDurationLimitSeconds(words) * 2 + 10) {
@@ -479,7 +535,7 @@ class TtsRuntime {
         if (listeners.length === 0) continue;
         const started = Date.now();
         try {
-          const clip = await this.render({ row: job.chosen.row, speaker: job.chosen.speaker, words: job.words });
+          const clip = await this.render({ row: job.chosen.row, speaker: job.chosen.speaker, words: job.words, custom: job.chosen.custom });
           const payload = {
             id: `${job.messageId}:${job.index}`,
             sequence: ++this.sequence,
@@ -725,6 +781,8 @@ function registerTtsRoutes({
   engine = new PiperEngine({ log }),
   encode = encodeMp3,
   fetchImpl = (...args) => fetch(...args),
+  clone = new CloneEngine({ log }),
+  prepareReference,
 }) {
   const runtime = new TtsRuntime({
     db,
@@ -737,7 +795,15 @@ function registerTtsRoutes({
     builtinDir: process.env.YAPPA_TTS_BUILTIN_DIR || DEFAULT_BUILTIN_DIR,
     catalogUrl: process.env.YAPPA_TTS_CATALOG_URL || DEFAULT_CATALOG_URL,
     fetchImpl,
+    clone,
   });
+  const custom = new CustomVoices({
+    db, dataRoot, clone, voice, log,
+    ...(prepareReference ? { prepare: prepareReference } : {}),
+  });
+  runtime.custom = custom;
+  custom.schedule();
+  if (clone.configured) void clone.status().then(() => runtime.notifyChanged());
   runtime.syncVoices();
   runtime.checkTools().then(() => runtime.notifyChanged());
 
@@ -758,6 +824,8 @@ function registerTtsRoutes({
       muted: settings.ignoredUserIds.includes(Number(user.id)),
       voices,
       me: prefs,
+      custom: custom.describe(user, owner, settings),
+      canManage: owner,
       ...(owner
         ? {
             ignoredUserIds: settings.ignoredUserIds.map(String),
@@ -782,7 +850,11 @@ function registerTtsRoutes({
     }
   };
 
-  app.get('/api/tts', authRequired, (req, res) => {
+  app.get('/api/tts', authRequired, async (req, res) => {
+    if (clone.configured && custom.settings().enabled) {
+      // Fresh enough for the Voices tab to say whether cloning works now.
+      await Promise.race([clone.status(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+    }
     res.json({ ok: true, tts: describe(req.auth.user) });
   });
 
@@ -878,6 +950,12 @@ function registerTtsRoutes({
     runtime.notifyChanged();
     return { tts: describe(req.auth.user) };
   }));
+
+  registerCustomVoiceRoutes({
+    app, runtime, custom, clone, describe, handle,
+    readTtsSettings: () => readSettings(db),
+    authRequired, managerOnly, canManage, settingsRateLimit, lookupRateLimit, apiError, log,
+  });
 
   return runtime;
 }

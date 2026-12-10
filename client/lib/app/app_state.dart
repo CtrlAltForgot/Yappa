@@ -104,7 +104,17 @@ class AppState extends ChangeNotifier {
     api: _api,
     currentVoiceChannelId: () => currentVoiceChannelIdForSelectedServer,
     onPlayingChanged: (playing) => dj.setSpeechPlaying('tts', playing),
-  );
+  )..addListener(_handleTtsChanged);
+  bool _voicesVisible = false;
+
+  // The sidebar only needs rebuilding when the Voices app appears or
+  // disappears; the TTS widgets listen to [tts] themselves.
+  void _handleTtsChanged() {
+    final visible = tts.info.custom.active;
+    if (visible == _voicesVisible) return;
+    _voicesVisible = visible;
+    notifyListeners();
+  }
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -1029,6 +1039,7 @@ class AppState extends ChangeNotifier {
     if (selectedServerCalendar.canView) ServerAppIds.calendar,
     if (selectedServerFileLibrary.canView) ServerAppIds.files,
     if (dj.info.canView) ServerAppIds.dj,
+    if (tts.info.custom.active) ServerAppIds.voices,
   };
 
   // The sidebar only needs rebuilding when the DJ app appears or disappears;

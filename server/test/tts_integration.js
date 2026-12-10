@@ -282,7 +282,7 @@ async function checkFlow() {
     assert.equal(r.body.tts.ready, true);
     assert.equal(r.body.tts.defaultVoice, 'en_US-lessac-medium');
     assert.deepEqual(r.body.tts.voices.map((v) => [v.key, v.name, v.source, v.languageName]), [['en_US-lessac-medium', 'Lessac', 'builtin', 'English (United States)']]);
-    assert.deepEqual(r.body.tts.me, { voiceKey: null, speaker: null, speak: true });
+    assert.deepEqual(r.body.tts.me, { voiceKey: null, speaker: null, speak: true, customVoiceId: null });
     assert.equal(r.body.tts.ignoredUserIds, undefined);
     assert.equal((await call('nobody', 'GET', '/api/tts')).status, 401);
 

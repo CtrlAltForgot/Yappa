@@ -12,7 +12,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 18;
+const CURRENT_SCHEMA_VERSION = 19;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -397,7 +397,8 @@ function createBaseTables(db) {
   createFileLibraryTables(db);
   // Schema 15: the DJ app (dj.js).
   createDjTables(db);
-  // Schema 18: text to speech for voice channels (tts.js).
+  // Schema 18: text to speech for voice channels (tts.js); schema 19 adds
+  // its custom voice tables (tts-custom.js).
   createTtsTables(db);
 }
 

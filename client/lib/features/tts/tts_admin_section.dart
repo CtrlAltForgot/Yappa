@@ -187,6 +187,192 @@ class _TtsAdminSectionState extends State<TtsAdminSection> {
     );
   }
 
+  Future<void> _playRecording(TtsCustomVoice voice) async {
+    if (_previewing != null) return;
+    setState(() {
+      _previewing = voice.id;
+      _error = null;
+    });
+    try {
+      await _tts.playCustomVoiceRecording(voice);
+    } catch (error) {
+      _error = _clean(error);
+    } finally {
+      if (mounted) setState(() => _previewing = null);
+    }
+  }
+
+  Widget _customVoicesCard(ServerTts info) {
+    final custom = info.custom;
+    final muted = TextStyle(color: NewChatColors.textMuted, fontSize: 12);
+    final requests = custom.voices
+        .where((voice) => voice.shareRequested)
+        .toList(growable: false);
+    final IconData engineIcon;
+    final Color engineColor;
+    final String engineText;
+    if (!custom.engineConfigured) {
+      engineIcon = Icons.info_outline_rounded;
+      engineColor = NewChatColors.warning;
+      engineText =
+          'No voice cloning engine is connected, so custom voices are read '
+          'in the built-in voice. Cloning needs a graphics card: on the '
+          'machine that runs Yappa, open the server folder and run '
+          '"bash src/voice-worker/setup.sh" once.';
+    } else if (custom.engineReady) {
+      engineIcon = Icons.check_circle_rounded;
+      engineColor = NewChatColors.success;
+      final model = custom.engineModel.isEmpty
+          ? ''
+          : ' (${custom.engineModel})';
+      final state = custom.engineWarm
+          ? 'Loaded and ready.'
+          : 'It loads when someone with a custom voice joins a call.';
+      engineText = 'Voice cloning engine connected$model. $state';
+    } else {
+      engineIcon = Icons.error_outline_rounded;
+      engineColor = NewChatColors.warning;
+      final reason = custom.engineReason == null
+          ? ''
+          : ': ${custom.engineReason}';
+      engineText =
+          'The voice cloning engine is not ready$reason. Custom voices are '
+          'read in the built-in voice meanwhile.';
+    }
+    return SettingsCard(
+      title: 'Custom voices',
+      subtitle:
+          'Members record or upload a short clip of a voice and have their '
+          'messages read in it. A voice belongs to whoever made it until '
+          'you approve sharing it.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _switchRow(
+            key: const ValueKey('tts-custom-enabled'),
+            value: custom.enabled,
+            title: 'Let members make custom voices',
+            detail: !custom.enabled
+                ? 'Off'
+                : info.voiceChoice
+                ? 'On. A Voices tab appears in the channel list.'
+                : 'On, but hidden while members cannot pick a voice.',
+            onChanged: (value) => unawaited(
+              _run(() => _tts.updateCustomSettings({'enabled': value})),
+            ),
+          ),
+          Row(
+            children: [
+              const Expanded(child: Text('Voices each member can keep')),
+              DropdownButton<int>(
+                key: const ValueKey('tts-custom-limit'),
+                value: custom.perMemberLimit.clamp(1, 10),
+                onChanged: _saving
+                    ? null
+                    : (value) {
+                        if (value == null) return;
+                        unawaited(
+                          _run(
+                            () => _tts.updateCustomSettings({
+                              'perMemberLimit': value,
+                            }),
+                          ),
+                        );
+                      },
+                items: [
+                  for (var count = 1; count <= 10; count += 1)
+                    DropdownMenuItem(value: count, child: Text('$count')),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            key: const ValueKey('tts-custom-engine'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(engineIcon, size: 18, color: engineColor),
+              const SizedBox(width: 8),
+              Expanded(child: Text(engineText, style: muted)),
+            ],
+          ),
+          if (requests.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text(
+              'Waiting for your approval',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            for (final voice in requests)
+              Padding(
+                key: ValueKey('tts-custom-request-${voice.id}'),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            voice.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            '${voice.ownerName} wants everyone to be able '
+                            'to use it',
+                            overflow: TextOverflow.ellipsis,
+                            style: muted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Play the recording',
+                      onPressed: _previewing != null
+                          ? null
+                          : () => unawaited(_playRecording(voice)),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                    ),
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () => unawaited(
+                              _run(
+                                () =>
+                                    _tts.setCustomVoiceShared(voice.id, false),
+                              ),
+                            ),
+                      child: const Text('Decline'),
+                    ),
+                    FilledButton(
+                      onPressed: _saving
+                          ? null
+                          : () => unawaited(
+                              _run(
+                                () => _tts.setCustomVoiceShared(voice.id, true),
+                              ),
+                            ),
+                      child: const Text('Approve'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          if (custom.voices.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${custom.voices.length} custom '
+              '${custom.voices.length == 1 ? 'voice' : 'voices'} on this '
+              'server. Rename, share or delete any of them in the Voices tab.',
+              style: muted,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _voiceRow(ServerTts info, TtsVoice voice) {
     final isDefault = voice.key == info.defaultVoice;
     final details = [
@@ -498,6 +684,8 @@ class _TtsAdminSectionState extends State<TtsAdminSection> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+          _customVoicesCard(info),
           const SizedBox(height: 14),
           SettingsCard(
             title: 'Not read aloud',

@@ -204,6 +204,24 @@ class _TtsOptionsDialogState extends State<TtsOptionsDialog> {
                       style: muted,
                     )
                   else ...[
+                    if (info.effectiveCustomVoice != null) ...[
+                      Text(
+                        'Your messages are read in your custom voice, '
+                        '${info.effectiveCustomVoice!.name}. Change it in '
+                        'the Voices tab. The voice below is used when it '
+                        'cannot speak.',
+                        key: const ValueKey('tts-custom-voice-note'),
+                        style: muted,
+                      ),
+                      const SizedBox(height: 8),
+                    ] else if (info.custom.active) ...[
+                      Text(
+                        'Want to sound like yourself? Make a voice in the '
+                        'Voices tab.',
+                        style: muted,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     Row(
                       children: [
                         Expanded(

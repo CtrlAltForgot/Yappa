@@ -1,0 +1,7 @@
+# Builds Yappa's voice worker on top of an image that already holds the
+# speech libraries (the Synopti bot's worker), so nothing large is
+# downloaded again. setup.sh picks this when that image is on the machine.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY server.py voice_cache.py activity.py speech_settings.py /app/
+CMD ["python","/app/server.py"]
