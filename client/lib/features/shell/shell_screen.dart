@@ -571,6 +571,11 @@ class _ShellScreenState extends State<ShellScreen> {
                                   : null,
                               channel: selectedChannel,
                               messages: widget.appState.selectedMessages,
+                              onRetryUnsentMessage: (message) {
+                                widget.appState.retryUnsentMessage(message);
+                              },
+                              onDiscardUnsentMessage:
+                                  widget.appState.discardUnsentMessage,
                               hasOlderMessages: widget
                                   .appState
                                   .selectedChannelHasOlderMessages,

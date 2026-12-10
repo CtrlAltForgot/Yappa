@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -118,5 +120,30 @@ void main() {
     expect(requestedUri.host, '203.0.113.10');
     expect(requestedUri.queryParameters['grant'], 'signed');
     expect(bytes, <int>[1, 2, 3, 4]);
+  });
+
+  test('requests to one server reuse a kept-open connection', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final clientPorts = <int>{};
+    server.listen((request) {
+      clientPorts.add(request.connectionInfo!.remotePort);
+      request.response
+        ..add(<int>[1, 2, 3])
+        ..close();
+    });
+    final api = ApiClient();
+    addTearDown(() async {
+      api.closeIdleConnections();
+      await server.close(force: true);
+    });
+
+    for (var index = 0; index < 4; index += 1) {
+      final bytes = await api.downloadNetworkAsset(
+        'http://127.0.0.1:${server.port}/asset/$index',
+      );
+      expect(bytes, <int>[1, 2, 3]);
+    }
+
+    expect(clientPorts, hasLength(1));
   });
 }

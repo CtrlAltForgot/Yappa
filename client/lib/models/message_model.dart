@@ -186,6 +186,10 @@ class MessageHistoryPage {
   });
 }
 
+/// Where a message this device wrote is on its way to the server. Messages
+/// from the server are always [sent].
+enum MessageDeliveryState { sent, sending, failed }
+
 class ChatMessage {
   final String id;
   final String channelId;
@@ -198,6 +202,13 @@ class ChatMessage {
   final List<ChatAttachment> attachments;
   final List<ChatReaction> reactions;
 
+  /// Never stored or sent: only this device knows about an unsent message.
+  final MessageDeliveryState deliveryState;
+
+  /// Whether a failed message may still be thrown away. False once its
+  /// encrypted form exists, because it may already have reached the server.
+  final bool canDiscard;
+
   const ChatMessage({
     required this.id,
     required this.channelId,
@@ -209,8 +220,12 @@ class ChatMessage {
     required this.updatedAt,
     this.attachments = const [],
     this.reactions = const [],
+    this.deliveryState = MessageDeliveryState.sent,
+    this.canDiscard = false,
   });
 
+  bool get isSending => deliveryState == MessageDeliveryState.sending;
+  bool get isUnsent => deliveryState != MessageDeliveryState.sent;
   bool get hasAttachments => attachments.isNotEmpty;
   bool get isEdited => updatedAt != null;
 
@@ -225,6 +240,8 @@ class ChatMessage {
     DateTime? updatedAt,
     List<ChatAttachment>? attachments,
     List<ChatReaction>? reactions,
+    MessageDeliveryState? deliveryState,
+    bool? canDiscard,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -237,6 +254,8 @@ class ChatMessage {
       updatedAt: updatedAt ?? this.updatedAt,
       attachments: attachments ?? this.attachments,
       reactions: reactions ?? this.reactions,
+      deliveryState: deliveryState ?? this.deliveryState,
+      canDiscard: canDiscard ?? this.canDiscard,
     );
   }
 

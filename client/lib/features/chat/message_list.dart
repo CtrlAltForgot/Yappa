@@ -49,6 +49,10 @@ class MessageList extends StatelessWidget {
   final Future<void> Function(ChatMessage message, String emoji)?
   onToggleReaction;
 
+  /// For a message of this device that could not be sent.
+  final ValueChanged<ChatMessage>? onRetryUnsentMessage;
+  final ValueChanged<ChatMessage>? onDiscardUnsentMessage;
+
   const MessageList({
     super.key,
     required this.messages,
@@ -63,6 +67,8 @@ class MessageList extends StatelessWidget {
     this.onDownloadEncryptedAttachment,
     this.onPreviewEncryptedAttachment,
     this.onToggleReaction,
+    this.onRetryUnsentMessage,
+    this.onDiscardUnsentMessage,
   });
 
   @override
@@ -121,6 +127,8 @@ class MessageList extends StatelessWidget {
             onDownloadEncryptedAttachment: onDownloadEncryptedAttachment,
             onPreviewEncryptedAttachment: onPreviewEncryptedAttachment,
             onToggleReaction: onToggleReaction,
+            onRetryUnsentMessage: onRetryUnsentMessage,
+            onDiscardUnsentMessage: onDiscardUnsentMessage,
           ),
         ],
       );
@@ -216,6 +224,8 @@ class _MessageTile extends StatefulWidget {
   onPreviewEncryptedAttachment;
   final Future<void> Function(ChatMessage message, String emoji)?
   onToggleReaction;
+  final ValueChanged<ChatMessage>? onRetryUnsentMessage;
+  final ValueChanged<ChatMessage>? onDiscardUnsentMessage;
 
   const _MessageTile({
     super.key,
@@ -230,6 +240,8 @@ class _MessageTile extends StatefulWidget {
     required this.onDownloadEncryptedAttachment,
     required this.onPreviewEncryptedAttachment,
     required this.onToggleReaction,
+    required this.onRetryUnsentMessage,
+    required this.onDiscardUnsentMessage,
   });
 
   @override
@@ -239,12 +251,16 @@ class _MessageTile extends StatefulWidget {
 class _MessageTileState extends State<_MessageTile> {
   bool _hovering = false;
 
+  // A message still on its way has nothing on the server to edit, delete or
+  // react to yet.
   bool get _canEditMessage =>
+      !widget.message.isUnsent &&
       widget.message.authorId.isNotEmpty &&
       widget.message.authorId == widget.currentUserId &&
       widget.onEditMessage != null;
 
   bool get _canDeleteMessage =>
+      !widget.message.isUnsent &&
       (_canEditMessage || widget.canDeleteAnyMessage) &&
       widget.onDeleteMessage != null;
 
@@ -452,10 +468,18 @@ class _MessageTileState extends State<_MessageTile> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Expanded(
-                                child: _LinkifiedMessageText(
-                                  text: message.content,
-                                  fontFamily: YappaFonts.familyFor(
-                                    member?.messageFont,
+                                // Greyed until the server has it.
+                                child: AnimatedOpacity(
+                                  key: ValueKey<String>(
+                                    'message-delivery-${message.id}',
+                                  ),
+                                  duration: const Duration(milliseconds: 120),
+                                  opacity: message.isUnsent ? 0.5 : 1,
+                                  child: _LinkifiedMessageText(
+                                    text: message.content,
+                                    fontFamily: YappaFonts.familyFor(
+                                      member?.messageFont,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -489,6 +513,19 @@ class _MessageTileState extends State<_MessageTile> {
                                 ),
                               ),
                         ],
+                        if (message.deliveryState ==
+                            MessageDeliveryState.failed)
+                          _UnsentMessageNotice(
+                            messageId: message.id,
+                            onRetry: widget.onRetryUnsentMessage == null
+                                ? null
+                                : () => widget.onRetryUnsentMessage!(message),
+                            onDiscard:
+                                message.canDiscard &&
+                                    widget.onDiscardUnsentMessage != null
+                                ? () => widget.onDiscardUnsentMessage!(message)
+                                : null,
+                          ),
                         if (message.attachments.isNotEmpty) ...[
                           SizedBox(height: message.content.isEmpty ? 2 : 8),
                           ...message.attachments.map(
@@ -556,6 +593,7 @@ class _MessageTileState extends State<_MessageTile> {
                 ],
               ),
               if (_hovering &&
+                  !message.isUnsent &&
                   (_canEditMessage ||
                       _canDeleteMessage ||
                       widget.onToggleReaction != null))
@@ -596,6 +634,64 @@ class _MessageTileState extends State<_MessageTile> {
         : (local.hour == 0 ? 12 : local.hour);
     final minute = local.minute.toString().padLeft(2, '0');
     return '$hour:$minute';
+  }
+}
+
+class _UnsentMessageNotice extends StatelessWidget {
+  final String messageId;
+  final VoidCallback? onRetry;
+  final VoidCallback? onDiscard;
+
+  const _UnsentMessageNotice({
+    required this.messageId,
+    required this.onRetry,
+    required this.onDiscard,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const warning = Color(0xFFE5737F);
+    Widget action(String label, String keyName, VoidCallback onTap) {
+      return Padding(
+        padding: const EdgeInsets.only(left: 10),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            key: ValueKey<String>('$keyName-$messageId'),
+            onTap: onTap,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                decoration: TextDecoration.underline,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 3, bottom: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline, size: 13, color: warning),
+          const SizedBox(width: 5),
+          const Text(
+            'Not sent',
+            style: TextStyle(
+              color: warning,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (onRetry != null) action('Retry', 'unsent-retry', onRetry!),
+          if (onDiscard != null) action('Delete', 'unsent-delete', onDiscard!),
+        ],
+      ),
+    );
   }
 }
 

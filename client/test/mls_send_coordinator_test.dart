@@ -29,6 +29,7 @@ class _LostResponseApi extends ApiClient {
   bool loseFirstResponse = true;
   final List<String> operationIds = [];
   final List<Uint8List> wires = [];
+  final Map<String, int> _sequences = {};
 
   @override
   Future<MlsDeliveryMessage> submitMlsDeliveryMessage({
@@ -53,7 +54,10 @@ class _LostResponseApi extends ApiClient {
       id: 'mls_${'m' * 22}',
       clientOperationId: clientOperationId,
       channelId: channelId,
-      serverSequence: 1,
+      serverSequence: _sequences.putIfAbsent(
+        clientOperationId,
+        () => _sequences.length + 1,
+      ),
       messageClass: messageClass,
       acceptedEpoch: acceptedEpoch,
       parentEpoch: parentEpoch,
@@ -146,6 +150,85 @@ void main() {
         isEmpty,
       );
       expect(eventStore.events.single.body['content'], 'survives the crash');
+    },
+    skip: !supportsMlsBridge,
+  );
+
+  test(
+    'a resumable send finishes the same message and delivers older unsent ones first',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final root = await Directory.systemTemp.createTemp('yappa-mls-resume-');
+      final secrets = _MemorySecrets();
+      addTearDown(() => root.delete(recursive: true));
+      final local = await MlsLocalDevice.open(
+        serverId: 'server-id',
+        secretStorage: secrets,
+        supportDirectory: () async => root,
+      );
+      addTearDown(local.close);
+      final groupId = Uint8List.fromList('yappa-text-v1|server-id|1'.codeUnits);
+      await local.mutate((native) => native.createGroup(groupId));
+      final eventStore = await MlsEventStore.open(
+        serverId: 'server-id',
+        deviceId: local.deviceId,
+        channelId: '1',
+        secretStorage: secrets,
+        supportDirectory: () async => root,
+      );
+      addTearDown(eventStore.close);
+      final api = _LostResponseApi();
+      final sender = MlsSendCoordinator(
+        api: api,
+        localDevice: local,
+        eventStore: eventStore,
+        baseUrl: 'http://127.0.0.1:4100',
+        token: 'unused',
+        serverId: 'server-id',
+        channelId: '1',
+        senderIsOwner: true,
+      );
+      final firstEventId = MlsSendCoordinator.newEventId();
+      final firstOperationId = MlsSendCoordinator.newOperationId();
+
+      await expectLater(
+        sender.sendResumable(
+          kind: EncryptedApplicationEventKind.message,
+          body: const {'content': 'first'},
+          eventId: firstEventId,
+          operationId: firstOperationId,
+        ),
+        throwsA(isA<ApiException>()),
+      );
+      expect(await sender.hasPendingOperation(firstOperationId), isTrue);
+      final unsent = await sender.unsentTextMessages();
+      expect(unsent.single.eventId, firstEventId);
+      expect(unsent.single.operationId, firstOperationId);
+      expect(unsent.single.content, 'first');
+
+      // Writing another message no longer fails with "resume the pending
+      // message": the stuck one goes out first, then the new one.
+      await sender.sendResumable(
+        kind: EncryptedApplicationEventKind.message,
+        body: const {'content': 'second'},
+      );
+      expect(eventStore.events.map((event) => event.body['content']), [
+        'first',
+        'second',
+      ]);
+      expect(eventStore.events.first.eventId, firstEventId);
+      expect(api.operationIds.take(2), [firstOperationId, firstOperationId]);
+      expect(api.wires[1], api.wires[0]);
+      expect(await sender.unsentTextMessages(), isEmpty);
+
+      // Retrying the first message again changes nothing.
+      await sender.sendResumable(
+        kind: EncryptedApplicationEventKind.message,
+        body: const {'content': 'third'},
+        eventId: MlsSendCoordinator.newEventId(),
+        operationId: MlsSendCoordinator.newOperationId(),
+      );
+      expect(eventStore.events, hasLength(3));
     },
     skip: !supportsMlsBridge,
   );
