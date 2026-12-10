@@ -321,8 +321,9 @@ independent review justify that claim.
   servers and sign-ins are kept. If the update cannot be installed, Yappa
   keeps the version you have and offers the download page instead.
 - Yappa has its own title bar on Linux and Windows. The system title bar is
-  gone; a slim strip in Yappa's colors shows the server you are in, with
-  minimize, maximize and close at the right. Drag the strip to move the
+  gone, and on the main screen one bar holds everything: the Yappa logo,
+  your profile, Settings and the Admin Panel on the left, the server you
+  are in at the middle, and minimize, maximize and close at the right. Drag the strip to move the
   window, double-click it to maximize, and right-click it for the desktop's
   window menu. Resizing from the window edges and snapping work as before.
 - Yappa remembers how you left it. The window comes back at the same size

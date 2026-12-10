@@ -102,6 +102,54 @@ void main() {
     await tester.pump(kDoubleTapTimeout);
   });
 
+  testWidgets('with leading controls the bar is taller and they stay usable', (
+    tester,
+  ) async {
+    useRunner();
+    await tester.runAsync(WindowChrome.start);
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => Column(
+          children: [
+            WindowTitleBar(
+              title: 'The Hangout',
+              leading: Center(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => taps += 1,
+                  child: const SizedBox(
+                    key: ValueKey('leading'),
+                    width: 80,
+                    height: 30,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(child: child!),
+          ],
+        ),
+        home: const Scaffold(body: Text('content')),
+      ),
+    );
+
+    expect(
+      tester.getTopLeft(find.byType(Scaffold)).dy,
+      WindowTitleBar.tallHeight,
+    );
+    expect(find.text('The Hangout'), findsOneWidget);
+
+    // A click on a control is the control's, not a window drag.
+    await tester.tap(find.byKey(const ValueKey('leading')));
+    expect(taps, 1);
+    expect(sent(), isEmpty);
+
+    // The rest of the bar still moves the window.
+    await tester.drag(find.text('The Hangout'), const Offset(60, 20));
+    expect(sent(), ['startDrag']);
+    await tester.pump(kDoubleTapTimeout);
+  });
+
   testWidgets('dragging the bar moves the window', (tester) async {
     useRunner();
     await tester.runAsync(WindowChrome.start);

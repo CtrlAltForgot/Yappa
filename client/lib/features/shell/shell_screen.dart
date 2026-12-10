@@ -27,6 +27,8 @@ import '../settings/yappa_settings_dialog.dart';
 import '../settings/user_settings_dialog.dart';
 import '../../data/video_preferences.dart';
 import '../../data/voice_transport_service.dart';
+import '../../data/window_chrome.dart';
+import 'shell_bar_controls.dart';
 import '../voice/screen_share_go_live_dialog.dart';
 import '../voice/voice_member_menu.dart';
 
@@ -54,6 +56,13 @@ class _ShellScreenState extends State<ShellScreen> {
   void initState() {
     super.initState();
     widget.appState.addListener(_showVoiceModerationNotice);
+    // The window's title bar carries the profile, settings and admin
+    // buttons; this screen is what they open.
+    ShellBarActions.openUserSettings = () => _showUserSettingsDialog(context);
+    ShellBarActions.openSettings = () => _showSettingsDialog(context);
+    ShellBarActions.openAdminPanel = () {
+      if (widget.appState.canManageSelectedServer) _showOwnerPanel(context);
+    };
   }
 
   @override
@@ -68,6 +77,9 @@ class _ShellScreenState extends State<ShellScreen> {
   @override
   void dispose() {
     widget.appState.removeListener(_showVoiceModerationNotice);
+    ShellBarActions.openUserSettings = null;
+    ShellBarActions.openSettings = null;
+    ShellBarActions.openAdminPanel = null;
     super.dispose();
   }
 
@@ -329,13 +341,20 @@ class _ShellScreenState extends State<ShellScreen> {
     return Scaffold(
       body: Column(
         children: [
-          _TopFrameBar(
-            appState: widget.appState,
-            onOpenUserSettings: () => _showUserSettingsDialog(context),
-            onOpenSettings: () => _showSettingsDialog(context),
-            onOpenAdminPanel: widget.appState.canManageSelectedServer
-                ? () => _showOwnerPanel(context)
-                : null,
+          // Where Yappa draws the window's title bar, that bar already
+          // holds the logo, profile and settings. Elsewhere this one does.
+          ValueListenableBuilder<WindowChromeState?>(
+            valueListenable: WindowChrome.state,
+            builder: (context, chrome, _) => chrome != null
+                ? const SizedBox.shrink()
+                : _TopFrameBar(
+                    appState: widget.appState,
+                    onOpenUserSettings: () => _showUserSettingsDialog(context),
+                    onOpenSettings: () => _showSettingsDialog(context),
+                    onOpenAdminPanel: widget.appState.canManageSelectedServer
+                        ? () => _showOwnerPanel(context)
+                        : null,
+                  ),
           ),
           if (widget.appState.isSelectedServerUnreachable)
             _ServerReconnectBanner(appState: widget.appState),
