@@ -9,6 +9,9 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Fixed animated profile pictures that are wider or taller than a square
+  looking squashed next to a chat message until you moved the mouse over
+  it. They now look the same still and moving.
 - Servers can now choose a font for their name. In Server Admin >
   Branding, pick a "Name font" and everyone sees the server name in it: in
   the channel list, the title bar and the server list. There are four new

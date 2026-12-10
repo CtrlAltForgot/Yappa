@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Fixed animated GIF profile pictures that are not square looking squashed
+  while they were still (for example next to a chat message until the
+  mouse was over it). The still frame is now stored in the picture's own
+  shape and cropped exactly like the moving picture.
 - On KDE Plasma Wayland, Yappa now reopens at the exact spot (and on the
   same screen) it was closed on, after a normal close and after update
   restarts, also when it was maximized. Wayland apps cannot place their own

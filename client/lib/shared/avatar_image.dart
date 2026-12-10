@@ -270,25 +270,25 @@ class _AvatarImageState extends State<AvatarImage> {
               snapshot.connectionState == ConnectionState.waiting) {
             final cached = _takeFromCache(cacheKey);
             if (cached != null) {
-              return _buildGifLayer(cached, gifExtent);
+              return _buildGifLayer(cached);
             }
           }
           return _fallback();
         }
-        return _buildGifLayer(entry, gifExtent);
+        return _buildGifLayer(entry);
       },
     );
   }
 
-  Widget _buildGifLayer(_GifCacheEntry entry, int gifExtent) {
+  Widget _buildGifLayer(_GifCacheEntry entry) {
     final stillImage = RepaintBoundary(
       child: Image.memory(
         entry.firstFramePng,
         fit: widget.fit,
         width: widget.size,
         height: widget.size,
-        cacheWidth: gifExtent,
-        cacheHeight: gifExtent,
+        // The still frame is already stored at its display size in the
+        // picture's own shape; a forced square decode would squash it.
         filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
         errorBuilder: (context, error, stackTrace) => _fallback(),
@@ -304,7 +304,6 @@ class _AvatarImageState extends State<AvatarImage> {
       stillImage: stillImage,
       size: widget.size,
       fit: widget.fit,
-      gifExtent: gifExtent,
       fallback: _fallback,
     );
   }
@@ -320,7 +319,6 @@ class _AnimatedGifLayer extends StatefulWidget {
   final Widget stillImage;
   final double size;
   final BoxFit fit;
-  final int gifExtent;
   final Widget Function() fallback;
 
   const _AnimatedGifLayer({
@@ -328,7 +326,6 @@ class _AnimatedGifLayer extends StatefulWidget {
     required this.stillImage,
     required this.size,
     required this.fit,
-    required this.gifExtent,
     required this.fallback,
   });
 
@@ -401,11 +398,9 @@ class _AnimatedGifLayerState extends State<_AnimatedGifLayer> {
     _frameImage = null;
     _firstAnimatedFrameReady = false;
     try {
-      final codec = await ui.instantiateImageCodec(
-        widget.animatedBytes,
-        targetWidth: widget.gifExtent,
-        targetHeight: widget.gifExtent,
-      );
+      // No decode size: it would be ignored for a moving picture and would
+      // squash a one-frame GIF into a square.
+      final codec = await ui.instantiateImageCodec(widget.animatedBytes);
       if (!mounted || generation != _decodeGeneration) {
         codec.dispose();
         return;
@@ -555,22 +550,63 @@ bool _looksLikeGifUrl(String source) {
 Future<Uint8List> _downloadBytes(BuildContext context, String url) =>
     NetworkAssetScope.of(context)(url);
 
-Future<Uint8List?> _extractFirstFramePng(Uint8List bytes, int gifExtent) async {
-  final codec = await ui.instantiateImageCodec(
-    bytes,
-    targetWidth: gifExtent,
-    targetHeight: gifExtent,
+Future<Uint8List?> _extractFirstFramePng(Uint8List bytes, int gifExtent) =>
+    avatarStillFramePng(bytes, gifExtent);
+
+/// The size the still frame of a [width] x [height] picture is stored at:
+/// the same shape as the picture, with its shorter side [extent] pixels (or
+/// the picture's own size when it is smaller than that).
+@visibleForTesting
+ui.Size avatarStillFrameSize(int width, int height, int extent) {
+  final shorter = width < height ? width : height;
+  if (shorter <= extent) {
+    return ui.Size(width.toDouble(), height.toDouble());
+  }
+  final scale = extent / shorter;
+  return ui.Size(
+    (width * scale).roundToDouble().clamp(1.0, double.infinity),
+    (height * scale).roundToDouble().clamp(1.0, double.infinity),
   );
+}
+
+/// The first frame of an animated picture as a small PNG that keeps the
+/// picture's shape. The still and the moving picture must be cropped the
+/// same way, so neither is ever decoded into a forced square: an animated
+/// picture ignores a requested decode size and a still one obeys it, which
+/// showed a wide GIF squashed until it started playing.
+@visibleForTesting
+Future<Uint8List?> avatarStillFramePng(Uint8List bytes, int extent) async {
+  final codec = await ui.instantiateImageCodec(bytes);
 
   try {
     final frame = await codec.getNextFrame();
+    final source = frame.image;
+    ui.Image? scaled;
     try {
-      final byteData = await frame.image.toByteData(
-        format: ui.ImageByteFormat.png,
+      final size = avatarStillFrameSize(source.width, source.height, extent);
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawImageRect(
+        source,
+        ui.Rect.fromLTWH(
+          0,
+          0,
+          source.width.toDouble(),
+          source.height.toDouble(),
+        ),
+        ui.Offset.zero & size,
+        ui.Paint()..filterQuality = ui.FilterQuality.medium,
       );
+      final picture = recorder.endRecording();
+      try {
+        scaled = await picture.toImage(size.width.round(), size.height.round());
+      } finally {
+        picture.dispose();
+      }
+      final byteData = await scaled.toByteData(format: ui.ImageByteFormat.png);
       return byteData?.buffer.asUint8List();
     } finally {
-      frame.image.dispose();
+      scaled?.dispose();
+      source.dispose();
     }
   } finally {
     codec.dispose();
