@@ -70,6 +70,16 @@ class MicInputService extends ChangeNotifier {
   final VoiceActivityGate _gate = VoiceActivityGate();
 
   MicInputSnapshot _snapshot = const MicInputSnapshot.idle();
+  final _MeterNotifier _meter = _MeterNotifier();
+
+  /// Fires for every microphone reading: the level, its peak and the gate's
+  /// threshold, many times a second while the microphone is on. Only a level
+  /// meter should listen here.
+  ///
+  /// The service itself notifies its listeners only when something the rest
+  /// of the app shows has changed (permission, capturing, talking or not, an
+  /// error), so a call does not redraw the window for every reading.
+  Listenable get meter => _meter;
 
   MicInputSnapshot get snapshot => _snapshot;
   bool get hasPermission => _snapshot.hasPermission;
@@ -230,6 +240,10 @@ class MicInputService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Feeds one microphone reading in, as the recorder would. For tests.
+  @visibleForTesting
+  void debugHandleAmplitude(Amplitude amplitude) => _handleAmplitude(amplitude);
+
   void _handleAmplitude(Amplitude amplitude) {
     // The level is reported as heard, after gain. The voice gate decides
     // separately whether it counts as talking, so the meter always shows
@@ -277,14 +291,30 @@ class MicInputService extends ChangeNotifier {
   }
 
   void _updateSnapshot(MicInputSnapshot next) {
+    final previous = _snapshot;
     _snapshot = next;
-    notifyListeners();
+    final stateChanged = previous.hasPermission != next.hasPermission ||
+        previous.isCapturing != next.isCapturing ||
+        previous.voiceDetected != next.voiceDetected ||
+        previous.error != next.error;
+    if (stateChanged ||
+        previous.level != next.level ||
+        previous.peak != next.peak ||
+        previous.threshold != next.threshold) {
+      _meter.notify();
+    }
+    if (stateChanged) notifyListeners();
   }
 
   @override
   void dispose() {
     stopCapture().catchError((_) {});
     _recorder.dispose();
+    _meter.dispose();
     super.dispose();
   }
+}
+
+class _MeterNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
 }

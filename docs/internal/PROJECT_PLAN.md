@@ -3032,6 +3032,25 @@ seconds to appear. Client only; no backend or schema change.
   Linux, and an OS-vault write for the receive cursor.
 - Not measured against the deployed server or with two real clients.
 
+## Idle Cost
+
+Yappa is meant to sit behind a game. Rules that keep it near zero CPU there
+(measured 2026-12-10, see CHANGELOG):
+
+- Nothing decorative moves while the window is not in front.
+  `client/lib/shared/window_activity.dart` has the signal
+  (`WindowActivity.inFront`, true only for `AppLifecycleState.resumed`) and
+  `PlaysOnlyInFront`, which holds animated pictures on their current frame.
+  Animated profile pictures, chat pictures, scrolling titles and the ambient
+  background all follow it. New looping animation must do the same.
+- Per-sample data never goes through `AppState.notifyListeners`, which
+  rebuilds the whole window. Microphone readings (25 a second in a call)
+  go to `AppState.micInputMeter`; only a level meter listens there.
+  `MicInputService` notifies the app only when permission, capturing,
+  talking or the error changes.
+- Not measured: CPU inside a real voice call (the sandbox has no LiveKit),
+  and anything on a real graphics card.
+
 ## Client Look
 
 The client is being redesigned to the direction the owner approved on

@@ -49,10 +49,10 @@ class _MarqueeTextState extends State<MarqueeText>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // A desktop window that merely loses focus is still on screen.
-    _visible =
-        state == AppLifecycleState.resumed ||
-        state == AppLifecycleState.inactive;
+    // Only while the window is in front. A scrolling title redraws the
+    // window on every screen refresh, and a window that lost focus is
+    // usually behind a game or another app, where nobody reads it.
+    _visible = state == AppLifecycleState.resumed;
     if (mounted) setState(_reset);
   }
 

@@ -18,6 +18,7 @@ import '../../models/member_model.dart';
 import '../../models/message_model.dart';
 import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
+import '../../shared/window_activity.dart';
 import 'attachment_players.dart';
 
 final RegExp _messageUrlRegex = RegExp(
@@ -1531,14 +1532,16 @@ class _DecryptedImageState extends State<_DecryptedImage> {
   Widget build(BuildContext context) {
     final bytes = _bytes;
     if (bytes != null) {
-      return Image.memory(
-        bytes,
-        fit: widget.fit,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) => _placeholder(
-          Text(
-            'Could not load image preview',
-            style: TextStyle(color: NewChatColors.textMuted),
+      return PlaysOnlyInFront(
+        child: Image.memory(
+          bytes,
+          fit: widget.fit,
+          gaplessPlayback: true,
+          errorBuilder: (context, error, stackTrace) => _placeholder(
+            Text(
+              'Could not load image preview',
+              style: TextStyle(color: NewChatColors.textMuted),
+            ),
           ),
         ),
       );

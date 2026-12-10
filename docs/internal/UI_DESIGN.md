@@ -38,13 +38,16 @@ edge, plus two faint pools of it drifting on slow paths (64 s and 82 s
 loops). Modeled on the owner's gaze project.
 
 - No blur anywhere. Three radial gradients with a seven-step falloff.
-- Redraws 20 times a second in its own repaint boundary; stops while the
-  window is not in front or the system asks for no animations.
+- Redraws 10 times a second in its own repaint boundary; stops while the
+  window is not in front or the system asks for no animations. Ten is
+  enough: the glow is so faint and soft that a pixel changes by at most
+  about ten brightness steps a second, and every redraw recomposes the
+  whole window.
 - App Settings > Appearance > Moving background turns the drift off (local
   preference `yappa_moving_background`, default on).
 - It measures frame times while moving. If the typical frame is slower than
-  8 ms for three windows of 60 frames in a row, it halves its pace (20, 10,
-  5) and then stops until the next start.
+  8 ms for three windows of 30 frames in a row, it halves its pace (10, 5)
+  and then stops until the next start.
 
 Measured 2026-12-10 in the build sandbox, which has no graphics card
 (software rendering, 1440x900): moving cost most of one CPU core at first,
