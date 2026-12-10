@@ -10,6 +10,14 @@ a complete semantic-versioning policy.
   profile, Settings and Admin Panel moved into the title bar next to the
   server name and window buttons, replacing the separate bar underneath and
   giving the chat about 54 px more height.
+- Profile pictures can be up to 20 MB (was 1 MB, and in practice about
+  190 KB before the server refused them with "The request body exceeds this
+  server limit."). They are now uploaded and stored as files on the server
+  instead of inside the database, downloaded once per device, and animated
+  at any accepted size. Existing pictures are moved over when the backend
+  updates. Needs the matching backend update.
+- Voice call tiles take on a gradient in the colors of each person's
+  profile picture.
 - Voice & audio: the mic test meter now glides on every frame instead of
   jumping with each microphone report, sliders and the sensitivity handle
   follow the pointer at once (they no longer wait for the setting to be

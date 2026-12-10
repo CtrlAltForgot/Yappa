@@ -18,6 +18,12 @@ independent review justify that claim.
   Moving background. On computers where the movement slows things down,
   Yappa stops it by itself. More screens will get this look in coming
   updates.
+- Profile pictures can now be up to 20 MB, so bigger animated GIFs work.
+  Uploading one no longer fails with "The request body exceeds this server
+  limit." Your server needs the latest Yappa backend for this; pictures
+  set after that update show as initials on older versions of the app.
+- In a voice call, each person's tile is now tinted with a gradient in the
+  colors of their profile picture.
 - The mic test bar and the sliders in Voice & audio now move smoothly, and
   the music volume slider there no longer jumps 5% at a time. Microphone
   volume now goes from 50% to 150%.

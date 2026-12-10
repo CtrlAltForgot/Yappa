@@ -791,7 +791,7 @@ class ApiClient {
     try {
       final response = await client
           .get(uri)
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 90));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw ApiException(
           'Asset download failed with status ${response.statusCode}.',
@@ -1176,6 +1176,40 @@ class ApiClient {
         Map<String, dynamic>.from(json['permissions'] as Map? ?? const {}),
       ),
     );
+  }
+
+  /// Uploads a profile picture as a file. Servers that predate this answer
+  /// 404.
+  Future<Member> uploadCurrentUserAvatar({
+    required String baseUrl,
+    required String token,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    final request =
+        http.MultipartRequest(
+            'POST',
+            Uri.parse('$normalized/api/users/me/avatar'),
+          )
+          ..headers['Accept'] = 'application/json'
+          ..headers['Authorization'] = 'Bearer $token'
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'file',
+              bytes,
+              filename: fileName.trim().isEmpty ? 'avatar' : fileName.trim(),
+            ),
+          );
+    final decoded = await _sendMultipartJson(
+      request,
+      failureLabel: 'Profile picture upload',
+    );
+    final user = decoded['user'];
+    if (user is! Map) {
+      throw ApiException('The server sent an unexpected reply.');
+    }
+    return Member.fromJson(Map<String, dynamic>.from(user));
   }
 
   Future<Member> updateCurrentUserSettings({
@@ -3597,9 +3631,15 @@ class ApiClient {
 
     Map<String, dynamic> decoded = const {};
     if (response.body.isNotEmpty) {
-      final dynamic parsed = jsonDecode(response.body);
-      if (parsed is Map<String, dynamic>) {
-        decoded = parsed;
+      try {
+        final dynamic parsed = jsonDecode(response.body);
+        if (parsed is Map<String, dynamic>) {
+          decoded = parsed;
+        }
+      } on FormatException {
+        // A proxy or an older server answered with something other than
+        // JSON. The status code below still says what happened.
+        if (response.statusCode >= 200 && response.statusCode < 300) rethrow;
       }
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {

@@ -21,6 +21,7 @@ import '../../models/link_preview_model.dart';
 import '../../models/message_model.dart';
 import '../../models/voice_models.dart';
 import '../../shared/avatar_image.dart';
+import '../../shared/avatar_palette.dart';
 import '../voice/video_stage.dart';
 import 'message_input.dart';
 import 'message_list.dart';
@@ -2508,7 +2509,12 @@ class _VoiceStageTile extends StatelessWidget {
                           ? livekit.VideoViewMirrorMode.mirror
                           : livekit.VideoViewMirrorMode.auto,
                     ),
-                  ] else
+                  ] else ...[
+                    // The tile takes on the colors of the person's picture.
+                    AvatarGradient(
+                      source: member.avatarUrl,
+                      fallbackColor: NewChatColors.surface,
+                    ),
                     Center(
                       child: SizedBox(
                         width: avatarSize,
@@ -2521,6 +2527,7 @@ class _VoiceStageTile extends StatelessWidget {
                         ),
                       ),
                     ),
+                  ],
                   Positioned(
                     left: inset,
                     right: inset,
