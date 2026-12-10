@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
 import '../data/stored_avatar_cache.dart';
+import '../data/coalescing_runner.dart';
 import '../data/decrypted_attachment_cache.dart';
 import '../data/mic_send_plan.dart';
 import '../data/noise_suppression_controller.dart';
@@ -155,6 +156,7 @@ class AppState extends ChangeNotifier {
   final Map<String, Future<MlsServerRuntime>> _mlsRuntimeFuturesByServerId = {};
   final Map<String, MlsChannelRuntime> _mlsChannelsByChannelId = {};
   final Map<String, MlsChannelStartup> _mlsStartupByChannelId = {};
+  final CoalescingRunner<String> _mlsChannelSync = CoalescingRunner();
 
   /// Messages this device wrote that the server has not confirmed yet. They
   /// are shown straight away and never persisted with the channel history.
@@ -1720,6 +1722,7 @@ class AppState extends ChangeNotifier {
 
       await _loadMembers(serverId: auth.server.id, token: auth.token);
       await _loadInitialMessagesForServer(auth.server.id, auth.token);
+      unawaited(_prewarmEncryptedChannels(auth.server.id, auth.token));
       _connectRealtime(auth.server.id, auth.token);
 
       _lastError = null;
@@ -1778,40 +1781,44 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    if (!_refreshedMessageChannelIds.contains(channelId)) {
-      final server = _serverById(selectedServerId);
-      final token = _tokensByServerId[selectedServerId];
-      final channel = _channelById(channelId);
-
-      if (server != null &&
-          token != null &&
-          channel != null &&
-          channel.hasTextFeed) {
-        try {
-          if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
-              channel.encryptionVersion == 1) {
-            await _synchronizeEncryptedChannel(
-              server: server,
-              token: token,
-              channel: channel,
-            );
-          } else if (channel.allowsPlaintextMessaging) {
-            await _refreshPlaintextMessageHistory(
-              server: server,
-              token: token,
-              channel: channel,
-            );
-            _refreshedMessageChannelIds.add(channel.id);
-          }
-        } catch (_) {
-          // Keep the cached feed available during a temporary outage.
-        }
-      }
-    }
-
+    // Show the channel straight away. Its history loads behind it: an
+    // encrypted feed (every voice deck chat is one) needs several server
+    // round trips to synchronize, and waiting for them here made the click
+    // feel stuck.
     _selectedChannelId = channelId;
     notifyListeners();
-    await _persist();
+    unawaited(_persist());
+
+    if (_refreshedMessageChannelIds.contains(channelId)) return;
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    final channel = _channelById(channelId);
+    if (server == null ||
+        token == null ||
+        channel == null ||
+        !channel.hasTextFeed) {
+      return;
+    }
+    try {
+      if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+          channel.encryptionVersion == 1) {
+        await _synchronizeEncryptedChannel(
+          server: server,
+          token: token,
+          channel: channel,
+        );
+      } else if (channel.allowsPlaintextMessaging) {
+        await _refreshPlaintextMessageHistory(
+          server: server,
+          token: token,
+          channel: channel,
+        );
+        _refreshedMessageChannelIds.add(channel.id);
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep the cached feed available during a temporary outage.
+    }
   }
 
   /// Clicking an already selected encrypted feed that never finished
@@ -3607,6 +3614,7 @@ class AppState extends ChangeNotifier {
 
     await _loadMembers(serverId: me.server.id, token: token);
     await _loadInitialMessagesForServer(me.server.id, token);
+    unawaited(_prewarmEncryptedChannels(me.server.id, token));
 
     if (reconnectRealtime) {
       _connectRealtime(me.server.id, token);
@@ -4530,7 +4538,60 @@ class AppState extends ChangeNotifier {
     return runtime;
   }
 
+  /// Synchronizes one encrypted feed. Calls for the same channel never
+  /// overlap: one that arrives while another is running waits for it and
+  /// then runs once more, so nothing that arrived in between is missed.
   Future<void> _synchronizeEncryptedChannel({
+    required ChatServer server,
+    required String token,
+    required ChatChannel channel,
+  }) => _mlsChannelSync.run(
+    channel.id,
+    () => _runEncryptedChannelSynchronization(
+      server: server,
+      token: token,
+      channel: channel,
+    ),
+    stillWanted: () =>
+        _tokensByServerId[server.id] == token &&
+        _channelById(channel.id) != null,
+  );
+
+  /// Prepares the server's other encrypted feeds in the background, one at
+  /// a time, so opening a voice deck chat or another encrypted channel
+  /// later shows its messages at once.
+  Future<void> _prewarmEncryptedChannels(String serverId, String token) async {
+    final channelIds = _channelsForServer(serverId)
+        .where(
+          (channel) =>
+              channel.hasTextFeed &&
+              channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+              channel.encryptionVersion == 1,
+        )
+        .map((channel) => channel.id)
+        .toList(growable: false);
+    for (final channelId in channelIds) {
+      final server = _serverById(serverId);
+      final channel = _channelById(channelId);
+      if (server == null || _tokensByServerId[serverId] != token) return;
+      if (channel == null ||
+          _refreshedMessageChannelIds.contains(channelId) ||
+          _mlsChannelSync.isRunning(channelId)) {
+        continue;
+      }
+      try {
+        await _synchronizeEncryptedChannel(
+          server: server,
+          token: token,
+          channel: channel,
+        );
+      } catch (_) {
+        // Opening the channel tries again.
+      }
+    }
+  }
+
+  Future<void> _runEncryptedChannelSynchronization({
     required ChatServer server,
     required String token,
     required ChatChannel channel,

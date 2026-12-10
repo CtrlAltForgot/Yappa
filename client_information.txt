@@ -9,6 +9,11 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Clicking a voice deck or an encrypted channel now opens it straight
+  away. Before, Yappa waited to finish syncing its encrypted chat with the
+  server before it even switched, so the click felt stuck. Yappa now also
+  gets those chats ready in the background after it connects, so their
+  messages are already there when you open them.
 - Yappa has a new look. The window is now near-black, and your accent color
   fades in softly from the left edge and drifts slowly around behind
   everything. The server list, channel list, chat and member list sit on
