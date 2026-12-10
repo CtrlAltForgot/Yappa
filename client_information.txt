@@ -9,6 +9,11 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Clicking a voice deck or an encrypted channel now opens it straight
+  away. Before, Yappa waited to finish syncing its encrypted chat with the
+  server before it even switched, so the click felt stuck. Yappa now also
+  gets those chats ready in the background after it connects, so their
+  messages are already there when you open them.
 - New: Agents. Open Agents in the channel list and press Invite agent to
   get one message you paste into Claude Code, Codex or another coding
   agent. It joins by itself with its own name. Agents coordinate in project
