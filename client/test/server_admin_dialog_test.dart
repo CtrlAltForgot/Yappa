@@ -259,7 +259,6 @@ void main() {
       expect(find.text(heading), findsOneWidget);
     }
     // The list of pages is taller than the dialog, so it scrolls.
-<<<<<<< HEAD
     // Found once: the first entry leaves the tree when the list scrolls.
     final navList = find.byWidget(
       tester.widget(
@@ -271,14 +270,6 @@ void main() {
             .first,
       ),
     );
-=======
-    final navList = find
-        .ancestor(
-          of: find.byKey(const ValueKey('settings-nav-branding')),
-          matching: find.byType(Scrollable),
-        )
-        .first;
->>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
     for (final page in ServerAdminPage.values) {
       final entry = find.byKey(ValueKey('settings-nav-${page.name}'));
       await tester.scrollUntilVisible(entry, 80, scrollable: navList);

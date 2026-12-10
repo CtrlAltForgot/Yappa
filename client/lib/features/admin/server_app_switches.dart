@@ -50,10 +50,7 @@ List<ServerAppSwitch> serverAppSwitchesFor(AppState appState) {
   final dj = appState.dj;
   final tts = appState.tts;
   final agents = appState.agents;
-<<<<<<< HEAD
   final watch = appState.watch;
-=======
->>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
   return [
     if (calendar.canManage)
       ServerAppSwitch(
@@ -102,7 +99,6 @@ List<ServerAppSwitch> serverAppSwitchesFor(AppState appState) {
         enabled: agents.overview.enabled,
         setEnabled: (value) => agents.updateSettings(enabled: value),
       ),
-<<<<<<< HEAD
     if (watch.info.canManage)
       ServerAppSwitch(
         appId: ServerAppIds.watch,
@@ -111,8 +107,6 @@ List<ServerAppSwitch> serverAppSwitchesFor(AppState appState) {
         setEnabled: (value) => watch.updateSettings({'enabled': value}),
         settingsPage: ServerAdminPage.watch,
       ),
-=======
->>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
   ];
 }
 
@@ -126,10 +120,7 @@ Future<void> refreshServerAppSwitches(AppState appState) async {
       appState.dj.refreshInfo(),
       appState.tts.refresh(),
       appState.agents.refresh(),
-<<<<<<< HEAD
       appState.watch.refreshInfo(),
-=======
->>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
     ].map((future) => future.catchError((Object _) {})),
   );
 }

@@ -6,7 +6,6 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
-<<<<<<< HEAD
 - New Watch tab: watch YouTube videos together. Paste a link or search,
   videos line up in a shared queue, and play, pause and seeking are shared
   by everyone who has the tab open (clients follow the server's clock;
@@ -20,10 +19,6 @@ a complete semantic-versioning policy.
   (`docs/internal/WATCH.md`).
 - Server Admin has a new "All apps" page with one switch per app tab
   (Calendar, Files, DJ, Voices, Agents, Watch). An app that is off has no tab in
-=======
-- Server Admin has a new "All apps" page with one switch per app tab
-  (Calendar, Files, DJ, Voices, Agents). An app that is off has no tab in
->>>>>>> 32b5ba0037e740b4825439ef129bcb121a23a18c
   the channel list for anyone, and nothing in it is deleted. The Agents tab
   now also hides for its managers while Agents is off. Client only.
 - Fixed animated GIF profile pictures that are not square looking squashed
