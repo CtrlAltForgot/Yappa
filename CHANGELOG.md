@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Yappa draws its own title bar on Linux and Windows in place of the system
+  one: a slim strip in the app's colors with the server name and minimize,
+  maximize and close buttons. Drag it to move the window, double-click to
+  maximize, right-click for the window menu. Launching with
+  `YAPPA_SYSTEM_TITLE_BAR=1` keeps the system title bar. Windows now also
+  remembers the window's size, position and maximized state, and comes back
+  minimized or in the background after an update restart, as Linux already
+  did.
 - Screen sharing starts from a go-live dialog on every platform: source
   (screens and windows, where Yappa lists them), stream quality held to the
   voice deck's ceiling, and a "Share computer sound" switch (new local
@@ -31,7 +39,6 @@ a complete semantic-versioning policy.
   get Server mute, Server deafen and Disconnect from call there, for anyone
   with a lower role. Needs the latest backend (no schema change); a new
   `moderateVoice` permission gates it.
-
 - Voice: fixed speech sounding laggy with the start of sentences cut off in
   "When I talk" and push to talk. Yappa used to mute and unmute the
   microphone through the server for every sentence; it now opens and closes
