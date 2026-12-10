@@ -1181,7 +1181,14 @@ Current text to speech state (schema 18 and 19, 2026-12-10; design in
   the backend authenticates to it with a random bearer token kept in
   `.env` and a root-created token file, and sends it the text to speak and
   the reference clip. The worker address comes only from the operator's
-  environment, never from a request.
+  environment, never from a request. Voices can also arrive through the
+  import folder `tts/custom/import/` in the data folder, which only
+  someone with root on the host can write to (the Synopti import script);
+  no request can place files there. Imported voices skip the consent
+  statement and the sharing approval, because the operator who runs the
+  script vouches for them: they become shared at once and are owned by the
+  server owner. The import reads only ids that match the UUID pattern,
+  caps clip and list sizes, and deletes what it was given.
 - External requests: only an account with `manageTts` can trigger them, and only to Piper's
   voice library on `huggingface.co` (its list, then the two files of the
   chosen voice, by paths from that list that pass a character allowlist).

@@ -216,6 +216,27 @@ loopback address, which the backend container cannot reach. Both workers
 can run on the same GPU; each loads the model (about 5 GB of VRAM) only
 while it is in use.
 
+### Importing Synopti's voices
+
+Voices made in the Synopti bot's Voice Studio can be brought over without
+recording them again. `src/voice-worker/import-synopti-voices.sh`, run as
+root in the server folder, copies Synopti's reference clips
+(`voices/<id>.wav`) and its `state.json` into
+`data/<server>/tts/custom/import/`; Synopti's files are only read. The
+backend takes the folder in at start and whenever someone with `manageTts`
+loads `GET /api/tts` (`CustomVoices.importPending`): each `{ id, name }`
+in the list with a matching clip becomes a voice with the same id, shared
+with the server and owned by the server owner, who can rename, unshare or
+delete it like any other. A clip already in the engine's form (mono 16-bit
+24 kHz WAV of 6 to 15.5 seconds, which is what Synopti stores) is kept
+byte for byte, so the voice sounds as it did; anything else goes through
+the usual FFmpeg preparation. Ids that are not UUIDs, missing or unusable
+clips, and voices that are already here are skipped, the 200 voice total
+still holds, and the folder is emptied afterwards, so running the script
+again adds only what is new. Synopti's per-person voice choices are keyed
+by Discord ids and are not carried over: each member picks a voice in the
+Voices tab. Its per-voice speech settings are not carried over either.
+
 ### Verification
 
 - `server/test/tts_custom_integration.js`: schema 18 to 19, the reference
@@ -224,6 +245,8 @@ while it is in use.
   flow: switch, upload checks, privacy of a private voice, preview,
   speaking in the cloned voice, every fallback, keeping the engine warm,
   sharing with approval, and removal.
+  It also covers the import folder: clips kept byte for byte or prepared,
+  bad entries skipped, a second run adding nothing.
 - `client/test/tts_voices_test.dart`: parsing, the controller, the Voices
   tab, recording and uploading in the add dialog, and the admin card.
 - Not tried anywhere yet (the build sandbox has no GPU and cannot reach
