@@ -122,4 +122,20 @@ class YappaNoiseSuppression {
       return false;
     }
   }
+
+  /// Sets the microphone volume as a gain on the sent audio (1 = unchanged).
+  /// Returns false where the plugin cannot do it.
+  static Future<bool> setInputGain(double gain) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'yappaSetMicGain',
+            <String, Object?>{'gain': gain},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 }

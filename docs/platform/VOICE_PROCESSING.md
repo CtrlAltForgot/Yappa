@@ -54,6 +54,18 @@ track-mute behaviour is used.
 Consequence: with a closed gate the track still sends encoded silence (a few
 kbit/s with DTX off, next to nothing with DTX on).
 
+## Microphone volume
+
+The "Microphone volume" slider (`YappaAudioPreferences.inputGain`) used to
+scale only the level meter and the gate threshold. Since 2026-12-10 it is
+also a gain on the sent audio: `YappaNoiseSuppressor::SetInputGain` (plugin
+method `yappaSetMicGain`), applied in the capture post-processor after the
+model and before the gate, so it adds no delay. A change glides in over one
+10 ms frame, and peaks above about -2.5 dBFS are rounded off with a tanh
+curve instead of clipping. `YappaNoiseSuppressionController.applyInputGain`
+sends it at join and whenever the slider moves. Verified in the C++ harness
+only (exact gain below the knee, never above full scale).
+
 ## Noise suppression modes
 
 `YappaAudioPreferences.noiseSuppressionMode`

@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Voice: the Microphone volume slider now changes how loud you are for
+  everyone else. Before, it only moved the level meter. It works during a
+  call, and loud peaks are rounded off instead of distorting.
 - Yappa draws its own title bar on Linux and Windows in place of the system
   one: a slim strip in the app's colors with the server name and minimize,
   maximize and close buttons. Drag it to move the window, double-click to

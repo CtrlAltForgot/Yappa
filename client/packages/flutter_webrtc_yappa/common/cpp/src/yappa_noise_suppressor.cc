@@ -1,5 +1,6 @@
 #include "yappa_noise_suppressor.h"
 
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -21,6 +22,10 @@ constexpr uint32_t kAbiVersion = 1;
 // Process() is always handed 10 ms of audio, whatever the sample rate.
 constexpr float kFramesPerSecond = 100.0f;
 constexpr float kGateFadeSeconds = 0.005f;
+constexpr float kMaxInputGain = 4.0f;
+// The limiter leaves everything below about -2.5 dBFS alone.
+constexpr float kLimiterKnee = 0.75f * kFullScale;
+constexpr float kLimiterRoom = kFullScale - 1.0f - kLimiterKnee;
 
 #if defined(_WIN32)
 using LibraryHandle = HMODULE;
@@ -161,10 +166,42 @@ void YappaNoiseSuppressor::Process(int num_bands,
     return;
   }
   Denoise(num_frames, buffer);
+  ApplyGain(num_frames, buffer);
   // After the model, so its 30 ms of lookahead also works as pre-roll: the
   // gate opens on audio from slightly before the level crossed the
   // threshold.
   ApplyGate(num_frames, buffer);
+}
+
+void YappaNoiseSuppressor::SetInputGain(float gain) {
+  if (!(gain >= 0.0f)) {
+    gain = 1.0f;
+  }
+  input_gain_.store(gain > kMaxInputGain ? kMaxInputGain : gain);
+}
+
+void YappaNoiseSuppressor::ApplyGain(int num_frames, float* buffer) {
+  const float target = input_gain_.load(std::memory_order_relaxed);
+  if (target == 1.0f && applied_input_gain_ == 1.0f) {
+    return;
+  }
+  // Glide to a new setting across the frame, so dragging the slider during
+  // a call does not crackle.
+  float gain = applied_input_gain_;
+  const float step = (target - gain) / static_cast<float>(num_frames);
+  for (int i = 0; i < num_frames; ++i) {
+    gain += step;
+    float sample = buffer[i] * gain;
+    // Above the knee, bend towards full scale instead of clipping flat.
+    const float magnitude = std::fabs(sample);
+    if (magnitude > kLimiterKnee) {
+      const float over = (magnitude - kLimiterKnee) / kLimiterRoom;
+      const float limited = kLimiterKnee + kLimiterRoom * std::tanh(over);
+      sample = sample < 0.0f ? -limited : limited;
+    }
+    buffer[i] = sample;
+  }
+  applied_input_gain_ = target;
 }
 
 void YappaNoiseSuppressor::ApplyGate(int num_frames, float* buffer) {
