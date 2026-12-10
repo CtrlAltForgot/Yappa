@@ -14,6 +14,7 @@ import '../../models/member_model.dart';
 import '../../models/server_model.dart';
 import '../../models/voice_models.dart';
 import '../../shared/avatar_image.dart';
+import '../../shared/server_app_icons.dart';
 import '../../shared/network_asset_scope.dart';
 
 class ChannelSidebar extends StatefulWidget {
@@ -1583,7 +1584,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                   );
           case SidebarAppItem(:final appId):
             label = ServerAppIds.title(appId);
-            icon = _appIcon(appId);
+            icon = serverAppIcon(appId);
             tile = _AppTile(
               title: label,
               icon: icon,
@@ -1619,15 +1620,6 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     }
     return widgets;
   }
-
-  static IconData _appIcon(String appId) => switch (appId) {
-    ServerAppIds.calendar => Icons.calendar_month_rounded,
-    ServerAppIds.files => Icons.folder_shared_rounded,
-    ServerAppIds.dj => Icons.album_rounded,
-    ServerAppIds.voices => Icons.record_voice_over_rounded,
-    ServerAppIds.agents => Icons.smart_toy_rounded,
-    _ => Icons.apps_rounded,
-  };
 
   void _showInfoSnack(String message) {
     if (!mounted) return;

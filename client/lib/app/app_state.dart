@@ -129,7 +129,7 @@ class AppState extends ChangeNotifier {
   // The sidebar only needs rebuilding when the Agents app appears or
   // disappears; the Agents view listens to [agents] itself.
   void _handleAgentsChanged() {
-    final visible = agents.overview.canView;
+    final visible = agents.overview.canView && agents.overview.enabled;
     if (visible == _agentsVisible) return;
     _agentsVisible = visible;
     notifyListeners();
@@ -1114,7 +1114,11 @@ class AppState extends ChangeNotifier {
     if (selectedServerFileLibrary.canView) ServerAppIds.files,
     if (dj.info.canView) ServerAppIds.dj,
     if (tts.info.custom.active) ServerAppIds.voices,
-    if (agents.overview.canView) ServerAppIds.agents,
+    // Whoever manages agents can still open the area while it is off, but
+    // an app that is off has no tab for anyone. It is turned back on in
+    // Server Admin.
+    if (agents.overview.canView && agents.overview.enabled)
+      ServerAppIds.agents,
   };
 
   // The sidebar only needs rebuilding when the DJ app appears or disappears;

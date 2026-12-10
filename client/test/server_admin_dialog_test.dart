@@ -225,6 +225,7 @@ void main() {
       'Members',
       'Roles',
       'Bans',
+      'All apps',
       'Calendar',
       'DJ',
       'TTS',
@@ -256,8 +257,17 @@ void main() {
     for (final heading in ['SERVER', 'PEOPLE', 'APPS']) {
       expect(find.text(heading), findsOneWidget);
     }
+    // The list of pages is taller than the dialog, so it scrolls.
+    final navList = find
+        .ancestor(
+          of: find.byKey(const ValueKey('settings-nav-branding')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
     for (final page in ServerAdminPage.values) {
-      expect(find.byKey(ValueKey('settings-nav-${page.name}')), findsOneWidget);
+      final entry = find.byKey(ValueKey('settings-nav-${page.name}'));
+      await tester.scrollUntilVisible(entry, 80, scrollable: navList);
+      expect(entry, findsOneWidget);
     }
     expect(
       find.byKey(const ValueKey('settings-page-branding')),
