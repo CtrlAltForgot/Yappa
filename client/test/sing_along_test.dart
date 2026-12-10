@@ -365,4 +365,57 @@ void main() {
       controller.dispose();
     }
   });
+
+  test(
+    'my own voice ducks my music only when I ask, and not my singing',
+    () async {
+      final voice = _FakeVoice();
+      final ducks = <double?>[];
+      var now = 100000;
+      var own = false;
+      var micHearsMe = false;
+      final coordinator = SingAlongCoordinator(
+        voice: voice,
+        apply: ({required tight, required musicDelayMs}) {},
+        fineTuneMs: () => 0,
+        followSinger: () => true,
+        duck: ducks.add,
+        duckLevel: () => 0.3,
+        duckForOthers: () => false,
+        duckForOwnVoice: () => own,
+        localTalking: () => micHearsMe,
+        now: () => now,
+      );
+      Future<void> run(int ticks) async {
+        for (var i = 0; i < ticks; i += 1) {
+          now += 125;
+          await coordinator.tick();
+        }
+      }
+
+      coordinator.setActive(true);
+      micHearsMe = true;
+      voice.voicingIds = {'bo'};
+      await run(4);
+      expect(ducks, isEmpty, reason: 'both switches are off');
+
+      own = true;
+      await run(1);
+      expect(ducks, [0.3]);
+      micHearsMe = false;
+      voice.voicingIds = {};
+      await run(7);
+      expect(ducks, [0.3, null]);
+
+      // Holding a note makes me the singer: the song comes back.
+      micHearsMe = true;
+      voice.voicingIds = {'me'};
+      await run(1);
+      expect(ducks.last, 0.3);
+      await run(40);
+      expect(coordinator.singerId, 'me');
+      expect(ducks.last, isNull);
+      coordinator.dispose();
+    },
+  );
 }

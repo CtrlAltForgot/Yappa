@@ -87,12 +87,19 @@ class AppState extends ChangeNotifier {
   late final SingAlongCoordinator _singAlong = SingAlongCoordinator(
     voice: _voiceTransport,
     apply: dj.setVoiceSync,
-    fineTuneMs: () => YappaAudioPreferences.singAlongFineTuneMs,
-    followSinger: () => YappaAudioPreferences.singAlongFollow,
+    // Always on and never hand-tuned: the owner wants the timing worked out
+    // from the call's own measurements, with no switch or slider.
+    fineTuneMs: () => 0,
+    followSinger: () => true,
     duck: (level) => dj.setDuck('voice', level),
-    duckLevel: () => YappaAudioPreferences.duckForVoice
+    duckLevel: () =>
+        YappaAudioPreferences.duckForVoice ||
+            YappaAudioPreferences.duckForOwnVoice
         ? YappaAudioPreferences.duckLevel
         : null,
+    duckForOthers: () => YappaAudioPreferences.duckForVoice,
+    duckForOwnVoice: () => YappaAudioPreferences.duckForOwnVoice,
+    localTalking: () => _micInput.voiceDetected && !selectedMicMuted,
     localSinging: YappaNoiseSuppressionController.setSinging,
   );
 
