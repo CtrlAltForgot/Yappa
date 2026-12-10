@@ -6,6 +6,16 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Screen sharing starts from a go-live dialog on every platform: source
+  (screens and windows, where Yappa lists them), stream quality held to the
+  voice deck's ceiling, and a "Share computer sound" switch (new local
+  preference; Windows system audio stays off). The Windows "more options
+  coming" settings placeholder is replaced by the same quality and sound
+  choices as Linux.
+- App Settings > Voice & audio redesigned: devices with microphone volume,
+  input mode tiles, a mic test meter that doubles as the manual sensitivity
+  handle, described switches, and a collapsed call connection section. No
+  audio processing behavior changed.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.

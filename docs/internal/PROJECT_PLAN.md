@@ -209,6 +209,13 @@ newer one, because clients compare publication time. See
 `docs/installation/CLIENT_INSTALLATION.md` and the supply-chain note in
 `docs/security/SECURITY_PLAN.md`.
 
+On 2026-12-10 the Voice & audio page was redesigned and moved to
+`client/lib/features/settings/voice_audio_settings.dart` (layout only, no
+audio processing change), the Screen share page moved to
+`screen_share_settings.dart` and now has real options on every platform, and
+screen sharing starts from a go-live dialog (see
+`docs/platform/SCREEN_SHARING.md`).
+
 App Settings was reorganized on 2026-12-09 into five pages (Appearance, Voice
 & audio, Screen share, Updates, About) with one sidebar entry each; the
 placeholder Plugins page was removed. User Settings uses the same frame

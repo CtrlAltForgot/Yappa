@@ -890,7 +890,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
             // Windows loopback capture is still unstable and can tear down the
             // entire display-capture request. Establish proven screen video
             // first; system audio remains enabled on the validated Linux path.
-            captureScreenAudio: !Platform.isWindows,
+            captureScreenAudio:
+                YappaVideoPreferences.screenShareAudioSupported &&
+                YappaVideoPreferences.screenShareAudio,
           ),
         );
       } else if (_useManualNativePortalScreenShareTrack) {
@@ -900,7 +902,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
             sourceId: 'yappa-portal',
             maxFrameRate: quality.framesPerSecond.toDouble(),
             params: captureParameters,
-            captureScreenAudio: true,
+            captureScreenAudio: YappaVideoPreferences.screenShareAudio,
           ),
         );
       } else {
@@ -909,7 +911,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           livekit.ScreenShareCaptureOptions(
             maxFrameRate: quality.framesPerSecond.toDouble(),
             params: captureParameters,
-            captureScreenAudio: true,
+            captureScreenAudio: YappaVideoPreferences.screenShareAudio,
           ),
         );
       }
