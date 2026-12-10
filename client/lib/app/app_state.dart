@@ -157,6 +157,7 @@ class AppState extends ChangeNotifier {
   final Map<String, MlsChannelRuntime> _mlsChannelsByChannelId = {};
   final Map<String, MlsChannelStartup> _mlsStartupByChannelId = {};
   final CoalescingRunner<String> _mlsChannelSync = CoalescingRunner();
+  final Set<String> _prewarmingServerIds = {};
 
   /// Messages this device wrote that the server has not confirmed yet. They
   /// are shown straight away and never persisted with the channel history.
@@ -4560,7 +4561,23 @@ class AppState extends ChangeNotifier {
   /// Prepares the server's other encrypted feeds in the background, one at
   /// a time, so opening a voice deck chat or another encrypted channel
   /// later shows its messages at once.
+  ///
+  /// This is one pass per connection, not recurring work: a feed that is
+  /// already synchronized is skipped, only one pass runs per server, and a
+  /// short pause between feeds keeps it from competing with the app.
   Future<void> _prewarmEncryptedChannels(String serverId, String token) async {
+    if (!_prewarmingServerIds.add(serverId)) return;
+    try {
+      await _prewarmEncryptedChannelsOnce(serverId, token);
+    } finally {
+      _prewarmingServerIds.remove(serverId);
+    }
+  }
+
+  Future<void> _prewarmEncryptedChannelsOnce(
+    String serverId,
+    String token,
+  ) async {
     final channelIds = _channelsForServer(serverId)
         .where(
           (channel) =>
@@ -4588,6 +4605,7 @@ class AppState extends ChangeNotifier {
       } catch (_) {
         // Opening the channel tries again.
       }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
     }
   }
 

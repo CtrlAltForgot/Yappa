@@ -3000,7 +3000,9 @@ deck. Client only; no backend or schema change.
   the feed shows "Preparing encrypted messaging…" until it is ready.
 - After a session is restored, `_prewarmEncryptedChannels` synchronizes the
   server's other encrypted feeds one at a time in the background, so they
-  are normally ready before they are opened.
+  are normally ready before they are opened. It is one pass per connection
+  with a 400 ms pause between feeds and skips feeds already synchronized,
+  so it adds no recurring idle work.
 - `CoalescingRunner` (`client/lib/data/coalescing_runner.dart`) keeps full
   syncs of one channel from overlapping: a call during a run waits and then
   runs once more.
