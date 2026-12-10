@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Custom voices made in the Synopti bot's Voice Studio can be brought into
+  Yappa: on the server machine run
+  `bash src/voice-worker/import-synopti-voices.sh` in the server folder,
+  then open Server Admin > TTS. They arrive as shared voices owned by the
+  server owner, and everyone can pick one in the Voices tab.
 - Pictures in a voice channel's chat, and in every other encrypted chat,
   now show inline like in any other text chat instead of a locked file card
   with a "Decrypt local preview" button. The picture is decrypted on the

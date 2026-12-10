@@ -799,9 +799,11 @@ function registerTtsRoutes({
   });
   const custom = new CustomVoices({
     db, dataRoot, clone, voice, log,
+    notifyChanged: () => runtime.notifyChanged(),
     ...(prepareReference ? { prepare: prepareReference } : {}),
   });
   runtime.custom = custom;
+  void custom.importPending();
   custom.schedule();
   if (clone.configured) void clone.status().then(() => runtime.notifyChanged());
   runtime.syncVoices();
@@ -851,6 +853,9 @@ function registerTtsRoutes({
   };
 
   app.get('/api/tts', authRequired, async (req, res) => {
+    // Voices a host script left to be imported show up as soon as someone
+    // who manages TTS looks.
+    if (canManage(req.auth.user) && custom.importWaiting()) await custom.importPending();
     if (clone.configured && custom.settings().enabled) {
       // Fresh enough for the Voices tab to say whether cloning works now.
       await Promise.race([clone.status(), new Promise((resolve) => setTimeout(resolve, 2000))]);
