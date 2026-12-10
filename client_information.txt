@@ -90,6 +90,8 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ, TTS).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- The Microphone volume slider in App Settings now really makes you louder
+  or quieter for everyone else, also in the middle of a call.
 - Your voice no longer sounds laggy to others in "When I talk" and push to
   talk: the first part of each sentence used to get cut off while Yappa
   switched your microphone back on. It now switches instantly.

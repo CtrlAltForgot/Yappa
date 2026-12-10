@@ -386,6 +386,7 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                 max: 3.0,
                 onChanged: (value) => _run(() async {
                   await YappaAudioPreferences.setInputGain(value);
+                  await YappaNoiseSuppressionController.applyInputGain();
                 }),
               ),
             ],
