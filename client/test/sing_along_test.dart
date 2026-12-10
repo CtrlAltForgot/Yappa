@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/data/dj_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yappa/data/api_client.dart';
 import 'package:yappa/data/sing_along.dart';
+import 'package:yappa/data/voice_transport_service.dart';
 
 class _FakeVoice implements SingAlongVoice {
   @override
@@ -418,4 +421,47 @@ void main() {
       coordinator.dispose();
     },
   );
+
+  testWidgets('a DJ volume change is a short fade, not a jump', (tester) async {
+    SharedPreferences.setMockInitialValues({'yappa_dj_volume': 0.2});
+    final controller = DjController(api: ApiClient());
+    await controller.loadPreferences();
+    expect(controller.volumeNow, 0.2);
+
+    unawaited(controller.setVolume(0.8));
+    expect(controller.volume, 0.8, reason: 'the slider shows it at once');
+    expect(controller.volumeNow, 0.2);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(controller.volumeNow, inExclusiveRange(0.2, 0.8));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(controller.volumeNow, 0.8);
+
+    // Dragging down mid-fade turns around from where it is.
+    unawaited(controller.setVolume(0.0));
+    await tester.pump(const Duration(milliseconds: 60));
+    unawaited(controller.setVolume(0.7));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.volumeNow, 0.7);
+    controller.dispose();
+  });
+
+  test('a person\'s call volume eases to its new value', () {
+    // First time heard: straight to their volume.
+    expect(PeerGainFade.step(null, 1.2, step: false), 1.2);
+    // A change holds until the fade timer steps it.
+    expect(PeerGainFade.step(1.0, 0.0, step: false), 1.0);
+    var gain = 1.0;
+    var steps = 0;
+    while (gain != 0.0) {
+      final next = PeerGainFade.step(gain, 0.0, step: true);
+      expect(next, lessThan(gain));
+      gain = next;
+      steps += 1;
+    }
+    // Deafen takes about a third of a second.
+    expect(steps * PeerGainFade.stepMs, inInclusiveRange(270, 360));
+    // A small nudge is quick and never overshoots.
+    expect(PeerGainFade.step(0.5, 0.55, step: true), 0.55);
+    expect(PeerGainFade.step(0.55, 0.5, step: true), 0.5);
+  });
 }

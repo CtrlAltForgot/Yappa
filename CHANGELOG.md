@@ -116,6 +116,10 @@ a complete semantic-versioning policy.
   Before, the picture's own menu only had Download.
 - The message box placeholder now reads "Message" plus the channel name in
   text feeds and voice deck chats.
+- Volume changes fade instead of jumping: the DJ volume slider (the whole
+  range in 0.3 s), each person's call volume, and mute/deafen of what you
+  hear. Joining a song partway through fades it in over 0.4 s. Music dips
+  for speech already faded.
 - Sing along has no settings any more: the switch and timing slider are
   gone and it always works the offset out from the call's measurements.
   The music-dip volume slider moves smoothly instead of in 5% steps.
