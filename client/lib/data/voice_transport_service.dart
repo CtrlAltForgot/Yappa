@@ -681,6 +681,10 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       _gate.joinStarted();
       _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = Completer<void>();
+      // The microphone starts behind a closed gate (silence is still
+      // encrypted and sent, which is what proves the cryptor works); the app
+      // opens it once it has applied the mute state and input mode.
+      await YappaNoiseSuppressionController.setGateOpen(false);
       await localParticipant.setMicrophoneEnabled(
         true,
         audioCaptureOptions: _audioCaptureOptions(),

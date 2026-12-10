@@ -66,6 +66,16 @@ void FlutterWebRTC::HandleMethodCall(
     GetDisplayMedia(constraints, std::move(result));
   } else if (method_call.method_name().compare("stopYappaPortalCapture") == 0) {
     StopYappaPortalCapture(std::move(result));
+  } else if (method_call.method_name().compare("yappaSetMicGate") == 0) {
+    if (!method_call.arguments() ||
+        !TypeIs<EncodableMap>(*method_call.arguments())) {
+      result->Error("Bad Arguments", "Bad arguments received");
+      return;
+    }
+    const EncodableMap params =
+        GetValue<EncodableMap>(*method_call.arguments());
+    YappaNoiseSuppressor::Instance()->SetGateOpen(findBoolean(params, "open"));
+    result->Success(EncodableValue(true));
   } else if (method_call.method_name().compare("yappaSetNoiseSuppression") ==
                  0 ||
              method_call.method_name().compare("yappaNoiseSuppressionStatus") ==

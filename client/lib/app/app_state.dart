@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
+import '../data/mic_send_plan.dart';
 import '../data/noise_suppression_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/tts_controller.dart';
@@ -178,7 +179,7 @@ class AppState extends ChangeNotifier {
   Timer? _voiceActivityReleaseTimer;
   final bool _voiceActivityEnabled = true;
   bool _voiceActivityPttOverride = false;
-  bool? _lastAppliedTransportMuted;
+  MicSendPlan? _lastAppliedMicSendPlan;
   bool _voiceTransportMuteSyncRunning = false;
   bool _voiceTransportMuteSyncQueued = false;
   int _voiceJoinGeneration = 0;
@@ -5113,7 +5114,8 @@ class AppState extends ChangeNotifier {
         .catchError((_) {});
   }
 
-  bool _desiredTransportMuted() {
+  /// True when the microphone may not send whatever the input mode says.
+  bool _transportSendBlocked() {
     if (!_voiceTransport.joined) {
       return true;
     }
@@ -5129,19 +5131,16 @@ class AppState extends ChangeNotifier {
       return true;
     }
 
-    if (selectedMicMuted) {
-      return true;
-    }
-
-    switch (YappaAudioPreferences.voiceInputMode) {
-      case YappaVoiceInputMode.alwaysOn:
-        return false;
-      case YappaVoiceInputMode.pushToTalk:
-        return !_voiceActivityPttOverride;
-      case YappaVoiceInputMode.voiceActivityDetection:
-        return !selectedSpeaking;
-    }
+    return selectedMicMuted;
   }
+
+  MicSendPlan _desiredMicSendPlan() => planMicSend(
+    blocked: _transportSendBlocked(),
+    mode: YappaAudioPreferences.voiceInputMode,
+    speaking: selectedSpeaking,
+    pushToTalkHeld: _voiceActivityPttOverride,
+    gateSupported: YappaNoiseSuppressionController.gateSupported,
+  );
 
   void _scheduleTransportMuteSync({bool force = false}) {
     unawaited(_syncTransportMuteFromVoiceState(force: force));
@@ -5151,13 +5150,13 @@ class AppState extends ChangeNotifier {
     if (_voiceTransportMuteSyncRunning) {
       _voiceTransportMuteSyncQueued = true;
       if (force) {
-        _lastAppliedTransportMuted = null;
+        _lastAppliedMicSendPlan = null;
       }
       return;
     }
 
     if (force) {
-      _lastAppliedTransportMuted = null;
+      _lastAppliedMicSendPlan = null;
     }
 
     _voiceTransportMuteSyncRunning = true;
@@ -5165,13 +5164,25 @@ class AppState extends ChangeNotifier {
       do {
         _voiceTransportMuteSyncQueued = false;
 
-        final shouldMute = _desiredTransportMuted();
-        if (_lastAppliedTransportMuted == shouldMute) {
+        var plan = _desiredMicSendPlan();
+        if (_lastAppliedMicSendPlan == plan) {
           continue;
         }
 
-        await _voiceTransport.setMuted(shouldMute);
-        _lastAppliedTransportMuted = shouldMute;
+        // Close the gate before the track opens and open it after, so
+        // nothing slips out in between.
+        if (!plan.gateOpen) {
+          await YappaNoiseSuppressionController.setGateOpen(false);
+        }
+        if (!YappaNoiseSuppressionController.gateSupported) {
+          // The plugin turned out to have no gate: mute the track instead.
+          plan = _desiredMicSendPlan();
+        }
+        await _voiceTransport.setMuted(plan.trackMuted);
+        if (plan.gateOpen) {
+          await YappaNoiseSuppressionController.setGateOpen(true);
+        }
+        _lastAppliedMicSendPlan = plan;
       } while (_voiceTransportMuteSyncQueued);
     } finally {
       _voiceTransportMuteSyncRunning = false;

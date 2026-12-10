@@ -18,6 +18,9 @@ namespace {
 constexpr float kFullScale = 32768.0f;
 constexpr int kModelSampleRateHz = 48000;
 constexpr uint32_t kAbiVersion = 1;
+// Process() is always handed 10 ms of audio, whatever the sample rate.
+constexpr float kFramesPerSecond = 100.0f;
+constexpr float kGateFadeSeconds = 0.005f;
 
 #if defined(_WIN32)
 using LibraryHandle = HMODULE;
@@ -144,20 +147,58 @@ void YappaNoiseSuppressor::Reset(int new_rate) {
 
 void YappaNoiseSuppressor::Release() {}
 
+void YappaNoiseSuppressor::SetGateOpen(bool open) {
+  gate_open_.store(open);
+}
+
 void YappaNoiseSuppressor::Process(int num_bands,
                                    int num_frames,
                                    int buffer_size,
                                    float* buffer) {
   (void)num_bands;
   (void)buffer_size;
+  if (buffer == nullptr || num_frames <= 0) {
+    return;
+  }
+  Denoise(num_frames, buffer);
+  // After the model, so its 30 ms of lookahead also works as pre-roll: the
+  // gate opens on audio from slightly before the level crossed the
+  // threshold.
+  ApplyGate(num_frames, buffer);
+}
+
+void YappaNoiseSuppressor::ApplyGate(int num_frames, float* buffer) {
+  const float target =
+      gate_open_.load(std::memory_order_relaxed) ? 1.0f : 0.0f;
+  if (gate_gain_ == target) {
+    if (target == 0.0f) {
+      std::memset(buffer, 0, sizeof(float) * static_cast<size_t>(num_frames));
+    }
+    return;
+  }
+  // A 5 ms linear fade, so opening and closing never clicks.
+  const float step = 1.0f / (kGateFadeSeconds * static_cast<float>(num_frames) *
+                             kFramesPerSecond);
+  float gain = gate_gain_;
+  for (int i = 0; i < num_frames; ++i) {
+    if (gain < target) {
+      gain = gain + step > target ? target : gain + step;
+    } else if (gain > target) {
+      gain = gain - step < target ? target : gain - step;
+    }
+    buffer[i] *= gain;
+  }
+  gate_gain_ = gain;
+}
+
+void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
   if (!enabled_.load(std::memory_order_relaxed)) {
     running_ = false;
     return;
   }
   void* denoiser = denoiser_.load(std::memory_order_acquire);
   const int frame_size = frame_size_.load(std::memory_order_relaxed);
-  if (denoiser == nullptr || broken_ || buffer == nullptr ||
-      num_frames != frame_size) {
+  if (denoiser == nullptr || broken_ || num_frames != frame_size) {
     // Not 10 ms at 48 kHz, or the model failed earlier: leave the audio as
     // WebRTC produced it.
     running_ = false;

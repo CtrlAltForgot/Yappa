@@ -1217,6 +1217,14 @@ are described in BACKEND_UPDATES.md.
   verified and what was not: `docs/platform/VOICE_PROCESSING.md`. Not yet
   heard in a real call; no Windows build has run with it. Client only, no
   backend change.
+- Voice lag, 2026-12-10 (owner's friend: "Skype style lag every few
+  seconds" on the owner's voice, same with any noise suppression mode).
+  Likely cause found in code, not reproduced: voice activity and push to
+  talk muted and unmuted the LiveKit track for every sentence, a signalled
+  round trip that cut off word starts. They now close a gate in the capture
+  post-processor instead and the track is muted only for a real mute
+  (`mic_send_plan.dart`, `docs/platform/VOICE_PROCESSING.md`). Not yet
+  confirmed in a call.
 
 ## Current Release Priorities
 
