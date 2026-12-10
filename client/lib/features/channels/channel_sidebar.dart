@@ -1640,7 +1640,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     final bannerUrl = _resolvedAssetUrl(widget.server.bannerUrl);
 
     return Container(
-      color: NewChatColors.panelAlt,
+      color: NewChatColors.chrome,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2232,9 +2232,6 @@ class _AppTileState extends State<_AppTile> {
 
   @override
   Widget build(BuildContext context) {
-    final background = widget.selected
-        ? const Color(0xFF23151B)
-        : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
     final foreground = widget.selected ? Colors.white : NewChatColors.textMuted;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
@@ -2246,17 +2243,13 @@ class _AppTileState extends State<_AppTile> {
           onSecondaryTapDown: widget.onSecondaryTapDown,
           child: InkWell(
             onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
+            borderRadius: BorderRadius.circular(YappaRadii.row),
+            child: AnimatedContainer(
+              duration: YappaMotion.feedback,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: background,
-                border: Border.all(
-                  color: widget.selected
-                      ? NewChatColors.accentGlow
-                      : Colors.transparent,
-                ),
+              decoration: yappaRowDecoration(
+                selected: widget.selected,
+                hovering: _hovering,
               ),
               child: Row(
                 children: [
@@ -2417,7 +2410,7 @@ class _ServerHeader extends StatelessWidget {
       height: 106,
       child: Container(
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: NewChatColors.outline)),
+          border: Border(bottom: BorderSide(color: NewChatColors.hairline)),
         ),
         child: Stack(
           fit: StackFit.expand,
@@ -2438,10 +2431,10 @@ class _ServerHeader extends StatelessWidget {
                   colors: hasBanner
                       ? const [
                           Color(0x26000000),
-                          Color(0x9A090B0E),
-                          Color(0xFF0E1013),
+                          Color(0x8A040405),
+                          Color(0xF2040405),
                         ]
-                      : [NewChatColors.panelAlt, NewChatColors.panel],
+                      : const [NewChatColors.chrome, NewChatColors.chrome],
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                 ),
@@ -2522,10 +2515,6 @@ class _ChannelTileState extends State<_ChannelTile> {
 
   @override
   Widget build(BuildContext context) {
-    final hoverColor = widget.selected
-        ? const Color(0xFF23151B)
-        : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
-
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: MouseRegion(
@@ -2536,17 +2525,13 @@ class _ChannelTileState extends State<_ChannelTile> {
           onSecondaryTapDown: widget.onSecondaryTapDown,
           child: InkWell(
             onTap: widget.onTap,
-            borderRadius: BorderRadius.circular(8),
-            child: Container(
+            borderRadius: BorderRadius.circular(YappaRadii.row),
+            child: AnimatedContainer(
+              duration: YappaMotion.feedback,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: hoverColor,
-                border: Border.all(
-                  color: widget.selected
-                      ? NewChatColors.accentGlow
-                      : Colors.transparent,
-                ),
+              decoration: yappaRowDecoration(
+                selected: widget.selected,
+                hovering: _hovering,
               ),
               child: Row(
                 children: [
@@ -2636,10 +2621,6 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
     final hasActiveDeck = occupancy > 0 || widget.state?.activeSince != null;
     final showMembers = widget.members.isNotEmpty;
 
-    final hoverColor = widget.selected
-        ? const Color(0xFF23151B)
-        : const Color(0xFF202837).withValues(alpha: _hovering ? 0.72 : 0.0);
-
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: MouseRegion(
@@ -2648,19 +2629,15 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
         onExit: (_) => setState(() => _hovering = false),
         child: GestureDetector(
           onSecondaryTapDown: widget.onSecondaryTapDown,
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              color: hoverColor,
-              border: Border.all(
-                color: widget.selected
-                    ? NewChatColors.accentGlow
-                    : Colors.transparent,
-              ),
+          child: AnimatedContainer(
+            duration: YappaMotion.feedback,
+            decoration: yappaRowDecoration(
+              selected: widget.selected,
+              hovering: _hovering,
             ),
             child: InkWell(
               onTap: widget.onTap,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(YappaRadii.row),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
                 child: Column(
@@ -2711,7 +2688,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                               vertical: 5,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF18202E),
+                              color: const Color(0xFF17171C),
                               borderRadius: BorderRadius.circular(999),
                               border: Border.all(color: NewChatColors.outline),
                             ),
@@ -2851,7 +2828,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                                                     vertical: 4,
                                                   ),
                                               decoration: BoxDecoration(
-                                                color: const Color(0xFF18202E),
+                                                color: const Color(0xFF17171C),
                                                 borderRadius:
                                                     BorderRadius.circular(999),
                                                 border: Border.all(
@@ -2973,7 +2950,7 @@ class _ChoiceChipButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF23151B) : const Color(0xFF18202E),
+            color: selected ? const Color(0xFF23151B) : const Color(0xFF17171C),
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
               color: selected
@@ -3014,7 +2991,7 @@ class _GlyphGridButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: Container(
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF23151B) : const Color(0xFF18202E),
+            color: selected ? const Color(0xFF23151B) : const Color(0xFF17171C),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: selected

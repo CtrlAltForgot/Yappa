@@ -307,6 +307,13 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
     );
   }
 
+  Future<void> _setMovingBackground(bool value) async {
+    await YappaAppearance.setMovingBackground(value);
+    if (!mounted) return;
+    setState(() {});
+    widget.onChanged();
+  }
+
   Widget _buildAccentCard() {
     final isCustom = YappaAppearance.accentPreset == YappaAccentPreset.custom;
     final picked = _hsv.toColor();
@@ -445,6 +452,22 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          SwitchListTile.adaptive(
+            key: const ValueKey('moving-background-switch'),
+            value: YappaAppearance.movingBackground,
+            onChanged: _setMovingBackground,
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Moving background',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              'Your color drifts slowly around the window. Turn it off for a '
+              'still background.',
+              style: TextStyle(color: NewChatColors.textMuted, height: 1.35),
+            ),
           ),
         ],
       ),

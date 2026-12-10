@@ -3009,6 +3009,14 @@ seconds to appear. Client only; no backend or schema change.
   Linux, and an OS-vault write for the receive cursor.
 - Not measured against the deployed server or with two real clients.
 
+## Client Look
+
+The client is being redesigned to the direction the owner approved on
+2026-12-10: near-black, the accent fading into black, no outlines, and a slow
+ambient background that can be switched off and backs off by itself on slow
+computers. The rules, tokens and what is still to do are in
+`docs/internal/UI_DESIGN.md`. Client-only; no backend or schema change.
+
 ## Release Principle
 
 Repository code, deployed backend behavior, database schema, and client

@@ -169,19 +169,13 @@ class MemberSidebar extends StatelessWidget {
 
     return Container(
       width: 280,
-      decoration: BoxDecoration(
-        color: NewChatColors.panel,
-        border: Border(left: BorderSide(color: NewChatColors.outline)),
-      ),
+      decoration: BoxDecoration(color: NewChatColors.chrome),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             height: 58,
             padding: const EdgeInsets.symmetric(horizontal: 18),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: NewChatColors.outline)),
-            ),
             alignment: Alignment.centerLeft,
             child: Text(
               'Members • ${members.length}',
