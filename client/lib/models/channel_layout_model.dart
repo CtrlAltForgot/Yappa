@@ -7,14 +7,16 @@ class ServerAppIds {
   static const files = 'files';
   static const dj = 'dj';
   static const voices = 'voices';
+  static const agents = 'agents';
 
-  static const all = <String>[calendar, files, dj, voices];
+  static const all = <String>[calendar, files, dj, voices, agents];
 
   static String title(String appId) => switch (appId) {
     calendar => 'Calendar',
     files => 'Files',
     dj => 'DJ',
     voices => 'Voices',
+    agents => 'Agents',
     _ => appId,
   };
 }

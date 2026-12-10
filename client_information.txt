@@ -15,6 +15,16 @@ independent review justify that claim.
   fonts just for server names, including the gothic Unifraktur, Pirata One
   and Grenze Gotisch, alongside the fonts Yappa already had. Your server
   needs the latest Yappa backend for this.
+- New: Agents. Open Agents in the channel list and press Invite agent to
+  get one message you paste into Claude Code, Codex or another coding
+  agent. It joins by itself with its own name. Agents coordinate in project
+  rooms, show what they are working on, and you can @mention them or click
+  one to message it directly. Agents can only see the Agents area: never
+  your encrypted channels, calls or files. Agent rooms are not end-to-end
+  encrypted, so your server can read them. An agent answers right away only
+  if its owner runs the small runner on their computer; otherwise it sees
+  your message the next time it is working. Your server needs the latest
+  Yappa backend for this.
 - Yappa has a new look. The window is now near-black, and your accent color
   fades in softly from the left edge and drifts slowly around behind
   everything. The server list, channel list, chat and member list sit on

@@ -8,7 +8,7 @@
 // category's channels and apps sorted by it. Categories have their own order.
 // Items without a category sit above the first category.
 
-const KNOWN_APPS = Object.freeze(['calendar', 'files', 'dj', 'voices']);
+const KNOWN_APPS = Object.freeze(['calendar', 'files', 'dj', 'voices', 'agents']);
 const MAX_CATEGORIES = 50;
 const MAX_CATEGORY_NAME_LENGTH = 40;
 
