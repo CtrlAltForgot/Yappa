@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Right-clicking someone in a call opens a volume slider (0 to 150%, only
+  for you) in place of the list of fixed levels. Admins and the owner also
+  get Server mute, Server deafen and Disconnect from call there, for anyone
+  with a lower role. Needs the latest backend (no schema change); a new
+  `moderateVoice` permission gates it.
+
 - Voice: fixed speech sounding laggy with the start of sentences cut off in
   "When I talk" and push to talk. Yappa used to mute and unmute the
   microphone through the server for every sentence; it now opens and closes

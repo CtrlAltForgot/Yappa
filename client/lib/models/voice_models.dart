@@ -5,20 +5,32 @@ class VoicePresenceState {
   final bool screenShareEnabled;
   final bool speaking;
 
+  /// Muted by someone who moderates voice. The member cannot unmute, and
+  /// [micMuted] is always true while this is.
+  final bool serverMuted;
+
+  /// Deafened by someone who moderates voice. [audioMuted] and [micMuted]
+  /// are always true while this is.
+  final bool serverDeafened;
+
   const VoicePresenceState({
     required this.micMuted,
     required this.audioMuted,
     required this.cameraEnabled,
     required this.screenShareEnabled,
     required this.speaking,
+    this.serverMuted = false,
+    this.serverDeafened = false,
   });
 
   const VoicePresenceState.defaults()
-      : micMuted = false,
-        audioMuted = false,
-        cameraEnabled = false,
-        screenShareEnabled = false,
-        speaking = false;
+    : micMuted = false,
+      audioMuted = false,
+      cameraEnabled = false,
+      screenShareEnabled = false,
+      speaking = false,
+      serverMuted = false,
+      serverDeafened = false;
 
   factory VoicePresenceState.fromJson(Map<String, dynamic> json) {
     return VoicePresenceState(
@@ -27,6 +39,8 @@ class VoicePresenceState {
       cameraEnabled: json['cameraEnabled'] == true,
       screenShareEnabled: json['screenShareEnabled'] == true,
       speaking: json['speaking'] == true,
+      serverMuted: json['serverMuted'] == true,
+      serverDeafened: json['serverDeafened'] == true,
     );
   }
 
@@ -37,6 +51,8 @@ class VoicePresenceState {
       'cameraEnabled': cameraEnabled,
       'screenShareEnabled': screenShareEnabled,
       'speaking': speaking,
+      'serverMuted': serverMuted,
+      'serverDeafened': serverDeafened,
     };
   }
 
@@ -46,6 +62,8 @@ class VoicePresenceState {
     bool? cameraEnabled,
     bool? screenShareEnabled,
     bool? speaking,
+    bool? serverMuted,
+    bool? serverDeafened,
   }) {
     return VoicePresenceState(
       micMuted: micMuted ?? this.micMuted,
@@ -53,6 +71,8 @@ class VoicePresenceState {
       cameraEnabled: cameraEnabled ?? this.cameraEnabled,
       screenShareEnabled: screenShareEnabled ?? this.screenShareEnabled,
       speaking: speaking ?? this.speaking,
+      serverMuted: serverMuted ?? this.serverMuted,
+      serverDeafened: serverDeafened ?? this.serverDeafened,
     );
   }
 }
