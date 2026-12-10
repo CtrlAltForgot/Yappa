@@ -29,6 +29,8 @@ const PERMISSIONS = Object.freeze([
   'manageFiles',
   // Text to speech settings, voices, and whose messages are not read aloud.
   'manageTts',
+  // Disconnect someone from a call, and server mute or server deafen them.
+  'moderateVoice',
 ]);
 
 // Held by the owner alone and not assignable to a role.
@@ -119,6 +121,7 @@ function permissionsFor(user) {
     canManageDj: can('manageDj'),
     canManageFiles: can('manageFiles'),
     canManageTts: can('manageTts'),
+    canModerateVoice: can('moderateVoice'),
     canManageRoles: can('manageRoles'),
     canManageUpdates: can('manageUpdates'),
   };

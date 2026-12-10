@@ -1,4 +1,8 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/media_e2ee_coordinator.dart';
@@ -80,6 +84,7 @@ void main() {
     double? chatWidth = 360,
     ValueChanged<double>? onResize,
     ValueChanged<String>? onSend,
+    Future<void> Function(List<File> files, String content)? onSendEncrypted,
   }) {
     return MaterialApp(
       theme: buildYappaTheme(),
@@ -96,6 +101,7 @@ void main() {
             readiness: MlsChannelReadiness.ready,
           ),
           onSend: onSend ?? (_) {},
+          onSendEncryptedAttachment: onSendEncrypted,
           voiceChatWidth: chatWidth,
           onResizeVoiceChat: onResize,
         ),
@@ -232,6 +238,86 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(sent, ['gg']);
+    });
+
+    // What the Linux window reports when files are dragged in from a file
+    // manager.
+    Future<void> dropFiles(
+      WidgetTester tester,
+      List<File> files,
+      Offset at,
+    ) async {
+      const codec = StandardMethodCodec();
+      Future<void> send(String method, Object? arguments) async {
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'desktop_drop',
+          codec.encodeMethodCall(MethodCall(method, arguments)),
+          (_) {},
+        );
+      }
+
+      final point = Float64List.fromList([at.dx, at.dy]);
+      await send('updated', point);
+      await tester.pump();
+      await send('exited', null);
+      await send('performOperation_linux', [
+        files.map((file) => Uri.file(file.path).toString()).join('\r\n'),
+        point,
+      ]);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'files dropped on the call or the chat are sent to the voice chat',
+      (tester) async {
+        final directory = Directory.systemTemp.createTempSync('yappa-drop-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final picture = File('${directory.path}/cat picture.png')
+          ..writeAsBytesSync([1, 2, 3]);
+
+        final sent = <List<String>>[];
+        await pump(
+          tester,
+          deck(
+            _lobby,
+            members: members,
+            onSendEncrypted: (files, content) async {
+              sent.add(files.map((file) => file.path).toList());
+            },
+          ),
+        );
+
+        if (!Platform.isLinux) return;
+        // Over the chat panel, then over the call itself.
+        await dropFiles(tester, [picture], tester.getCenter(panel));
+        await dropFiles(tester, [picture], const Offset(200, 300));
+        expect(sent, [
+          [picture.path],
+          [picture.path],
+        ]);
+      },
+    );
+
+    testWidgets('a drop is ignored while the voice chat is closed', (
+      tester,
+    ) async {
+      final directory = Directory.systemTemp.createTempSync('yappa-drop-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final picture = File('${directory.path}/cat.png')
+        ..writeAsBytesSync([1, 2, 3]);
+      var sends = 0;
+      await pump(
+        tester,
+        deck(
+          _lobby,
+          members: members,
+          chatWidth: null,
+          onSendEncrypted: (files, content) async => sends += 1,
+        ),
+      );
+      if (!Platform.isLinux) return;
+      await dropFiles(tester, [picture], const Offset(200, 300));
+      expect(sends, 0);
     });
   });
 }

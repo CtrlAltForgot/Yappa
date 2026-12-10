@@ -1104,6 +1104,8 @@ async function run() {
     cameraEnabled: false,
     screenShareEnabled: false,
     speaking: false,
+    serverMuted: false,
+    serverDeafened: false,
   });
   const targetRejoin = await targetRealtime.emitWithAck('voice:join', {
     channelId: secondVoiceChannel.id,

@@ -2364,6 +2364,8 @@ the existing `users.role` text column):
   (`/clear`, deleting others' plaintext messages), `manageCalendar`,
   `manageDj` (settings, playback controls, no per-person queue limit),
   `manageTts` (text to speech settings and voices),
+  `moderateVoice` (disconnect from a call, server mute, server deafen; see
+  "Voice Moderation" below),
   `manageFiles`. In the calendar, files and DJ areas a manager sees and uses
   everything regardless of the view/add role lists; those lists still name
   only `owner` and `member`, and an admin counts as `member` in them.
@@ -2378,6 +2380,29 @@ the existing `users.role` text column):
   role, so admins cannot remove each other or the owner
   (`cannot_kick_equal_role`, `cannot_ban_equal_role`). Kicking or banning an
   account resets it to `member`.
+- Voice Moderation, added 2026-12-10 (`server/src/voice-moderation.js`, no
+  schema change). `POST /api/admin/voice/members/:userId` with
+  `{action: "disconnect" | "mute" | "deafen", enabled}` needs `moderateVoice`
+  and a strictly higher role than the target (`cannot_moderate_equal_role`).
+  Server mute and deafen are per account and kept in memory: they follow the
+  member between decks, devices and reconnects, and a backend restart lifts
+  them. The server reports them as `voiceState.serverMuted` and
+  `voiceState.serverDeafened` in member lists and `voice:state` answers, and
+  forces `micMuted` (and `audioMuted` when deafened) in what it reports, so a
+  moderated member cannot unmute through `voice:state`. The member's sockets
+  get `voice:moderation` (`action`, `enabled`, `message`). Disconnect clears
+  the member's deck presence, which re-keys the call (`media:e2ee:state`),
+  and their client leaves the LiveKit room on the event; they may rejoin.
+  Enforcement is by Yappa clients: the member's app closes the microphone or
+  output and blocks the toggles, and every other app plays a server-muted
+  member at zero volume. The backend does not call the LiveKit server API
+  (the backend container has no route to it in the default compose file), so
+  a modified client could still ignore a server deafen, or keep publishing
+  audio that unmodified clients do not play. The client holds the member's own
+  mute choices from before and returns to them when the flags are lifted.
+  The permissions block gains `canModerateVoice`; clients treat a missing
+  flag as false. Tests: `server/test/voice_moderation_integration.js`,
+  `client/test/voice_member_menu_test.dart`. Not yet tried in a real call.
 - `GET /api/roles` (any signed-in account) lists roles and permissions.
   `PATCH /api/admin/members/:userId/role` (owner only) accepts `admin` or
   `member`. It updates the member's live sockets, sends them
@@ -2687,6 +2712,18 @@ Added 2026-12-09 (schema 10, deployed by Tristan with later releases).
   the member list's place the same way (`CalendarMonthPanel.dayPanelWidth`).
   Push-to-talk key presses are ignored while a text field has focus, and taps
   in the panel do not hand keyboard focus back to the call.
+- Media in encrypted feeds, 2026-12-10: attachments in voice channel chats
+  and encrypted text channels render with the same tiles as legacy channels
+  (`_ImageAttachmentTile`, `_FileAttachmentTile` in `message_list.dart`).
+  An attachment with an empty `url` is encrypted; its picture or small text
+  preview comes from `DecryptedAttachmentCache` (memory only, see
+  SECURITY_PLAN.md) and saving goes through the decrypt-and-save callback.
+  The old locked card with `Decrypt local preview` is gone. Videos and audio
+  are a file card in every chat; there is no inline player yet.
+  `ChatArea._canAttach` now follows `hasTextFeed`, so files dropped anywhere
+  on a voice deck (with its chat open) or an encrypted text channel are sent
+  through the message box. Client only, no backend change. Covered by widget
+  tests; not yet tried in a real call.
 - Deployment: the backend change needs schema 10 on the Unraid server. Until
   it is deployed, voice channels there stay legacy; `hasTextFeed` is false for
   a legacy voice channel, so the client simply shows no Chat button.

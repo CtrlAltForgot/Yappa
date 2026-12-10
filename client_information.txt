@@ -37,6 +37,12 @@ independent review justify that claim.
   "Not sent" with a Retry button, and it tries again by itself when the
   connection comes back. Messages from other people arrive faster too, and
   chat no longer slows down as a channel's history grows.
+- Pictures in a voice channel's chat now show up right in the chat, just
+  like in a text channel, instead of a locked file card you had to open by
+  hand. Click a picture for the full view, right-click it to download it.
+  The chat is still encrypted: your device unlocks the picture itself.
+- You can now drag pictures and files from your file manager onto a voice
+  channel (or its chat) to send them, the same as in text channels.
 - The message box is tidier: attach, text to speech and send now sit inside
   one compact box, which fits the narrow chat beside a voice channel.
 - New: custom voices. When your server owner switches them on, a Voices
@@ -51,6 +57,15 @@ independent review justify that claim.
   with one command on the server, so nobody has to record them again. They
   show up as shared voices for everyone to pick in the Voices tab.
 
+- Volume for one person is now a slider. Right-click someone in a call and
+  drag to set how loud they are for you, anywhere from 0 to 150%. The small
+  arrow beside the number puts them back to 100%. Only you hear the change.
+- Admins and the server owner can now right-click someone in a call to
+  Server mute them, Server deafen them, or Disconnect them from the call.
+  A server-muted person cannot unmute until an admin lifts it, and they go
+  back to how they had things set when it is lifted. Someone who is
+  disconnected can join again. This works on people with a lower role than
+  yours, and your server needs the latest Yappa backend for it.
 - Admins: server owners can now make a friend an admin. Open Server Admin >
   Roles and switch them from Member to Admin; it applies right away. Admins
   can open Server Admin, add and arrange channels, kick and ban members, use

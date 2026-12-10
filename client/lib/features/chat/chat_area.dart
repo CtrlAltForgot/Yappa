@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../voice/voice_member_menu.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
 
@@ -119,6 +120,9 @@ class ChatArea extends StatefulWidget {
   final double Function(String userId)? voiceMemberVolumeForUserId;
   final Future<void> Function(String userId, double volume)?
   onSetVoiceMemberVolume;
+
+  /// Set when this account may moderate voice on this server.
+  final VoiceMemberModeration? voiceModeration;
   final livekit.VideoTrack? localCameraTrack;
   final livekit.VideoTrack? localScreenShareTrack;
   final Map<String, livekit.VideoTrack> remoteCameraTracks;
@@ -198,6 +202,7 @@ class ChatArea extends StatefulWidget {
     this.currentUserId,
     this.voiceMemberVolumeForUserId,
     this.onSetVoiceMemberVolume,
+    this.voiceModeration,
     this.localCameraTrack,
     this.localScreenShareTrack,
     this.remoteCameraTracks = const {},
@@ -302,10 +307,20 @@ class _ChatAreaState extends State<ChatArea> {
       widget.channel.hasTextFeed &&
       widget.voiceChatWidth != null;
 
-  bool get _canAttach =>
-      widget.channel.type == ChannelType.text &&
-      widget.channel.allowsPlaintextMessaging &&
-      widget.onUploadAttachment != null;
+  /// Whether files dropped on this chat can be attached: the chat has to be
+  /// showing its message box, which then sends them the way this channel
+  /// needs (plain upload, or encrypted for encrypted text and voice chats).
+  bool get _canAttach {
+    final channel = widget.channel;
+    if (!channel.hasTextFeed) return false;
+    if (_isVoiceDeck && !_voiceChatOpen) return false;
+    if (channel.encryptionMode == ChannelEncryptionMode.e2ee) {
+      return widget.onSendEncryptedAttachment != null &&
+          widget.textE2eeStartup?.readiness == MlsChannelReadiness.ready;
+    }
+    return channel.allowsPlaintextMessaging &&
+        widget.onUploadAttachment != null;
+  }
 
   bool get _isVoiceDeck => widget.channel.type == ChannelType.voice;
 
@@ -1405,6 +1420,7 @@ class _ChatAreaState extends State<ChatArea> {
                     voiceMemberVolumeForUserId:
                         widget.voiceMemberVolumeForUserId,
                     onSetVoiceMemberVolume: widget.onSetVoiceMemberVolume,
+                    voiceModeration: widget.voiceModeration,
                     localCameraTrack: widget.localCameraTrack,
                     localScreenShareTrack: widget.screenShareEnabled
                         ? widget.localScreenShareTrack
@@ -1827,6 +1843,9 @@ class _VoiceDeckRoom extends StatelessWidget {
   final double Function(String userId)? voiceMemberVolumeForUserId;
   final Future<void> Function(String userId, double volume)?
   onSetVoiceMemberVolume;
+
+  /// Set when this account may moderate voice on this server.
+  final VoiceMemberModeration? voiceModeration;
   final livekit.VideoTrack? localCameraTrack;
   final livekit.VideoTrack? localScreenShareTrack;
   final Map<String, livekit.VideoTrack> remoteCameraTracks;
@@ -1885,6 +1904,7 @@ class _VoiceDeckRoom extends StatelessWidget {
     required this.currentUserId,
     required this.voiceMemberVolumeForUserId,
     required this.onSetVoiceMemberVolume,
+    required this.voiceModeration,
     required this.localCameraTrack,
     required this.localScreenShareTrack,
     required this.remoteCameraTracks,
@@ -1919,65 +1939,14 @@ class _VoiceDeckRoom extends StatelessWidget {
       return;
     }
 
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final currentVolume = _volumeFor(member);
-
-    final selected = await showMenu<double>(
+    await showVoiceMemberMenu(
       context: context,
-      color: NewChatColors.panel,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(details.globalPosition, details.globalPosition),
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        PopupMenuItem<double>(
-          enabled: false,
-          child: Text(
-            '${member.name} • ${(currentVolume * 100).round()}%',
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-        ),
-        const PopupMenuDivider(),
-        const PopupMenuItem<double>(value: 0.0, child: Text('Mute • 0%')),
-        const PopupMenuItem<double>(
-          value: 0.25,
-          child: Text('Very quiet • 25%'),
-        ),
-        const PopupMenuItem<double>(
-          value: 0.5,
-          child: Text('Half volume • 50%'),
-        ),
-        const PopupMenuItem<double>(
-          value: 0.75,
-          child: Text('Lower volume • 75%'),
-        ),
-        const PopupMenuItem<double>(value: 1.0, child: Text('Normal • 100%')),
-        const PopupMenuItem<double>(value: 1.25, child: Text('Boost • 125%')),
-        const PopupMenuItem<double>(
-          value: 1.5,
-          child: Text('Boost more • 150%'),
-        ),
-      ],
+      position: details.globalPosition,
+      member: member,
+      volume: _volumeFor(member),
+      onVolumeChanged: (volume) => callback(member.id, volume),
+      moderation: voiceModeration,
     );
-
-    if (selected == null) {
-      return;
-    }
-
-    await callback(member.id, selected);
-    if (!context.mounted) {
-      return;
-    }
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            '${member.name} volume set to ${(selected * 100).round()}% for you.',
-          ),
-        ),
-      );
   }
 
   @override
@@ -2514,6 +2483,8 @@ class _VoiceStageTile extends StatelessWidget {
                         label: member.name,
                         micMuted: _micMutedActive,
                         audioMuted: _audioMutedActive,
+                        serverMuted: member.voiceState.serverMuted,
+                        serverDeafened: member.voiceState.serverDeafened,
                         sharing:
                             screenShare == null &&
                             !isLocalUser &&
@@ -2597,6 +2568,10 @@ class _StageIdentityPill extends StatelessWidget {
   final bool micMuted;
   final bool audioMuted;
 
+  /// Muted or deafened by a voice moderator, not by their own choice.
+  final bool serverMuted;
+  final bool serverDeafened;
+
   /// They are sharing their screen but it is not showing here yet.
   final bool sharing;
 
@@ -2604,6 +2579,8 @@ class _StageIdentityPill extends StatelessWidget {
     required this.label,
     required this.micMuted,
     required this.audioMuted,
+    this.serverMuted = false,
+    this.serverDeafened = false,
     this.sharing = false,
   });
 
@@ -2628,18 +2605,28 @@ class _StageIdentityPill extends StatelessWidget {
           ),
           if (micMuted) ...[
             const SizedBox(width: 6),
-            const Icon(
-              Icons.mic_off_rounded,
-              size: 15,
-              color: Color(0xFFFF667E),
+            Tooltip(
+              message: serverMuted || serverDeafened ? 'Server muted' : 'Muted',
+              child: Icon(
+                Icons.mic_off_rounded,
+                size: 15,
+                color: serverMuted || serverDeafened
+                    ? NewChatColors.warning
+                    : const Color(0xFFFF667E),
+              ),
             ),
           ],
           if (audioMuted) ...[
             const SizedBox(width: 6),
-            const Icon(
-              Icons.volume_off_rounded,
-              size: 15,
-              color: Color(0xFFFF667E),
+            Tooltip(
+              message: serverDeafened ? 'Server deafened' : 'Deafened',
+              child: Icon(
+                Icons.volume_off_rounded,
+                size: 15,
+                color: serverDeafened
+                    ? NewChatColors.warning
+                    : const Color(0xFFFF667E),
+              ),
             ),
           ],
           if (sharing) ...[

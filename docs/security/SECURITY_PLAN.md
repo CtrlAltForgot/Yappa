@@ -386,6 +386,20 @@ invalid selections, per-member and time-bounded clearing, other channels
 being untouched, and that a kicked session is rejected until it signs in
 again. Moderation actions are not yet written to an audit log.
 
+Voice moderation, 2026-12-10: disconnecting a member from a call, server mute
+and server deafen need the `moderateVoice` permission (owner and admins) and a
+strictly higher role than the target, checked from the database role on every
+request, under the account mutation rate limit. The server is authoritative
+for the flags and for the mute state it reports, and a disconnect re-keys the
+call so the removed device no longer receives media keys until it rejoins
+(rejoining is allowed; ban is the control that keeps someone out). Muting and
+deafening are carried out by clients: the target's app closes its microphone
+or output, and other apps play a server-muted member at zero volume. The
+backend does not revoke publish or subscribe rights in LiveKit, so a modified
+client can ignore a server deafen and can keep publishing audio, which
+unmodified clients will not play. The flags are in memory and end at a backend
+restart. Covered by `server/test/voice_moderation_integration.js`.
+
 Account creation is open by default: any client that reaches the server and
 presents a valid YUID proof can create a member account, and a public server's
 address appears in certificate-transparency records. As of 2026-12-08 the
@@ -610,19 +624,29 @@ locked native MLS tests passed on Linux on 2026-07-24. This changed no backend
 contract because the server continues to receive only opaque MLS ciphertext
 and authenticated attachment routing ids.
 
-Encrypted-image previews use an explicit local-only privacy model. Yappa never
-uploads a plaintext thumbnail, asks the server to derive one, or decrypts an
-image merely because its message becomes visible. The user must select
-`Decrypt local preview`; only then does the client fetch the authenticated
-ciphertext, verify and decrypt it through the normal event-bound secretstream
-path, and render a local file. The preview lease uses a fresh private temporary
-directory, mode `0700` on Unix, and a mode-`0600` file. Closing the modal,
-render/decrypt failure, or widget teardown reaches a `finally` cleanup that
-recursively removes the lease. The normal save action remains separate and
-explicit. Tests prove plaintext/non-image inputs are rejected, Unix modes are
-private, cleanup is idempotent and recursive, the encrypted card has no
-automatic network image, and the preview action is available only for
-encrypted images. Encrypted attachment send/save/preview failures are mapped
+Encrypted-image previews are automatic and local-only (changed 2026-12-10
+at the owner's request, so encrypted chats, including voice channel chats,
+show media like any other chat; this replaces the earlier explicit
+`Decrypt local preview` button). Yappa still never uploads a plaintext
+thumbnail or asks the server to derive one. When a message with an encrypted
+image of at most 32 MB is built on screen, the client fetches the
+authenticated ciphertext, verifies and decrypts it through the normal
+event-bound secretstream path, and shows it; encrypted text files of at most
+1 MB get the same inline text preview as plaintext ones. Other encrypted
+files are decrypted only when the user saves them. The decryption target is
+a preview lease: a fresh private temporary directory, mode `0700` on Unix,
+holding a mode-`0600` file, removed recursively in a `finally` as soon as the
+bytes are read or decryption fails. The decrypted bytes then live only in a
+process-memory cache (`DecryptedAttachmentCache`, least recently used, 160 MB
+ceiling, cleared on sign-out), so no decrypted preview outlives the process
+on disk. Tradeoffs accepted with this change: the server can see when a
+device fetches an attachment's ciphertext (previously only on an explicit
+click), and decrypted images sit in process memory and Flutter's image cache
+while the app runs. The normal save action remains separate and explicit.
+Tests prove plaintext inputs are rejected by the lease, Unix modes are
+private, cleanup is idempotent and recursive and also happens on failure,
+concurrent requests decrypt once, the cache evicts past its ceiling, and
+non-image binary files are not decrypted without a user action. Encrypted attachment send/save/preview failures are mapped
 to bounded authorization, rate-limit, size, connectivity, storage, and
 authentication messages. Tests prove raw server detail, local paths, and
 secretstream diagnostics do not reach the UI, while authentication failure
