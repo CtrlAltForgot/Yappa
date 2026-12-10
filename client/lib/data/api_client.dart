@@ -3051,6 +3051,24 @@ class ApiClient {
     );
   }
 
+  /// Voice moderation. [action] is `disconnect`, `mute` or `deafen`;
+  /// [enabled] turns a server mute or deafen on or off.
+  Future<void> moderateVoiceMember({
+    required String baseUrl,
+    required String token,
+    required String userId,
+    required String action,
+    bool? enabled,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    await _requestJson(
+      'POST',
+      '$normalized/api/admin/voice/members/${Uri.encodeComponent(userId)}',
+      token: token,
+      body: {'action': action, 'enabled': ?enabled},
+    );
+  }
+
   /// Gives a member the `admin` or `member` role. Owner only.
   Future<void> setMemberRole({
     required String baseUrl,

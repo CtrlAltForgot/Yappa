@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Right-clicking someone in a call opens a volume slider (0 to 150%, only
+  for you) in place of the list of fixed levels. Admins and the owner also
+  get Server mute, Server deafen and Disconnect from call there, for anyone
+  with a lower role. Needs the latest backend (no schema change); a new
+  `moderateVoice` permission gates it.
+
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.

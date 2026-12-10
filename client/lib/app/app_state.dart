@@ -115,6 +115,7 @@ class AppState extends ChangeNotifier {
     _voicesVisible = visible;
     notifyListeners();
   }
+
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -160,6 +161,10 @@ class AppState extends ChangeNotifier {
   final Map<String, String> _localDisplayNamesByAccount = {};
   final Map<String, String> _localAvatarSourcesByAccount = {};
   final Map<String, Map<String, double>> _voiceMemberVolumesByServerId = {};
+  final Map<String, ({bool micMuted, bool audioMuted})>
+  _voiceChoicesBeforeModerationByServerId = {};
+  String? _voiceModerationNotice;
+  Timer? _voiceMemberVolumePersistTimer;
 
   /// Categories and app placement per server. A server missing here, or
   /// mapped to null, has no categories (an older backend).
@@ -1247,6 +1252,8 @@ class AppState extends ChangeNotifier {
     return stored.clamp(0.0, 1.5).toDouble();
   }
 
+  /// Sets how loud [userId] is for this person only. Applied at once and
+  /// saved a moment later, so dragging a slider does not save on every step.
   Future<void> setVoiceMemberVolume({
     required String userId,
     required double volume,
@@ -1276,7 +1283,150 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
 
     notifyListeners();
-    await _persist();
+    _voiceMemberVolumePersistTimer?.cancel();
+    _voiceMemberVolumePersistTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persist()),
+    );
+  }
+
+  static int _roleRank(String role) => switch (role) {
+    'owner' => 100,
+    'admin' => 50,
+    _ => 0,
+  };
+
+  /// Whether this account may disconnect, server mute or server deafen
+  /// [member]: it needs the voice moderation permission and a higher role.
+  bool canModerateVoiceMember(Member member) {
+    final permissions = selectedServerPermissions;
+    if (!permissions.canModerateVoice) return false;
+    if (member.id == currentUserIdForSelectedServer) return false;
+    return _roleRank(permissions.role) > _roleRank(member.role);
+  }
+
+  /// Voice moderation on the selected server. [action] is `disconnect`,
+  /// `mute` or `deafen`; [enabled] turns a server mute or deafen on or off.
+  Future<void> moderateVoiceMemberOnSelectedServer(
+    Member member, {
+    required String action,
+    bool? enabled,
+  }) async {
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    if (server == null || token == null || !canModerateVoiceMember(member)) {
+      throw Exception('Your role on this server does not allow that.');
+    }
+    try {
+      await _api.moderateVoiceMember(
+        baseUrl: server.address,
+        token: token,
+        userId: member.id,
+        action: action,
+        enabled: enabled,
+      );
+    } on ApiException catch (error) {
+      throw Exception(error.message);
+    }
+  }
+
+  /// Something a voice moderator did to this account, for the app to show
+  /// once. Reading it clears it.
+  String? takeVoiceModerationNotice() {
+    final notice = _voiceModerationNotice;
+    _voiceModerationNotice = null;
+    return notice;
+  }
+
+  void _setVoiceModerationNotice(String message) {
+    if (message.trim().isEmpty) return;
+    _voiceModerationNotice = message.trim();
+    notifyListeners();
+  }
+
+  /// Follows server mute and server deafen from the member list: silences
+  /// server-muted people here, and applies this account's own flags.
+  void _syncVoiceModerationFromPresence(String serverId) {
+    if (serverId != selectedServerId) return;
+    final myId = currentUserIdForSelectedServer;
+    final members = _membersByServer[serverId] ?? const <Member>[];
+    unawaited(
+      _voiceTransport
+          .setSilencedPeers({
+            for (final member in members)
+              if (member.voiceState.serverMuted && member.id != myId) member.id,
+          })
+          .catchError((Object _) {}),
+    );
+
+    final mine = currentUserMemberForSelectedServer?.voiceState;
+    if (mine == null) return;
+    final local = selectedLocalVoiceState;
+    if (local.serverMuted == mine.serverMuted &&
+        local.serverDeafened == mine.serverDeafened) {
+      return;
+    }
+
+    final wasModerated = local.serverMuted || local.serverDeafened;
+    final isModerated = mine.serverMuted || mine.serverDeafened;
+    // The mute choices this person had made themselves, to return to as the
+    // flags are lifted.
+    final own = wasModerated
+        ? (_voiceChoicesBeforeModerationByServerId[serverId] ??
+              (micMuted: local.micMuted, audioMuted: local.audioMuted))
+        : (micMuted: local.micMuted, audioMuted: local.audioMuted);
+    if (isModerated) {
+      _voiceChoicesBeforeModerationByServerId[serverId] = own;
+    } else {
+      _voiceChoicesBeforeModerationByServerId.remove(serverId);
+    }
+
+    _localVoiceStateByServerId[serverId] = local.copyWith(
+      serverMuted: mine.serverMuted,
+      serverDeafened: mine.serverDeafened,
+      micMuted: isModerated ? true : own.micMuted,
+      audioMuted: mine.serverDeafened ? true : own.audioMuted,
+      speaking: isModerated ? false : local.speaking,
+    );
+    _applyLocalVoiceMuteToTransport(serverId);
+
+    // The server holds the same flags, so what it answers is what applies.
+    final realtime = _realtime;
+    if (realtime == null) return;
+    unawaited(
+      realtime
+          .updateVoiceState(micMuted: own.micMuted, audioMuted: own.audioMuted)
+          .then((next) {
+            if (_realtime != realtime) return;
+            _localVoiceStateByServerId[serverId] = next;
+            _applyLocalVoiceMuteToTransport(serverId);
+          })
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _applyLocalVoiceMuteToTransport(String serverId) {
+    final state =
+        _localVoiceStateByServerId[serverId] ??
+        const VoicePresenceState.defaults();
+    _scheduleTransportMuteSync(force: true);
+    unawaited(
+      _voiceTransport
+          .setOutputMuted(state.audioMuted)
+          .catchError((Object _) {}),
+    );
+    notifyListeners();
+  }
+
+  void _handleVoiceModeration(String serverId, Map<String, dynamic> event) {
+    final message = (event['message'] ?? '').toString();
+    if (event['action'] == 'disconnect' &&
+        serverId == selectedServerId &&
+        (isInVoiceDeckOnSelectedServer || _voiceTransport.joined)) {
+      _voiceRejoinIntent = null;
+      unawaited(leaveVoiceDeck().catchError((Object _) {}));
+    }
+    _setVoiceModerationNotice(message);
   }
 
   List<Member> _applyLocalProfilesToMembers(
@@ -1833,6 +1983,28 @@ class AppState extends ChangeNotifier {
 
     final serverId = selectedServerId;
     final current = selectedLocalVoiceState;
+    if (current.serverDeafened && (audioMuted == false || micMuted == false)) {
+      _setVoiceModerationNotice(
+        'You are server deafened. Only an admin can undo that.',
+      );
+      return current;
+    }
+    if (current.serverMuted && micMuted == false) {
+      _setVoiceModerationNotice(
+        'You are server muted. Only an admin can undo that.',
+      );
+      return current;
+    }
+    if (current.serverMuted && audioMuted != null) {
+      // Deafening or undeafening yourself is still your own choice.
+      final own = _voiceChoicesBeforeModerationByServerId[serverId];
+      if (own != null) {
+        _voiceChoicesBeforeModerationByServerId[serverId] = (
+          micMuted: own.micMuted,
+          audioMuted: audioMuted,
+        );
+      }
+    }
     var resolvedMicMuted = micMuted ?? current.micMuted;
     var resolvedAudioMuted = audioMuted ?? current.audioMuted;
 
@@ -3060,6 +3232,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _voiceMemberVolumePersistTimer?.cancel();
     _voiceActivityReleaseTimer?.cancel();
     _disconnectRealtime();
     _micInput.removeListener(_handleMicInputChanged);
@@ -4224,6 +4397,7 @@ class AppState extends ChangeNotifier {
           members,
         );
         _voiceDeckStatesByServerId[serverId] = voice;
+        _syncVoiceModerationFromPresence(serverId);
         notifyListeners();
         _persist();
       },
@@ -4364,6 +4538,10 @@ class AppState extends ChangeNotifier {
       onTtsNotice: (message) {
         if (_activeServerId != serverId) return;
         tts.handleNotice(message);
+      },
+      onVoiceModeration: (event) {
+        if (_activeServerId != serverId) return;
+        _handleVoiceModeration(serverId, event);
       },
       onUnavailable: () => _handleRealtimeUnavailable(serverId),
       onSessionEnded: (reason, message) {

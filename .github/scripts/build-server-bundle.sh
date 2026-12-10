@@ -112,6 +112,7 @@ RUNTIME_FILES=(
   "src/voice-worker/speech_settings.py"
   "src/voice-worker/voice_cache.py"
   "src/verify-server-identity.js"
+  "src/voice-moderation.js"
   "src/voice-settings.js"
   "start-yappa.sh"
   "upgrade-yappa.sh"

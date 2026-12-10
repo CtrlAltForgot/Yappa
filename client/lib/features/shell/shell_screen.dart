@@ -28,6 +28,7 @@ import '../settings/user_settings_dialog.dart';
 import '../../data/video_preferences.dart';
 import '../../data/voice_transport_service.dart';
 import '../voice/screen_share_picker_dialog.dart';
+import '../voice/voice_member_menu.dart';
 
 class ShellScreen extends StatefulWidget {
   final AppState appState;
@@ -48,6 +49,55 @@ class _ShellScreenState extends State<ShellScreen> {
   static const double _minWidePanelWidth = 280;
   static const double _maxWidePanelWidth = 760;
   bool _screenShareToggleInFlight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.appState.addListener(_showVoiceModerationNotice);
+  }
+
+  @override
+  void didUpdateWidget(covariant ShellScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.appState != widget.appState) {
+      oldWidget.appState.removeListener(_showVoiceModerationNotice);
+      widget.appState.addListener(_showVoiceModerationNotice);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_showVoiceModerationNotice);
+    super.dispose();
+  }
+
+  /// Tells this person when a voice moderator muted, deafened or
+  /// disconnected them.
+  void _showVoiceModerationNotice() {
+    if (!mounted) return;
+    final notice = widget.appState.takeVoiceModerationNotice();
+    if (notice == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(notice)));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  VoiceMemberModeration? get _voiceModeration =>
+      widget.appState.selectedServerPermissions.canModerateVoice
+      ? VoiceMemberModeration(
+          canModerate: widget.appState.canModerateVoiceMember,
+          act: (member, action, enabled) =>
+              widget.appState.moderateVoiceMemberOnSelectedServer(
+                member,
+                action: action,
+                enabled: enabled,
+              ),
+        )
+      : null;
 
   Future<void> _showAddServerDialog(BuildContext context) async {
     final addressController = TextEditingController();
@@ -420,6 +470,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                   volume: volume,
                                 );
                               },
+                              voiceModeration: _voiceModeration,
                               onUpdateChannel:
                                   ({
                                     required channelId,
@@ -673,6 +724,7 @@ class _ShellScreenState extends State<ShellScreen> {
                                   volume: volume,
                                 );
                               },
+                              voiceModeration: _voiceModeration,
                               localCameraTrack:
                                   widget.appState.localCameraTrack,
                               localScreenShareTrack:
