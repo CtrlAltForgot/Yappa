@@ -70,6 +70,28 @@ void main() {
     );
   });
 
+  testWidgets('a card with no way to download keeps its plain color', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: AvatarGradient(
+          source: '/uploads/srv/avatars/u1_1_av_a.png',
+          fallbackColor: Color(0xFF101010),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final box = tester.widget<AnimatedContainer>(
+      find.byType(AnimatedContainer),
+    );
+    expect(
+      ((box.decoration! as BoxDecoration).gradient! as LinearGradient).colors,
+      everyElement(const Color(0xFF101010)),
+    );
+  });
+
   testWidgets('a card shows the fallback, then the picture colors', (
     tester,
   ) async {

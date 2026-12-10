@@ -114,24 +114,23 @@ class AvatarPaletteCache {
   AvatarPaletteCache._();
 
   static const int _maxEntries = 256;
-  static final LinkedHashMap<String, AvatarPalette?> _known =
-      LinkedHashMap<String, AvatarPalette?>();
+  static final LinkedHashMap<String, AvatarPalette> _known =
+      LinkedHashMap<String, AvatarPalette>();
   static final Map<String, Future<AvatarPalette?>> _pending = {};
 
   /// The palette for [source] if it has been worked out already.
   static AvatarPalette? peek(String source) => _known[source];
 
-  static bool has(String source) => _known.containsKey(source);
-
   static Future<AvatarPalette?> resolve(
     String source,
     NetworkAssetLoader loader,
   ) {
-    if (_known.containsKey(source)) {
-      return Future<AvatarPalette?>.value(_known[source]);
-    }
+    final known = _known[source];
+    if (known != null) return Future<AvatarPalette?>.value(known);
     return _pending[source] ??= _compute(source, loader)
         .then((palette) {
+          // A picture that could not be read is tried again next time.
+          if (palette == null) return null;
           _known[source] = palette;
           while (_known.length > _maxEntries) {
             _known.remove(_known.keys.first);
@@ -229,8 +228,11 @@ class _AvatarGradientState extends State<AvatarGradient> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _loader = NetworkAssetScope.of(context);
-    _resolve();
+    // A card with no way to download pictures simply keeps its plain color.
+    final loader = NetworkAssetScope.maybeOf(context);
+    final gainedLoader = _loader == null && loader != null;
+    _loader = loader;
+    _resolve(force: gainedLoader);
   }
 
   @override
@@ -255,9 +257,10 @@ class _AvatarGradientState extends State<AvatarGradient> {
       _palette = null;
       return;
     }
-    if (AvatarPaletteCache.has(source) && !force) {
-      _palette = AvatarPaletteCache.peek(source);
-      if (_palette != null) return;
+    final known = AvatarPaletteCache.peek(source);
+    if (known != null) {
+      _palette = known;
+      return;
     }
     // Keep the previous colors on screen while the new picture is read.
     AvatarPaletteCache.resolve(source, _loader!).then((palette) {

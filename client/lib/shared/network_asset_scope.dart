@@ -49,6 +49,10 @@ class NetworkAssetScope extends InheritedWidget {
     required super.child,
   });
 
+  /// The loader, or null where no scope was set up around this widget.
+  static NetworkAssetLoader? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NetworkAssetScope>()?.loader;
+
   static NetworkAssetLoader of(BuildContext context) {
     final scope = context
         .dependOnInheritedWidgetOfExactType<NetworkAssetScope>();
