@@ -6,6 +6,16 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Screen sharing starts from a go-live dialog on every platform: source
+  (screens and windows, where Yappa lists them), stream quality held to the
+  voice deck's ceiling, and a "Share computer sound" switch (new local
+  preference; Windows system audio stays off). The Windows "more options
+  coming" settings placeholder is replaced by the same quality and sound
+  choices as Linux.
+- App Settings > Voice & audio redesigned: devices with microphone volume,
+  input mode tiles, a mic test meter that doubles as the manual sensitivity
+  handle, described switches, and a collapsed call connection section. No
+  audio processing behavior changed.
 - Right-clicking someone in a call opens a volume slider (0 to 150%, only
   for you) in place of the list of fixed levels. Admins and the owner also
   get Server mute, Server deafen and Disconnect from call there, for anyone

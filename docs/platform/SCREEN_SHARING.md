@@ -6,7 +6,7 @@ This is the architecture, status, and handoff document for desktop capture,
 desktop audio, LiveKit publication, and screen-sharing UI state. Read it before
 changing any of those areas and update it whenever behavior or plans change.
 
-Last updated: 2026-09-29.
+Last updated: 2026-12-10.
 
 Realtime media E2EE is specified in `../security/MEDIA_E2EE.md` and its device registry,
 room-key coordination, signed envelope relay, epoch rotation, and LiveKit GCM
@@ -211,6 +211,36 @@ backend schema 16, default `high1440p60` = none). When a share starts, the
 member's own preference is lowered to the deck's ceiling if it is above it;
 it is never raised. Shared screen audio is published with the deck's audio
 bitrate and DTX setting. Not yet runtime-validated.
+
+### Go-live dialog (2026-12-10)
+
+Pressing the share button always opens
+`client/lib/features/voice/screen_share_go_live_dialog.dart` first, on every
+platform. It replaced the source-only picker and the need to visit settings.
+
+- Windows, macOS and Linux X11: lists sources with thumbnails (Screens and
+  Windows tabs where both exist, a refresh button). A lone screen is
+  preselected; otherwise Go live waits for a choice. Double-click starts.
+- Linux Wayland: no source list. The dialog says the desktop chooser comes
+  next; its button is "Choose screen", then the single portal chooser opens.
+- Stream quality: the four presets as tiles. Presets above the voice deck's
+  ceiling are locked, and starting at a ceiling does not overwrite a higher
+  saved preference.
+- "Share computer sound": new local preference
+  `YappaVideoPreferences.screenShareAudio` (default on). It feeds
+  `captureScreenAudio`. On Windows the switch is disabled and system audio
+  stays off, as before.
+- Choices are saved when the member confirms, so the next share starts from
+  them. App Settings > Screen share shows the same quality and sound
+  controls on every platform (the Windows placeholder page is gone) plus
+  the Linux capture options on Linux.
+- Cancel shares nothing and saves nothing. The Linux "disabled" backend
+  modes refuse before the dialog opens.
+
+Verified by widget tests only
+(`client/test/voice_screen_share_settings_test.dart`). Not yet run on real
+Windows or KDE hardware; turning sound off on Linux has not been heard from
+a second client.
 
 ### Capture/UI state
 
