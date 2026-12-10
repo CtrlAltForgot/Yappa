@@ -10,8 +10,17 @@ void main() {
   setUp(() {
     folder = Directory.systemTemp.createTempSync('yappa-avatar-cache-test-');
   });
-  tearDown(() {
-    if (folder.existsSync()) folder.deleteSync(recursive: true);
+  tearDown(() async {
+    // Copies are written in the background, and Windows refuses to delete a
+    // folder while one of them is still open, so wait for the writes to end.
+    for (var attempt = 0; folder.existsSync(); attempt++) {
+      try {
+        folder.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (attempt >= 50) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
   });
 
   const url = 'https://chat.example/uploads/srv_1/avatars/u7_1_av_abc.gif';

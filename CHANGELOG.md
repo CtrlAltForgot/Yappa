@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- On KDE Plasma Wayland, Yappa now reopens at the exact spot (and on the
+  same screen) it was closed on, after a normal close and after update
+  restarts, also when it was maximized. Wayland apps cannot place their own
+  window, so Yappa asks KWin to do it with a small script that only exists
+  while Yappa runs. Other Wayland desktops still decide placement
+  themselves; X11 and Windows already restored the position.
 - Server name fonts: Server Admin > Branding has a "Name font" choice, and
   every member sees the server's name in that font (channel list header,
   title bar, server list). Any bundled font can be used, plus four new
