@@ -6,13 +6,26 @@ import 'yappa_fonts.dart';
 enum YappaAccentPreset { crimson, violet, ocean, emerald, amber, custom }
 
 class NewChatColors {
-  static Color background = const Color(0xFF0B0D11);
-  static Color panel = const Color(0xFF11141A);
-  static Color panelAlt = const Color(0xFF171B22);
-  static Color surface = const Color(0xFF1C212A);
-  static Color surfaceSoft = const Color(0xFF252B36);
-  static Color outline = const Color(0xFF313947);
-  static Color textMuted = const Color(0xFF97A0B2);
+  // Near-black neutrals. The only color in the app is the member's accent,
+  // which fades into these (see [AmbientBackground]).
+  static Color background = const Color(0xFF040405);
+  static Color panel = const Color(0xFF0C0C0F);
+  static Color panelAlt = const Color(0xFF121216);
+  static Color surface = const Color(0xFF17171C);
+  static Color surfaceSoft = const Color(0xFF202027);
+  static Color outline = const Color(0xFF24242B);
+  static Color textMuted = const Color(0xFFA39FAB);
+
+  /// Fill of the main window's fixed parts (server rail, channel list, top
+  /// bar, member list, chat). Clear, so the ambient background shows through
+  /// and the parts read as one surface. Menus and dialogs use [panel].
+  static const Color chrome = Color(0x00000000);
+
+  /// A barely visible line, for the few places that still need a divider.
+  static const Color hairline = Color(0x0DFFFFFF);
+
+  /// Hover fill for rows and icon buttons.
+  static const Color hover = Color(0x10FFFFFF);
 
   static Color accent = const Color(0xFF7B1424);
   static Color accentSoft = const Color(0xFFB02D41);
@@ -21,6 +34,64 @@ class NewChatColors {
   static Color success = const Color(0xFF43C083);
   static Color warning = const Color(0xFFD0A146);
   static Color info = const Color(0xFF58A6FF);
+}
+
+/// Corner sizes used across the app, so shapes stay consistent.
+abstract final class YappaRadii {
+  static const double row = 12;
+  static const double control = 16;
+  static const double card = 22;
+  static const double sheet = 28;
+}
+
+/// One short motion vocabulary: actions happen at once, only the look eases.
+abstract final class YappaMotion {
+  static const Duration feedback = Duration(milliseconds: 120);
+  static const Duration enter = Duration(milliseconds: 220);
+  static const Curve curve = Curves.easeOutCubic;
+}
+
+/// The accent fading into black: the filled look of selected servers and
+/// primary buttons.
+LinearGradient yappaAccentGradient() {
+  return LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      NewChatColors.accentSoft,
+      NewChatColors.accent,
+      Color.lerp(NewChatColors.accent, Colors.black, 0.55)!,
+    ],
+    stops: const [0, 0.6, 1],
+  );
+}
+
+/// The look of a row in a list: clear at rest, a faint lift on hover, and the
+/// accent fading out to the right when selected. No outline in any state.
+BoxDecoration yappaRowDecoration({
+  required bool selected,
+  bool hovering = false,
+  double radius = YappaRadii.row,
+}) {
+  final borderRadius = BorderRadius.circular(radius);
+  if (selected) {
+    final tint = NewChatColors.accentSoft;
+    return BoxDecoration(
+      borderRadius: borderRadius,
+      gradient: LinearGradient(
+        colors: [
+          tint.withValues(alpha: 0.30),
+          tint.withValues(alpha: 0.10),
+          tint.withValues(alpha: 0),
+        ],
+        stops: const [0, 0.6, 1],
+      ),
+    );
+  }
+  return BoxDecoration(
+    borderRadius: borderRadius,
+    color: hovering ? NewChatColors.hover : const Color(0x00FFFFFF),
+  );
 }
 
 TextStyle yappaEmojiTextStyle(double fontSize, {double? height}) {
@@ -40,6 +111,7 @@ class YappaAppearance {
   static const _accentKey = 'yappa_accent_preset';
   static const _customAccentKey = 'yappa_custom_accent_hex';
   static const _interfaceFontKey = 'yappa_interface_font';
+  static const _movingBackgroundKey = 'yappa_moving_background';
   // Earlier font settings, read once to carry a choice over.
   static const _legacyFontPresetKey = 'yappa_font_preset';
   static const _legacyFontFamilyKey = 'yappa_font_family';
@@ -53,6 +125,10 @@ class YappaAppearance {
   /// null for the computer's default font. Members' own profile fonts still
   /// win for their names and messages.
   static String? interfaceFontId;
+
+  /// Whether the accent glow behind the window drifts slowly. Off keeps the
+  /// same background perfectly still.
+  static bool movingBackground = true;
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -69,6 +145,7 @@ class YappaAppearance {
         _colorFromHex(savedCustomAccent) ?? const Color(0xFFDA5368);
 
     interfaceFontId = await _loadInterfaceFont(prefs);
+    movingBackground = prefs.getBool(_movingBackgroundKey) ?? true;
 
     _applyAccentPreset(accentPreset);
   }
@@ -92,6 +169,13 @@ class YappaAppearance {
     await prefs.setString(_accentKey, YappaAccentPreset.custom.name);
     await prefs.setString(_customAccentKey, _colorToHex(color));
 
+    notifier.value = notifier.value + 1;
+  }
+
+  static Future<void> setMovingBackground(bool value) async {
+    movingBackground = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_movingBackgroundKey, value);
     notifier.value = notifier.value + 1;
   }
 
@@ -248,13 +332,8 @@ ThemeData buildYappaTheme() {
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: NewChatColors.panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.zero,
-          topRight: Radius.circular(24),
-          bottomLeft: Radius.circular(24),
-          bottomRight: Radius.circular(24),
-        ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(YappaRadii.sheet),
       ),
     ),
     textTheme: const TextTheme(

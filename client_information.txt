@@ -9,6 +9,15 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Yappa has a new look. The window is now near-black, and your accent color
+  fades in softly from the left edge and drifts slowly around behind
+  everything. The server list, channel list, chat and member list sit on
+  that one background with no hard lines between them, and the selected
+  channel is a soft glow of your color with no outline. If you would
+  rather the background stood still, turn off App Settings > Appearance >
+  Moving background. On computers where the movement slows things down,
+  Yappa stops it by itself. More screens will get this look in coming
+  updates.
 - Profile pictures can now be up to 20 MB, so bigger animated GIFs work.
   Uploading one no longer fails with "The request body exceeds this server
   limit." Your server needs the latest Yappa backend for this; pictures

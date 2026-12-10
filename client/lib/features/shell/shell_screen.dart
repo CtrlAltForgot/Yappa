@@ -339,6 +339,7 @@ class _ShellScreenState extends State<ShellScreen> {
     );
 
     return Scaffold(
+      backgroundColor: NewChatColors.chrome,
       body: Column(
         children: [
           // Where Yappa draws the window's title bar, that bar already
@@ -1038,10 +1039,7 @@ class _HomeAndServerRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: NewChatColors.panel,
-        border: Border(right: BorderSide(color: NewChatColors.outline)),
-      ),
+      decoration: BoxDecoration(color: NewChatColors.chrome),
       child: Column(
         children: [
           const SizedBox(height: 18),
@@ -1109,13 +1107,6 @@ class _RailIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final backgroundColor = selected
-        ? NewChatColors.accent
-        : NewChatColors.surface;
-    final borderColor = selected
-        ? NewChatColors.accentGlow
-        : NewChatColors.outline;
-
     Widget content;
     if (child != null) {
       content = child!;
@@ -1161,19 +1152,23 @@ class _RailIconButton extends StatelessWidget {
         mouseCursor: SystemMouseCursors.click,
         borderRadius: BorderRadius.circular(cornerRadius),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: YappaMotion.enter,
+          curve: YappaMotion.curve,
           width: 56,
           height: 56,
+          // No outline: the selected server is the accent fading into
+          // black with a soft glow under it, the others a faint lift.
           decoration: BoxDecoration(
-            color: backgroundColor,
+            color: selected ? null : NewChatColors.hover,
+            gradient: selected ? yappaAccentGradient() : null,
             borderRadius: BorderRadius.circular(cornerRadius),
-            border: Border.all(color: borderColor),
             boxShadow: selected
-                ? const [
+                ? [
                     BoxShadow(
-                      color: Color(0x402B050B),
-                      blurRadius: 16,
-                      offset: Offset(0, 6),
+                      color: NewChatColors.accent.withValues(alpha: 0.45),
+                      blurRadius: 28,
+                      spreadRadius: -8,
+                      offset: const Offset(0, 12),
                     ),
                   ]
                 : null,
@@ -1214,9 +1209,8 @@ class _TopFrameBar extends StatelessWidget {
           width: 42,
           height: 42,
           decoration: BoxDecoration(
-            color: NewChatColors.surface,
+            color: NewChatColors.hover,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: NewChatColors.outline),
           ),
           child: Icon(icon, size: 20, color: NewChatColors.textMuted),
         ),
@@ -1229,10 +1223,7 @@ class _TopFrameBar extends StatelessWidget {
     return Container(
       height: 68,
       padding: const EdgeInsets.symmetric(horizontal: 18),
-      decoration: BoxDecoration(
-        color: NewChatColors.panel,
-        border: Border(bottom: BorderSide(color: NewChatColors.outline)),
-      ),
+      decoration: BoxDecoration(color: NewChatColors.chrome),
       child: Row(
         children: [
           SizedBox(
@@ -1251,7 +1242,7 @@ class _TopFrameBar extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: NewChatColors.surface,
+                color: NewChatColors.hover,
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Row(
@@ -1548,7 +1539,7 @@ class _MainAreaSlot extends StatelessWidget {
   Widget build(BuildContext context) {
     final Widget content = switch (appState.selectedAppId) {
       ServerAppIds.calendar => ColoredBox(
-        color: NewChatColors.panel,
+        color: NewChatColors.chrome,
         child: ServerCalendarView(
           key: ValueKey('calendar:${appState.selectedServerId}'),
           appState: appState,
@@ -1557,21 +1548,21 @@ class _MainAreaSlot extends StatelessWidget {
         ),
       ),
       ServerAppIds.files => ColoredBox(
-        color: NewChatColors.panel,
+        color: NewChatColors.chrome,
         child: ServerFilesView(
           key: ValueKey('files:${appState.selectedServerId}'),
           appState: appState,
         ),
       ),
       ServerAppIds.dj => ColoredBox(
-        color: NewChatColors.panel,
+        color: NewChatColors.chrome,
         child: ServerDjView(
           key: ValueKey('dj:${appState.selectedServerId}'),
           appState: appState,
         ),
       ),
       ServerAppIds.voices => ColoredBox(
-        color: NewChatColors.panel,
+        color: NewChatColors.chrome,
         child: ServerVoicesView(
           key: ValueKey('voices:${appState.selectedServerId}'),
           tts: appState.tts,
