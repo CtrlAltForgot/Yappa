@@ -259,6 +259,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
   /// current room key can be installed for them again.
   void Function(String participantId)? onRemoteDecryptionFailure;
   final Map<String, double> _peerVolumes = <String, double>{};
+  final Set<String> _silencedPeers = <String>{};
   Future<void>? _teardownFuture;
   Future<bool>? _screenShareStartFuture;
 
@@ -894,7 +895,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
             // Windows loopback capture is still unstable and can tear down the
             // entire display-capture request. Establish proven screen video
             // first; system audio remains enabled on the validated Linux path.
-            captureScreenAudio: !Platform.isWindows,
+            captureScreenAudio:
+                YappaVideoPreferences.screenShareAudioSupported &&
+                YappaVideoPreferences.screenShareAudio,
           ),
         );
       } else if (_useManualNativePortalScreenShareTrack) {
@@ -904,7 +907,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
             sourceId: 'yappa-portal',
             maxFrameRate: quality.framesPerSecond.toDouble(),
             params: captureParameters,
-            captureScreenAudio: true,
+            captureScreenAudio: YappaVideoPreferences.screenShareAudio,
           ),
         );
       } else {
@@ -913,7 +916,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           livekit.ScreenShareCaptureOptions(
             maxFrameRate: quality.framesPerSecond.toDouble(),
             params: captureParameters,
-            captureScreenAudio: true,
+            captureScreenAudio: YappaVideoPreferences.screenShareAudio,
           ),
         );
       }
@@ -1220,6 +1223,19 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     _applyOutputMuteBestEffort();
   }
 
+  /// People whose audio is never played here, whatever their volume: members
+  /// a voice moderator has server muted.
+  Future<void> setSilencedPeers(Set<String> peerIds) async {
+    if (_silencedPeers.length == peerIds.length &&
+        _silencedPeers.containsAll(peerIds)) {
+      return;
+    }
+    _silencedPeers
+      ..clear()
+      ..addAll(peerIds);
+    _applyOutputMuteBestEffort();
+  }
+
   Future<void> replacePeerVolumes(Map<String, double> volumes) async {
     _peerVolumes
       ..clear()
@@ -1444,7 +1460,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
 
     for (final participant in room.remoteParticipants.values) {
       final peerId = _participantUserId(participant);
-      final gain = _outputMuted ? 0.0 : peerVolumeFor(peerId);
+      final gain = _outputMuted || _silencedPeers.contains(peerId)
+          ? 0.0
+          : peerVolumeFor(peerId);
 
       try {
         (participant as dynamic).setVolume(gain);

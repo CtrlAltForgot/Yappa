@@ -9,6 +9,16 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- App Settings > Voice & audio has been redesigned so it is easier to read.
+  Devices and microphone volume are together at the top, the three ways to
+  send your voice are plain choices, and the mic test bar turns green when
+  you are loud enough to be heard. Switch automatic sensitivity off and you
+  drag a handle right on that bar. Every switch now says what it does.
+- Screen sharing now asks what you want each time you go live: which screen
+  or window (Windows), the stream quality, and whether to share computer
+  sound (Linux). Your last choices are remembered, and App Settings >
+  Screen share holds the same choices on every platform. Sharing computer
+  sound is not available on Windows yet.
 - New: text to speech in voice channels. Join a voice channel, type in its
   chat, and your message is read out loud to everyone in the call, which is
   handy if you have no mic. The speaker button beside the message box lets
@@ -47,6 +57,15 @@ independent review justify that claim.
   with one command on the server, so nobody has to record them again. They
   show up as shared voices for everyone to pick in the Voices tab.
 
+- Volume for one person is now a slider. Right-click someone in a call and
+  drag to set how loud they are for you, anywhere from 0 to 150%. The small
+  arrow beside the number puts them back to 100%. Only you hear the change.
+- Admins and the server owner can now right-click someone in a call to
+  Server mute them, Server deafen them, or Disconnect them from the call.
+  A server-muted person cannot unmute until an admin lifts it, and they go
+  back to how they had things set when it is lifted. Someone who is
+  disconnected can join again. This works on people with a lower role than
+  yours, and your server needs the latest Yappa backend for it.
 - Admins: server owners can now make a friend an admin. Open Server Admin >
   Roles and switch them from Member to Admin; it applies right away. Admins
   can open Server Admin, add and arrange channels, kick and ban members, use

@@ -386,6 +386,20 @@ invalid selections, per-member and time-bounded clearing, other channels
 being untouched, and that a kicked session is rejected until it signs in
 again. Moderation actions are not yet written to an audit log.
 
+Voice moderation, 2026-12-10: disconnecting a member from a call, server mute
+and server deafen need the `moderateVoice` permission (owner and admins) and a
+strictly higher role than the target, checked from the database role on every
+request, under the account mutation rate limit. The server is authoritative
+for the flags and for the mute state it reports, and a disconnect re-keys the
+call so the removed device no longer receives media keys until it rejoins
+(rejoining is allowed; ban is the control that keeps someone out). Muting and
+deafening are carried out by clients: the target's app closes its microphone
+or output, and other apps play a server-muted member at zero volume. The
+backend does not revoke publish or subscribe rights in LiveKit, so a modified
+client can ignore a server deafen and can keep publishing audio, which
+unmodified clients will not play. The flags are in memory and end at a backend
+restart. Covered by `server/test/voice_moderation_integration.js`.
+
 Account creation is open by default: any client that reaches the server and
 presents a valid YUID proof can create a member account, and a public server's
 address appears in certificate-transparency records. As of 2026-12-08 the

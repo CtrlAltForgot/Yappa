@@ -17,6 +17,17 @@ enum YappaScreenShareQuality {
 }
 
 extension YappaScreenShareQualityDetails on YappaScreenShareQuality {
+  /// The resolution alone, such as "1080p".
+  String get resolutionLabel => '${height}p';
+
+  /// One word for what this choice is good at.
+  String get nickname => switch (this) {
+    YappaScreenShareQuality.efficient720p30 => 'Light',
+    YappaScreenShareQuality.balanced1080p30 => 'Sharp',
+    YappaScreenShareQuality.smooth1080p60 => 'Smooth',
+    YappaScreenShareQuality.high1440p60 => 'Best',
+  };
+
   String get label => switch (this) {
     YappaScreenShareQuality.efficient720p30 => '720p · 30 FPS',
     YappaScreenShareQuality.balanced1080p30 => '1080p · 30 FPS',
@@ -67,11 +78,20 @@ extension YappaScreenShareQualityDetails on YappaScreenShareQuality {
 class YappaVideoPreferences {
   static const _linuxScreenShareBackendKey = 'yappa_linux_screen_share_backend';
   static const _screenShareQualityKey = 'yappa_screen_share_quality';
+  static const _screenShareAudioKey = 'yappa_screen_share_audio';
 
   static YappaLinuxScreenShareBackend linuxScreenShareBackend =
       YappaLinuxScreenShareBackend.nativePortal;
   static YappaScreenShareQuality screenShareQuality =
       YappaScreenShareQuality.smooth1080p60;
+
+  /// Whether a screen share also sends the computer's sound. Only has an
+  /// effect where [screenShareAudioSupported] is true.
+  static bool screenShareAudio = true;
+
+  /// Windows system-audio capture is switched off until it is stable (see
+  /// docs/platform/SCREEN_SHARING.md).
+  static bool get screenShareAudioSupported => !Platform.isWindows;
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -86,6 +106,13 @@ class YappaVideoPreferences {
       (value) => value.name == savedQuality,
       orElse: () => YappaScreenShareQuality.smooth1080p60,
     );
+    screenShareAudio = prefs.getBool(_screenShareAudioKey) ?? true;
+  }
+
+  static Future<void> setScreenShareAudio(bool value) async {
+    screenShareAudio = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_screenShareAudioKey, value);
   }
 
   static Future<void> setLinuxScreenShareBackend(
