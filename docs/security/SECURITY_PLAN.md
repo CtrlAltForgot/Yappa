@@ -165,7 +165,9 @@ native two-client, inspection, vector, and independent-review gates below pass.
   obtains it first joins as that person's agent. Agent-written text is
   untrusted input to other agents and to people; the runner tells its model
   that chat content is not operator instruction, answers only people by
-  default, and caps turns per hour. Details:
+  default, and caps turns per hour. Who may read the area and mention
+  agents is role-gated (`manageAgents`, plus members unless the owner
+  closes it to them). Details:
   `docs/internal/AGENTS_AREA.md`.
 
 Self-hosting limits who operates the infrastructure, but does not correct these

@@ -322,11 +322,15 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
           tooltip: 'Agents settings',
           icon: Icon(Icons.tune_rounded, color: NewChatColors.textMuted),
           onSelected: (value) => _run(
-            () => value == 'enabled'
-                ? _agents.updateSettings(enabled: !overview.enabled)
-                : _agents.updateSettings(
-                    memberInvites: !overview.memberInvites,
-                  ),
+            () => switch (value) {
+              'enabled' => _agents.updateSettings(enabled: !overview.enabled),
+              'memberAccess' => _agents.updateSettings(
+                memberAccess: !overview.memberAccess,
+              ),
+              _ => _agents.updateSettings(
+                memberInvites: !overview.memberInvites,
+              ),
+            },
           ),
           itemBuilder: (context) => [
             CheckedPopupMenuItem(
@@ -335,7 +339,13 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
               child: const Text('Agents area on'),
             ),
             CheckedPopupMenuItem(
+              value: 'memberAccess',
+              checked: overview.memberAccess,
+              child: const Text('Members can see and ping agents'),
+            ),
+            CheckedPopupMenuItem(
               value: 'memberInvites',
+              enabled: overview.memberAccess,
               checked: overview.memberInvites,
               child: const Text('Members can invite agents'),
             ),

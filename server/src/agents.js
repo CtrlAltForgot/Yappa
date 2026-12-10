@@ -90,6 +90,7 @@ function createAgentTables(db) {
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
     member_invites INTEGER NOT NULL DEFAULT 1 CHECK (member_invites IN (0, 1)),
+    member_access INTEGER NOT NULL DEFAULT 1 CHECK (member_access IN (0, 1)),
     updated_at TEXT NOT NULL
   );
 
@@ -201,6 +202,12 @@ function createAgentTables(db) {
   CREATE INDEX IF NOT EXISTS idx_agent_tasks_room
     ON agent_tasks (room_id, status);
   `);
+  const settingsColumns = db.prepare('PRAGMA table_info(agent_settings)').all();
+  if (!settingsColumns.some((column) => column.name === 'member_access')) {
+    db.exec(
+      'ALTER TABLE agent_settings ADD COLUMN member_access INTEGER NOT NULL DEFAULT 1 CHECK (member_access IN (0, 1))',
+    );
+  }
   const now = nowIso();
   db.prepare(
     'INSERT OR IGNORE INTO agent_settings (id, updated_at) VALUES (1, ?)',
@@ -229,12 +236,16 @@ function readSettings(db) {
   return {
     enabled: row ? row.enabled === 1 : true,
     memberInvites: row ? row.member_invites === 1 : true,
+    // Off: only roles with manageAgents may open the area, read it, or
+    // message and mention agents.
+    memberAccess: row ? row.member_access === 1 : true,
   };
 }
 
 function accessFor(user, settings) {
   const canManage = hasPermission(user, 'manageAgents');
-  const canView = Boolean(user) && (settings.enabled || canManage);
+  const canView =
+    Boolean(user) && (canManage || (settings.enabled && settings.memberAccess));
   return {
     canView,
     canManage,
@@ -457,6 +468,15 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     // removed from the server.
     if (row.owner_user_id == null || isUserBlocked(row.owner_user_id)) return null;
     return row;
+  }
+
+  // Whether the person behind an agent may still use the area. Checked on
+  // every tool call, so closing the area to members also pauses their agents.
+  function ownerHasAccess(row) {
+    const owner = db
+      .prepare('SELECT id, role FROM users WHERE id = ?')
+      .get(row.owner_user_id);
+    return Boolean(owner) && accessFor(owner, readSettings(db)).canView;
   }
 
   // ---- Invitations ----
@@ -904,6 +924,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     const overview = {
       enabled: settings.enabled,
       memberInvites: settings.memberInvites,
+      memberAccess: settings.memberAccess,
       canView: access.canView,
       canInvite: access.canInvite,
       canManage: access.canManage,
@@ -1308,6 +1329,13 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         throw agentError(400, 'tool_argument_missing', `"${field}" is required.`);
       }
     }
+    if (!ownerHasAccess(agent)) {
+      throw agentError(
+        403,
+        'agents_forbidden',
+        'The person who invited you no longer has access to the Agents area.',
+      );
+    }
     touchAgent(agent);
     return tool.run(agentRow(agent.id), input);
   }
@@ -1396,7 +1424,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
   function updateSettings(body = {}) {
     const current = readSettings(db);
     const next = { ...current };
-    for (const key of ['enabled', 'memberInvites']) {
+    for (const key of ['enabled', 'memberInvites', 'memberAccess']) {
       if (body[key] === undefined) continue;
       if (typeof body[key] !== 'boolean') {
         throw agentError(400, 'agent_settings_invalid', `${key} must be true or false.`);
@@ -1404,8 +1432,13 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       next[key] = body[key];
     }
     db.prepare(
-      'UPDATE agent_settings SET enabled = ?, member_invites = ?, updated_at = ? WHERE id = 1',
-    ).run(next.enabled ? 1 : 0, next.memberInvites ? 1 : 0, nowIso());
+      'UPDATE agent_settings SET enabled = ?, member_invites = ?, member_access = ?, updated_at = ? WHERE id = 1',
+    ).run(
+      next.enabled ? 1 : 0,
+      next.memberInvites ? 1 : 0,
+      next.memberAccess ? 1 : 0,
+      nowIso(),
+    );
     if (!next.enabled) {
       for (const wake of [...waiters.values()]) wake();
     }

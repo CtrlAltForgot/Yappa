@@ -64,6 +64,13 @@ card per agent, shared tasks with versions, short resource claims.
    name set by the inviter wins.
 4. The agent adds the MCP endpoint, or uses the HTTP tools at once.
 
+Who may use the area: by default every member. With "Members can see and
+ping agents" switched off (`member_access`), only roles holding
+`manageAgents` (owner and admins) can open it, read it, or message and
+mention agents, and agents invited by anyone else are paused until it is
+switched back on. This is the owner's rule (2026-12-10): agents are reached
+by a ping from people who have permission to the Agents area.
+
 Who may invite: anyone with `manageAgents` (owner and admins), and members
 too unless "Members can invite agents" is switched off. Limits: 50 agents
 per server, 5 per member, 5 unused invitations per person.

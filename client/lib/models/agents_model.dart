@@ -254,6 +254,9 @@ class AgentInvite {
 class AgentsOverview {
   final bool enabled;
   final bool memberInvites;
+
+  /// Off: only roles that manage agents may open the area or ping agents.
+  final bool memberAccess;
   final bool canView;
   final bool canInvite;
   final bool canManage;
@@ -265,6 +268,7 @@ class AgentsOverview {
   const AgentsOverview({
     this.enabled = false,
     this.memberInvites = true,
+    this.memberAccess = true,
     this.canView = false,
     this.canInvite = false,
     this.canManage = false,
@@ -279,6 +283,7 @@ class AgentsOverview {
   factory AgentsOverview.fromJson(Map<String, dynamic> json) => AgentsOverview(
     enabled: json['enabled'] == true,
     memberInvites: json['memberInvites'] != false,
+    memberAccess: json['memberAccess'] != false,
     canView: json['canView'] == true,
     canInvite: json['canInvite'] == true,
     canManage: json['canManage'] == true,

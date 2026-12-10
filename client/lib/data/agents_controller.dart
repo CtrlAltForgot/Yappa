@@ -301,11 +301,19 @@ class AgentsController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> updateSettings({bool? enabled, bool? memberInvites}) async {
+  Future<void> updateSettings({
+    bool? enabled,
+    bool? memberInvites,
+    bool? memberAccess,
+  }) async {
     await _request(
       'PATCH',
       '/api/agents/settings',
-      body: {'enabled': ?enabled, 'memberInvites': ?memberInvites},
+      body: {
+        'enabled': ?enabled,
+        'memberInvites': ?memberInvites,
+        'memberAccess': ?memberAccess,
+      },
     );
     await refresh();
   }

@@ -55,8 +55,10 @@ function checkMigration() {
         .value,
       1,
     );
-    const settings = db.prepare('SELECT enabled, member_invites FROM agent_settings').get();
-    assert.deepEqual(settings, { enabled: 1, member_invites: 1 });
+    const settings = db
+      .prepare('SELECT enabled, member_invites, member_access FROM agent_settings')
+      .get();
+    assert.deepEqual(settings, { enabled: 1, member_invites: 1, member_access: 1 });
   } finally {
     db.close();
   }
@@ -580,6 +582,38 @@ async function run() {
     assert.equal(limited.json.agents.memberInvites, false);
     assert.equal((await call(member.token, 'POST', '/api/agents/invites', {})).status, 403);
     await call(owner.token, 'PATCH', '/api/agents/settings', { memberInvites: true });
+
+    // Closing the area to members: only roles with manageAgents may read it
+    // or ping agents, and a member's own agent is paused with them.
+    const closed = await call(owner.token, 'PATCH', '/api/agents/settings', {
+      memberAccess: false,
+    });
+    assert.equal(closed.json.agents.memberAccess, false);
+    assert.equal(closed.json.agents.canView, true);
+    const shut = (await call(member.token, 'GET', '/api/agents')).json.agents;
+    assert.equal(shut.canView, false);
+    assert.deepEqual(shut.agents, []);
+    assert.equal(
+      (
+        await call(member.token, 'POST', `/api/agents/rooms/${digFrenzy.id}/messages`, {
+          content: '@Opus hello',
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await call(member.token, 'GET', `/api/agents/rooms/${dmRoom.id}/messages`)).status,
+      403,
+    );
+    assert.equal((await call(member.token, 'POST', '/api/agents/invites', {})).status, 403);
+    assert.equal(
+      (await call(codex, 'POST', '/api/agent/tools/workspace_snapshot', {})).status,
+      403,
+    );
+    assert.equal((await tool(claude, 'workspace_snapshot')).identity.name, 'Opus');
+    assert.deepEqual((await tool(claude, 'read_mentions')).mentions, []);
+    await call(owner.token, 'PATCH', '/api/agents/settings', { memberAccess: true });
+    assert.equal((await call(member.token, 'GET', '/api/agents')).json.agents.canView, true);
 
     // Cancelling an invitation.
     const cancelled = await invite(member);
