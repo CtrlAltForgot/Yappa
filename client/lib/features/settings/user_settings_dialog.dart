@@ -404,6 +404,7 @@ class _YappaUserSettingsState extends State<YappaUserSettings> {
     final me = _me;
     final nameFont = YappaFonts.byId(me?.nameFont)?.id;
     final messageFont = YappaFonts.byId(me?.messageFont)?.id;
+    final fonts = YappaFonts.forProfiles;
 
     Widget grid({
       required String keyPrefix,
@@ -426,7 +427,7 @@ class _YappaUserSettingsState extends State<YappaUserSettings> {
             selected: selected == null,
             onTap: _busy ? () {} : () => onPick(null),
           ),
-          for (final font in YappaFonts.all)
+          for (final font in fonts)
             YappaFontTile(
               key: ValueKey('$keyPrefix-${font.id}'),
               label: font.label,

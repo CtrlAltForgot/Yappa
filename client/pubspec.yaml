@@ -98,3 +98,19 @@ flutter:
     - family: YappaPressStart
       fonts:
         - asset: assets/fonts/PressStart2P-Regular.ttf
+    - family: YappaUnifraktur
+      fonts:
+        - asset: assets/fonts/UnifrakturMaguntia-Regular.ttf
+    - family: YappaPirataOne
+      fonts:
+        - asset: assets/fonts/PirataOne-Regular.ttf
+    - family: YappaGrenzeGotisch
+      fonts:
+        - asset: assets/fonts/GrenzeGotisch-Regular.ttf
+        - asset: assets/fonts/GrenzeGotisch-Bold.ttf
+          weight: 700
+    - family: YappaCinzel
+      fonts:
+        - asset: assets/fonts/Cinzel-Regular.ttf
+        - asset: assets/fonts/Cinzel-Bold.ttf
+          weight: 700

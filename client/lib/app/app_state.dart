@@ -2947,6 +2947,8 @@ class AppState extends ChangeNotifier {
     String? accentColor,
     String? iconUrl,
     String? bannerUrl,
+    String? brandFont,
+    bool setBrandFont = false,
   }) async {
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
@@ -2969,6 +2971,11 @@ class AppState extends ChangeNotifier {
 
       if (accentColor != null) {
         branding['accentColor'] = accentColor;
+      }
+
+      // Only sent when asked, so saving other branding never clears it.
+      if (setBrandFont) {
+        branding['font'] = brandFont;
       }
 
       final updatedServer = await _api.updateServerProfile(
@@ -5599,6 +5606,7 @@ class AppState extends ChangeNotifier {
             : server.accentColor,
         iconUrl: server.iconUrl ?? existing.iconUrl,
         bannerUrl: server.bannerUrl ?? existing.bannerUrl,
+        brandFont: server.brandFont ?? existing.brandFont,
         identityPublicKey: server.identityPublicKey.trim().isEmpty
             ? existing.identityPublicKey
             : server.identityPublicKey,

@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Server name fonts: Server Admin > Branding has a "Name font" choice, and
+  every member sees the server's name in that font (channel list header,
+  title bar, server list). Any bundled font can be used, plus four new
+  bundled display faces for server names only: UnifrakturMaguntia, Pirata
+  One, Grenze Gotisch and Cinzel (SIL OFL). Stored as `branding.font`;
+  needs the matching backend update, no database schema change.
 - One top bar on the main screen (Linux and Windows): the logo, your
   profile, Settings and Admin Panel moved into the title bar next to the
   server name and window buttons, replacing the separate bar underneath and

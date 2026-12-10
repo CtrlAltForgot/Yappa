@@ -13,6 +13,11 @@ class ChatServer {
   final String? iconUrl;
   final String? bannerUrl;
 
+  /// Id of the bundled font (see `YappaFonts`) this server shows its name
+  /// in. Empty when the server chose none; null when not known, for example
+  /// on a server record that carried no branding.
+  final String? brandFont;
+
   /// Shortest display name this server accepts. Servers older than schema 14
   /// do not send it and keep the fixed 2 character rule.
   final int displayNameMinLength;
@@ -32,6 +37,7 @@ class ChatServer {
     this.accentColor = '#8b0c14',
     this.iconUrl,
     this.bannerUrl,
+    this.brandFont,
     this.displayNameMinLength = 2,
     this.displayNameMaxLength = 32,
   });
@@ -71,6 +77,7 @@ class ChatServer {
     String? accentColor,
     String? iconUrl,
     String? bannerUrl,
+    String? brandFont,
     int? displayNameMinLength,
     int? displayNameMaxLength,
   }) {
@@ -88,6 +95,7 @@ class ChatServer {
       accentColor: accentColor ?? this.accentColor,
       iconUrl: iconUrl ?? this.iconUrl,
       bannerUrl: bannerUrl ?? this.bannerUrl,
+      brandFont: brandFont ?? this.brandFont,
       displayNameMinLength: displayNameMinLength ?? this.displayNameMinLength,
       displayNameMaxLength: displayNameMaxLength ?? this.displayNameMaxLength,
     );
@@ -107,6 +115,7 @@ class ChatServer {
     'accentColor': accentColor,
     'iconUrl': iconUrl,
     'bannerUrl': bannerUrl,
+    'brandFont': brandFont,
     'displayNameMinLength': displayNameMinLength,
     'displayNameMaxLength': displayNameMaxLength,
   };
@@ -135,6 +144,15 @@ class ChatServer {
       bannerUrl = json['bannerUrl'] as String;
     }
 
+    // A server that sends branding but no font has none (or predates fonts).
+    String? brandFont;
+    if (branding is Map) {
+      final font = branding['font'];
+      brandFont = font is String ? font.trim().toLowerCase() : '';
+    } else if (json['brandFont'] is String) {
+      brandFont = json['brandFont'] as String;
+    }
+
     final description =
         (json['description'] as String?) ?? (json['tagline'] as String?) ?? '';
 
@@ -157,6 +175,7 @@ class ChatServer {
       accentColor: accentColor,
       iconUrl: iconUrl,
       bannerUrl: bannerUrl,
+      brandFont: brandFont,
       displayNameMinLength: minLength,
       displayNameMaxLength: maxLength,
     );

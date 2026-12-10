@@ -155,6 +155,9 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
                             title: appState.hasActiveSession
                                 ? _windowTitle(appState)
                                 : 'Yappa',
+                            titleFont: appState.hasActiveSession
+                                ? appState.selectedServer.brandFont
+                                : null,
                             // Under a dialog the bar darkens with the rest
                             // of the window, so no bright strip is left.
                             color: _routes.dimmed.value ? Colors.black54 : null,
