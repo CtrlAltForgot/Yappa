@@ -56,6 +56,21 @@ class YappaNoiseSuppressionController {
     return status.value;
   }
 
+  static bool _gateSupported = _supported;
+
+  /// Whether the plugin can send the microphone as silence without muting
+  /// the track. False on platforms without Yappa's capture stage.
+  static bool get gateSupported => _gateSupported;
+
+  /// Opens or closes the microphone gate. Returns false, from then on also
+  /// from [gateSupported], when the plugin turns out not to have one.
+  static Future<bool> setGateOpen(bool open) async {
+    if (!_gateSupported) return false;
+    final applied = await YappaNoiseSuppression.setGateOpen(open);
+    if (!applied) _gateSupported = false;
+    return applied;
+  }
+
   /// Reads the counters again without changing anything.
   static Future<YappaNoiseSuppressionStatus> refresh() async {
     if (!_supported) return status.value;

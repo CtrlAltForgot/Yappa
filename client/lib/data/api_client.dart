@@ -640,6 +640,11 @@ class VoiceConnectionCredentials {
 
 class ApiClient {
   final Map<String, _LanDialTarget> _lanRoutes = {};
+
+  /// One kept-open connection pool per server origin. Opening a fresh TLS
+  /// connection for every request cost several network round trips each, and
+  /// an encrypted message needs a handful of requests in a row.
+  final Map<String, http.Client> _sharedClients = {};
   final http.Client Function(Uri uri)? _clientFactory;
 
   static const Object _avatarUnspecified = Object();
@@ -752,12 +757,21 @@ class ApiClient {
         code: 'invalid_lan_route',
       );
     }
-    _lanRoutes[publicUri.origin] = _LanDialTarget(lanHost, lanTlsPort);
+    final target = _LanDialTarget(lanHost, lanTlsPort);
+    final previous = _lanRoutes[publicUri.origin];
+    _lanRoutes[publicUri.origin] = target;
+    if (previous == null ||
+        previous.host != target.host ||
+        previous.port != target.port) {
+      _dropSharedClient(publicUri.origin);
+    }
   }
 
   void clearLanRoute(String publicBaseUrl) {
     final publicUri = Uri.parse(normalizeBaseUrl(publicBaseUrl));
-    _lanRoutes.remove(publicUri.origin);
+    if (_lanRoutes.remove(publicUri.origin) != null) {
+      _dropSharedClient(publicUri.origin);
+    }
   }
 
   bool hasLanRoute(String publicBaseUrl) {
@@ -3587,13 +3601,41 @@ class ApiClient {
     return decoded;
   }
 
+  /// Callers still `close()` what this returns; for a shared pool that is a
+  /// no-op, so the connection stays open for the next request.
   http.Client _clientFor(Uri uri) {
     final clientFactory = _clientFactory;
     if (clientFactory != null) return clientFactory(uri);
-    final target = _lanRoutes[uri.origin];
-    if (target == null) return http.Client();
+    final shared = _sharedClients.putIfAbsent(
+      uri.origin,
+      () => _newClientFor(uri),
+    );
+    return _KeptOpenClient(shared);
+  }
 
+  void _dropSharedClient(String origin) {
+    _sharedClients.remove(origin)?.close();
+  }
+
+  /// Closes every kept-open connection. Requests made afterwards reconnect.
+  void closeIdleConnections() {
+    for (final client in _sharedClients.values) {
+      client.close();
+    }
+    _sharedClients.clear();
+  }
+
+  http.Client _newClientFor(Uri uri) {
     final ioClient = HttpClient();
+    // Stay under the idle limits of the server in front: reverse proxies keep
+    // idle connections for a minute or more, a bare Node server only 5 s.
+    // Reusing a connection the server has just closed fails the request.
+    ioClient.idleTimeout = uri.scheme == 'https'
+        ? const Duration(seconds: 45)
+        : const Duration(seconds: 3);
+    final target = _lanRoutes[uri.origin];
+    if (target == null) return IOClient(ioClient);
+
     ioClient.findProxy = (_) => 'DIRECT';
     ioClient.connectionTimeout = const Duration(seconds: 6);
     ioClient.connectionFactory = (requestUri, proxyHost, proxyPort) async {
@@ -3611,4 +3653,17 @@ class ApiClient {
     };
     return IOClient(ioClient);
   }
+}
+
+class _KeptOpenClient extends http.BaseClient {
+  final http.Client _inner;
+
+  _KeptOpenClient(this._inner);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _inner.send(request);
+
+  @override
+  void close() {}
 }

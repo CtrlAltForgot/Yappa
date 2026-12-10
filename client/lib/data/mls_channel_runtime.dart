@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'api_client.dart';
 import 'media_device_identity_service.dart';
 import 'mls_add_coordinator.dart';
+import 'mls_delivery_models.dart';
 import 'mls_attachment_coordinator.dart';
 import 'mls_event_store.dart';
 import 'mls_key_package_service.dart';
@@ -228,22 +229,77 @@ class MlsChannelRuntime {
 
   List<MlsApplicationEvent> get events => eventStore.events;
 
+  /// How old a credential directory may be when it is only used to put names
+  /// on messages already authenticated at receive time.
+  static const _projectionDirectoryMaxAge = Duration(seconds: 60);
+
   Future<List<ChatMessage>> projectedMessages() => server._exclusive(() async {
     _ensureOpen();
-    final activeDirectory = await server.keyPackages.fetchVerifiedDirectory();
+    try {
+      return await _project(_projectionDirectoryMaxAge);
+    } on FormatException {
+      // A device that joined since the cached directory was read; ask again.
+      return _project(Duration.zero);
+    }
+  });
+
+  Future<List<ChatMessage>> _project(Duration maxAge) async {
+    final activeDirectory = await server.keyPackages.fetchVerifiedDirectory(
+      maxAge: maxAge,
+    );
     await server.localDevice.read(
       (native) => MlsKeyPackageService.authenticateMembers(
         native.groupMembers(membership.groupId),
         activeDirectory,
       ),
     );
+    // The same server answer holds both lists, so this never asks twice.
     final historicalDirectory = await server.keyPackages
-        .fetchVerifiedHistoricalDirectory();
+        .fetchVerifiedHistoricalDirectory(
+          maxAge: maxAge > Duration.zero ? maxAge : const Duration(seconds: 5),
+        );
     return MlsMessageProjection.project(
       serverId: server.serverId,
       events: eventStore.events,
       directory: historicalDirectory,
     );
+  }
+
+  /// Sends through the same queue as receiving, so a sync never meets this
+  /// device's own message half-delivered (it cannot decrypt its own
+  /// ciphertext and would stall until the send finished).
+  Future<MlsDeliveryMessage> send({
+    required EncryptedApplicationEventKind kind,
+    required Map<String, dynamic> body,
+    String? targetEventId,
+    String? eventId,
+    String? operationId,
+    DateTime? createdAt,
+  }) => server._exclusive(() async {
+    _ensureOpen();
+    return sender.sendResumable(
+      kind: kind,
+      body: body,
+      targetEventId: targetEventId,
+      eventId: eventId,
+      operationId: operationId,
+      createdAt: createdAt,
+    );
+  });
+
+  /// Delivers this channel's sends that were staged and then cut off.
+  Future<void> resumeUnsent() => server._exclusive(() async {
+    _ensureOpen();
+    await sender.resumeUnsent();
+  });
+
+  /// Fetches and decrypts newly delivered messages without the full
+  /// membership pass. Returns false when the channel is not joined yet.
+  Future<bool> receiveNew() => server._exclusive(() async {
+    _ensureOpen();
+    if (!await _hasGroup()) return false;
+    await receive.synchronize();
+    return true;
   });
 
   Future<MlsChannelStartup> synchronize() => server._exclusive(() async {

@@ -1224,6 +1224,14 @@ are described in BACKEND_UPDATES.md.
   verified and what was not: `docs/platform/VOICE_PROCESSING.md`. Not yet
   heard in a real call; no Windows build has run with it. Client only, no
   backend change.
+- Voice lag, 2026-12-10 (owner's friend: "Skype style lag every few
+  seconds" on the owner's voice, same with any noise suppression mode).
+  Likely cause found in code, not reproduced: voice activity and push to
+  talk muted and unmuted the LiveKit track for every sentence, a signalled
+  round trip that cut off word starts. They now close a gate in the capture
+  post-processor instead and the track is muted only for a real mute
+  (`mic_send_plan.dart`, `docs/platform/VOICE_PROCESSING.md`). Not yet
+  confirmed in a call.
 
 ## Current Release Priorities
 
@@ -2869,6 +2877,29 @@ switch), and enhanced channels carry a small shield in the sidebar.
 - Not deployed to Unraid and not tested with two real clients as of
   2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
   remain outside end-to-end encryption.
+
+## Message Send Latency
+
+Added 2026-12-10 after a tester on Windows saw their own messages take 1 to 4
+seconds to appear. Client only; no backend or schema change.
+
+- A sent message is shown at once from an in-memory outgoing list in
+  `AppState` (`selectedMessages` appends it), greyed until the server confirms
+  it. Its id is the encrypted event id, so the confirmed message replaces it
+  in place. A failure shows "Not sent" with Retry (and Delete when nothing
+  left the device). Failed messages retry on reconnect, and messages whose
+  send was cut off by closing the app come back as "Not sent".
+- Sends run one at a time per server (`_inSendQueue`), encrypted ones through
+  `MlsChannelRuntime.send` / `MlsSendCoordinator.sendResumable`.
+- Real latency: kept-open connections in `ApiClient`, a receive-only pass for
+  realtime chat messages, one cached credential directory for projection,
+  remembered YUID verifications, and an append-only journal for local
+  history. Details and security notes: `docs/security/SECURITY_PLAN.md`,
+  "Message latency changes".
+- Still per message and not yet reduced: two full MLS state exports and file
+  rewrites per `MlsLocalDevice.mutate`, a `chmod` process per rewrite on
+  Linux, and an OS-vault write for the receive cursor.
+- Not measured against the deployed server or with two real clients.
 
 ## Release Principle
 

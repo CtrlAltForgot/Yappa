@@ -16,11 +16,23 @@ a complete semantic-versioning policy.
   input mode tiles, a mic test meter that doubles as the manual sensitivity
   handle, described switches, and a collapsed call connection section. No
   audio processing behavior changed.
+- Voice: fixed speech sounding laggy with the start of sentences cut off in
+  "When I talk" and push to talk. Yappa used to mute and unmute the
+  microphone through the server for every sentence; it now opens and closes
+  a gate inside the audio pipeline, which is instant. Muting yourself works
+  as before. Linux and Windows; not yet confirmed in a real call.
 - Custom voices made in the Synopti bot's Voice Studio can be brought into
   Yappa: on the server machine run
   `bash src/voice-worker/import-synopti-voices.sh` in the server folder,
   then open Server Admin > TTS. They arrive as shared voices owned by the
   server owner, and everyone can pick one in the Voices tab.
+- Messages you send appear at once, greyed until the server has them, and a
+  message that could not be sent says "Not sent" with Retry instead of
+  vanishing. Sending and receiving are also faster: connections to the
+  server are reused, a chat message no longer triggers a full membership
+  sync, and saving a message no longer rewrites the channel's whole local
+  history. A send that lost its connection no longer blocks later messages.
+  Client only.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.

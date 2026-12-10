@@ -1,4 +1,4 @@
-📝 Yappa Update — December 9, 2026 📝
+📝 Yappa Update — December 10, 2026 📝
 
 This release brings Yappa’s client and self-hosted server back into sync and
 makes major progress toward a dependable first public release.
@@ -32,6 +32,11 @@ independent review justify that claim.
   encrypted, a message that is read aloud is also sent to your server so it
   can make the audio; switch "Read my messages aloud" off if you do not
   want that. Channels with enhanced encryption are never read aloud.
+- Faster messages: what you send now shows up the moment you press Enter,
+  slightly greyed until the server has it. If it cannot be sent it says
+  "Not sent" with a Retry button, and it tries again by itself when the
+  connection comes back. Messages from other people arrive faster too, and
+  chat no longer slows down as a channel's history grows.
 - The message box is tidier: attach, text to speech and send now sit inside
   one compact box, which fits the narrow chat beside a voice channel.
 - New: custom voices. When your server owner switches them on, a Voices
@@ -63,6 +68,9 @@ independent review justify that claim.
   Server Updates), People (Members, Roles, Bans) and Apps (Calendar, DJ, TTS).
   The empty "coming later" pages are gone, and it reopens on the page you
   last used. Every setting does what it did before.
+- Your voice no longer sounds laggy to others in "When I talk" and push to
+  talk: the first part of each sentence used to get cut off while Yappa
+  switched your microphone back on. It now switches instantly.
 - Much stronger noise suppression for your microphone. In App Settings >
   Voice, noise suppression is now Off, Standard or High. High is the new
   default: it runs on your own computer and removes keyboards, fans, traffic
