@@ -66,6 +66,11 @@ class DjController extends ChangeNotifier {
   // speech) and the level each wants, as a share of this device's volume.
   final Map<String, double> _duckRequests = {};
   double _duckGain = 1;
+  // The volume the player is at right now; it follows [_volume] in a short
+  // fade so a click on the slider never jumps. [_entryGain] fades the music
+  // in when this device starts partway through a song.
+  double _volumeNow = 0.6;
+  double _entryGain = 1;
   Timer? _duckTimer;
   bool _calibrating = false;
   bool _syncing = false;
@@ -164,6 +169,7 @@ class DjController extends ChangeNotifier {
     if (_prefsLoaded) return;
     final prefs = await SharedPreferences.getInstance();
     _volume = (prefs.getDouble(_volumeKey) ?? 0.6).clamp(0.0, 1.0);
+    _volumeNow = _volume;
     _listeningEnabled = prefs.getBool(_listeningKey) ?? true;
     _prefsLoaded = true;
   }
@@ -219,6 +225,8 @@ class DjController extends ChangeNotifier {
     _duckTimer = null;
     _duckRequests.clear();
     _duckGain = 1;
+    _volumeNow = _volume;
+    _entryGain = 1;
     unawaited(_stopPlayer());
     notifyListeners();
   }
@@ -369,14 +377,14 @@ class DjController extends ChangeNotifier {
   Future<void> setVolume(double value) async {
     _volume = value.clamp(0.0, 1.0);
     notifyListeners();
-    await _player?.setVolume(_playerVolume);
+    _startFade();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_volumeKey, _volume);
   }
 
   // A squared curve feels more even than a linear one.
   double get _playerVolume {
-    final level = _volume * _duckGain;
+    final level = _volumeNow * _duckGain * _entryGain;
     return level * level;
   }
 
@@ -408,15 +416,27 @@ class DjController extends ChangeNotifier {
       if (_duckRequests[source] == safe) return;
       _duckRequests[source] = safe;
     }
+    _startFade();
+  }
+
+  /// Every volume change on the player goes through one fade.
+  void _startFade() {
     _duckTimer ??= Timer.periodic(
       const Duration(milliseconds: _duckStepMs),
       (_) => _stepDuck(),
     );
   }
 
+  /// The volume the player is at right now, on the slider's 0 to 1 scale.
+  @visibleForTesting
+  double get volumeNow => _volumeNow;
+
   static const _duckStepMs = 30;
   static const _duckDownMs = 150;
   static const _duckUpMs = 600;
+  // The whole slider in this long; a small change is proportionally quicker.
+  static const _volumeFadeMs = 300;
+  static const _entryFadeMs = 400;
 
   double get _duckTarget =>
       _duckRequests.values.fold(1.0, (lowest, level) => min(lowest, level));
@@ -428,7 +448,12 @@ class DjController extends ChangeNotifier {
     } else {
       _duckGain = min(target, _duckGain + _duckStepMs / _duckUpMs);
     }
-    if (_duckGain == target) {
+    final volumeStep = _duckStepMs / _volumeFadeMs;
+    _volumeNow = _volumeNow < _volume
+        ? min(_volume, _volumeNow + volumeStep)
+        : max(_volume, _volumeNow - volumeStep);
+    _entryGain = min(1, _entryGain + _duckStepMs / _entryFadeMs);
+    if (_duckGain == target && _volumeNow == _volume && _entryGain == 1) {
       _duckTimer?.cancel();
       _duckTimer = null;
     }
@@ -625,7 +650,16 @@ class DjController extends ChangeNotifier {
       final moved = _loadedStartedAt != current.startedAt;
       if (!_playing || moved) {
         await _seekTo(player, current, step);
-        if (!_playing) await player.resume().timeout(step);
+        if (!_playing) {
+          // Joining partway through a song fades in; a song starting at
+          // its beginning does not, so its first notes are not softened.
+          if (expected > 1000) {
+            _entryGain = 0;
+            await player.setVolume(0).timeout(step);
+            _startFade();
+          }
+          await player.resume().timeout(step);
+        }
         _playing = true;
         _loadedStartedAt = current.startedAt;
         _lastSeekAt = DateTime.now().millisecondsSinceEpoch;

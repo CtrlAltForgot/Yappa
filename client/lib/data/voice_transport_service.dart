@@ -117,6 +117,25 @@ bool mediaPublicationAllowed({
   required bool e2eeFailed,
 }) => localE2eeReady && !e2eeFailed;
 
+/// Eases one person's playback gain toward where it should be.
+class PeerGainFade {
+  static const stepMs = 30;
+
+  /// A change of 1.0 (silent to normal) takes this long.
+  static const fullMs = 300;
+
+  /// The next gain on the way from [now] to [target]. With no [now] (first
+  /// time heard) it is the target. Without [step] the gain holds still.
+  static double step(double? now, double target, {required bool step}) {
+    if (now == null) return target;
+    if (!step || now == target) return now;
+    const delta = stepMs / fullMs;
+    return now < target
+        ? (now + delta > target ? target : now + delta)
+        : (now - delta < target ? target : now - delta);
+  }
+}
+
 class VoiceTransportPeerState {
   final String peerId;
   final bool hasRemoteAudio;
@@ -1454,15 +1473,30 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     );
   }
 
-  void _applyOutputMuteBestEffort() {
-    final room = _room;
-    if (room == null) return;
+  final Map<String, double> _peerGainNow = <String, double>{};
+  Timer? _peerGainTimer;
 
+  void _applyOutputMuteBestEffort({bool step = false}) {
+    final room = _room;
+    if (room == null) {
+      _peerGainTimer?.cancel();
+      _peerGainTimer = null;
+      return;
+    }
+
+    var fading = false;
+    final present = <String>{};
     for (final participant in room.remoteParticipants.values) {
       final peerId = _participantUserId(participant);
-      final gain = _outputMuted || _silencedPeers.contains(peerId)
+      present.add(peerId);
+      final target = _outputMuted || _silencedPeers.contains(peerId)
           ? 0.0
           : peerVolumeFor(peerId);
+      // Volume changes, mute and deafen fade over a moment instead of
+      // jumping. Someone heard for the first time starts at their volume.
+      final gain = PeerGainFade.step(_peerGainNow[peerId], target, step: step);
+      _peerGainNow[peerId] = gain;
+      if (gain != target) fading = true;
 
       try {
         (participant as dynamic).setVolume(gain);
@@ -1475,6 +1509,16 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           (track as dynamic).setVolume(gain);
         } catch (_) {}
       }
+    }
+    _peerGainNow.removeWhere((peerId, _) => !present.contains(peerId));
+    if (fading) {
+      _peerGainTimer ??= Timer.periodic(
+        const Duration(milliseconds: PeerGainFade.stepMs),
+        (_) => _applyOutputMuteBestEffort(step: true),
+      );
+    } else {
+      _peerGainTimer?.cancel();
+      _peerGainTimer = null;
     }
   }
 
@@ -1545,6 +1589,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       _undecryptableParticipantIds.clear();
       _pendingLocalE2eeReady = null;
       _singSendDelays.clear();
+      _peerGainNow.clear();
+      _peerGainTimer?.cancel();
+      _peerGainTimer = null;
       _singReceiveStats.clear();
 
       _roomEventsListener?.dispose();
@@ -1585,6 +1632,7 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
 
   @override
   void dispose() {
+    _peerGainTimer?.cancel();
     unawaited(leaveVoiceChannel());
     super.dispose();
   }

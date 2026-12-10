@@ -129,6 +129,10 @@ independent review justify that claim.
   wordmark. It
   replaces the squished "YAPPA" wordmark in the taskbar and app launcher.
 
+- Smoother volume: changing the DJ volume or someone's volume in a call,
+  or deafening, now fades over a fraction of a second instead of jumping,
+  and music you join partway through fades in.
+
 - Talk over music: when someone in your voice channel speaks, the DJ music
   on your device dips so you can hear them, and comes back when they stop.
   Only you hear the change, and people listening outside the channel are

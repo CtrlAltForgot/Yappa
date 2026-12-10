@@ -118,6 +118,20 @@ unaffected.
 - Not checked with real audio. Volume steps go through
   `audioplayers.setVolume`; listen for zipper noise during fades.
 
+## Volume fades
+
+2026-12-10, owner's request: no volume change may jump. `DjController`
+applies `(volumeNow * duckGain * entryGain)^2` and steps all three in one
+30 ms timer: `volumeNow` follows the slider (full range in 300 ms, the
+slider itself shows the new value at once), `duckGain` as above, and
+`entryGain` runs 0 to 1 over 400 ms when playback starts more than a second
+into a song. A song starting at its beginning does not fade in. In calls,
+`VoiceTransportService` eases each person's playback gain the same way
+(`PeerGainFade`, 300 ms for a change of 1.0), which covers the per-person
+volume slider, deafen and server mute; someone heard for the first time
+starts at their volume. Not faded: the DJ stopping or changing song, and
+text to speech volume.
+
 ## Matching tiers
 
 `matchCandidates` returns every acceptable upload, best first, and the room
