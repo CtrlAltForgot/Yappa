@@ -57,6 +57,7 @@ function checkFreshDatabase() {
       { app_id: 'dj', category_id: null },
       { app_id: 'voices', category_id: null },
       { app_id: 'agents', category_id: null },
+      { app_id: 'watch', category_id: null },
     ]);
   } finally {
     db.close();
@@ -103,7 +104,7 @@ function checkMigrationFromSchema8() {
       rows.channels.find((channel) => channel.name === 'late-text').category_id,
       rows.categories[0].id,
     );
-    assert.equal(rows.apps.length, 5);
+    assert.equal(rows.apps.length, 6);
     // The owner deletes every category; reopening must not recreate them.
     db.exec('UPDATE channels SET category_id = NULL; DELETE FROM channel_categories;');
   } finally {
@@ -138,7 +139,7 @@ function checkCurrentVersionWithoutCategories() {
       ['Text Feeds', 'Voice Decks'],
     );
     assert.ok(rows.channels.every((channel) => channel.category_id !== null));
-    assert.equal(rows.apps.length, 5);
+    assert.equal(rows.apps.length, 6);
   } finally {
     db.close();
   }
@@ -339,7 +340,7 @@ async function run() {
     );
     assert.deepEqual(
       hello.layout.apps.map((app) => [app.id, app.categoryId]),
-      [['agents', null], ['calendar', null], ['dj', null], ['files', null], ['voices', null]],
+      [['agents', null], ['calendar', null], ['dj', null], ['files', null], ['voices', null], ['watch', null]],
     );
     const [textFeeds, voiceDecks] = hello.layout.categories;
     assert.ok(hello.channels.every((channel) => channel.categoryId !== null));
@@ -443,7 +444,7 @@ async function run() {
     );
     assert.deepEqual(
       saved.json.layout.apps.map((app) => [app.id, app.categoryId]),
-      [['agents', null], ['dj', null], ['files', null], ['voices', null], ['calendar', events.id]],
+      [['agents', null], ['dj', null], ['files', null], ['voices', null], ['watch', null], ['calendar', events.id]],
     );
 
     // Layouts that leave something out, repeat it, or name unknown items

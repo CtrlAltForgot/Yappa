@@ -33,6 +33,8 @@ const PERMISSIONS = Object.freeze([
   'moderateVoice',
   // Agents area settings; rename or remove any agent, delete agent rooms.
   'manageAgents',
+  // Watch settings; control the shared video when members may not.
+  'manageWatch',
 ]);
 
 // Held by the owner alone and not assignable to a role.
@@ -125,6 +127,7 @@ function permissionsFor(user) {
     canManageTts: can('manageTts'),
     canModerateVoice: can('moderateVoice'),
     canManageAgents: can('manageAgents'),
+    canManageWatch: can('manageWatch'),
     canManageRoles: can('manageRoles'),
     canManageUpdates: can('manageUpdates'),
   };

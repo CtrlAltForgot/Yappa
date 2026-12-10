@@ -28,6 +28,10 @@ dependencies:
   flutter_secure_storage: ^10.3.1
   path_provider: ^2.1.5
   webview_all: ^1.2.1
+  # Named so the Watch player can reach each platform's own settings
+  # (autoplay, shutting a page down). Same versions webview_all brings.
+  webview_all_linux: ^1.2.1
+  webview_all_windows: ^1.2.1
   audioplayers: ^6.8.1
 
 dev_dependencies:

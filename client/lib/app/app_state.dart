@@ -19,6 +19,7 @@ import '../data/noise_suppression_controller.dart';
 import '../data/agents_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/tts_controller.dart';
+import '../data/watch_controller.dart';
 import '../data/encrypted_attachment_failure.dart';
 import '../data/history_recovery_identity.dart';
 import '../data/history_recovery_channel_controller.dart';
@@ -125,6 +126,27 @@ class AppState extends ChangeNotifier {
   late final AgentsController agents = AgentsController(api: _api)
     ..addListener(_handleAgentsChanged);
   bool _agentsVisible = false;
+
+  /// The selected server's Watch room: YouTube videos watched in sync.
+  late final WatchController watch = WatchController(api: _api)
+    ..addListener(_handleWatchChanged);
+  bool _watchVisible = false;
+  bool _watchAudible = false;
+
+  // The sidebar only needs rebuilding when the Watch app appears or
+  // disappears; the Watch view and its sidebar row listen to [watch]
+  // themselves. The DJ's music makes way while a video plays here.
+  void _handleWatchChanged() {
+    final audible = watch.audible;
+    if (audible != _watchAudible) {
+      _watchAudible = audible;
+      dj.setDuck('watch', audible ? 0 : null);
+    }
+    final visible = watch.info.canView;
+    if (visible == _watchVisible) return;
+    _watchVisible = visible;
+    notifyListeners();
+  }
 
   // The sidebar only needs rebuilding when the Agents app appears or
   // disappears; the Agents view listens to [agents] itself.
@@ -1117,8 +1139,8 @@ class AppState extends ChangeNotifier {
     // Whoever manages agents can still open the area while it is off, but
     // an app that is off has no tab for anyone. It is turned back on in
     // Server Admin.
-    if (agents.overview.canView && agents.overview.enabled)
-      ServerAppIds.agents,
+    if (agents.overview.canView && agents.overview.enabled) ServerAppIds.agents,
+    if (watch.info.canView) ServerAppIds.watch,
   };
 
   // The sidebar only needs rebuilding when the DJ app appears or disappears;
@@ -3558,6 +3580,8 @@ class AppState extends ChangeNotifier {
     tts.dispose();
     agents.removeListener(_handleAgentsChanged);
     agents.dispose();
+    watch.removeListener(_handleWatchChanged);
+    watch.dispose();
     for (final runtime in _mlsRuntimesByServerId.values) {
       unawaited(runtime.close());
     }
@@ -4923,6 +4947,7 @@ class AppState extends ChangeNotifier {
         dj.handleConnected();
         tts.handleConnected();
         agents.handleConnected();
+        watch.handleConnected();
       },
       onMessagesCleared: (channelId, messageIds) {
         _applyClearedMessages(serverId, channelId, messageIds);
@@ -4950,6 +4975,7 @@ class AppState extends ChangeNotifier {
         unawaited(refreshSelectedServerFileLibrary());
         dj.handleSettingsChanged();
         unawaited(agents.refresh());
+        watch.handleSettingsChanged();
       },
       onFilesChanged: () {
         if (_activeServerId != serverId) return;
@@ -4960,6 +4986,18 @@ class AppState extends ChangeNotifier {
       onAgentsEvent: (event) {
         if (_activeServerId != serverId) return;
         agents.handleEvent(event);
+      },
+      onWatchState: (state) {
+        if (_activeServerId != serverId) return;
+        watch.handleRealtimeState(state);
+      },
+      onWatchActivity: (activity) {
+        if (_activeServerId != serverId) return;
+        watch.handleActivity(activity);
+      },
+      onWatchChanged: () {
+        if (_activeServerId != serverId) return;
+        watch.handleSettingsChanged();
       },
       onDjState: (state) {
         if (_activeServerId != serverId) return;
@@ -5037,6 +5075,12 @@ class AppState extends ChangeNotifier {
       emitListen: realtime.setDjListening,
     );
     tts.attach(serverId: serverId, baseUrl: server.address, token: token);
+    watch.attach(
+      serverId: serverId,
+      baseUrl: server.address,
+      token: token,
+      emitWatching: realtime.setWatchWatching,
+    );
     agents.attach(
       serverId: serverId,
       baseUrl: server.address,
@@ -5086,6 +5130,7 @@ class AppState extends ChangeNotifier {
     dj.detach();
     tts.detach();
     agents.detach();
+    watch.detach();
   }
 
   void _handleRealtimeUnavailable(String serverId) {

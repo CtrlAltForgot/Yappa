@@ -50,6 +50,7 @@ List<ServerAppSwitch> serverAppSwitchesFor(AppState appState) {
   final dj = appState.dj;
   final tts = appState.tts;
   final agents = appState.agents;
+  final watch = appState.watch;
   return [
     if (calendar.canManage)
       ServerAppSwitch(
@@ -98,6 +99,14 @@ List<ServerAppSwitch> serverAppSwitchesFor(AppState appState) {
         enabled: agents.overview.enabled,
         setEnabled: (value) => agents.updateSettings(enabled: value),
       ),
+    if (watch.info.canManage)
+      ServerAppSwitch(
+        appId: ServerAppIds.watch,
+        description: 'Watch YouTube videos together, in sync.',
+        enabled: watch.info.enabled,
+        setEnabled: (value) => watch.updateSettings({'enabled': value}),
+        settingsPage: ServerAdminPage.watch,
+      ),
   ];
 }
 
@@ -111,6 +120,7 @@ Future<void> refreshServerAppSwitches(AppState appState) async {
       appState.dj.refreshInfo(),
       appState.tts.refresh(),
       appState.agents.refresh(),
+      appState.watch.refreshInfo(),
     ].map((future) => future.catchError((Object _) {})),
   );
 }

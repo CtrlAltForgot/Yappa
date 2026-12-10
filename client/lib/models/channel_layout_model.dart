@@ -8,8 +8,9 @@ class ServerAppIds {
   static const dj = 'dj';
   static const voices = 'voices';
   static const agents = 'agents';
+  static const watch = 'watch';
 
-  static const all = <String>[calendar, files, dj, voices, agents];
+  static const all = <String>[calendar, files, dj, voices, agents, watch];
 
   static String title(String appId) => switch (appId) {
     calendar => 'Calendar',
@@ -17,6 +18,7 @@ class ServerAppIds {
     dj => 'DJ',
     voices => 'Voices',
     agents => 'Agents',
+    watch => 'Watch',
     _ => appId,
   };
 }

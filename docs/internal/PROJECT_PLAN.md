@@ -3174,6 +3174,22 @@ Details and operating notes: [TTS.md](TTS.md).
   clients in one call have not been tried; not deployed to Unraid as of
   2026-12-09.
 
+## Watch App
+
+- The Watch tab (app id `watch`, `server/src/watch.js`,
+  `client/lib/features/watch/`) plays YouTube videos in sync for everyone
+  who has the tab open: shared play, pause, seek and queue, YouTube
+  search through `yt-dlp`. New tables only, no schema number change;
+  permission `manageWatch`; Server Admin > Watch has two switches.
+- The server never carries video. Each client plays YouTube's embed in
+  the system web view and follows the room's clock. The room pauses when
+  nobody is watching.
+- Embedded web views on Linux need the rules in `docs/internal/WATCH.md`
+  (focus, placement, dialogs, never disposed). Use
+  `client/lib/shared/embedded_web.dart` for any new web view.
+- Never run against real YouTube or on Windows from the build sandbox.
+  Design, limits and what was verified: `docs/internal/WATCH.md`.
+
 ## Agents Area
 
 Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client

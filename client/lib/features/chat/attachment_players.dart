@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_all/webview_all.dart';
 
+import '../../shared/embedded_web.dart';
 import '../../app/theme.dart';
 import '../../data/decrypted_attachment_preview.dart';
 import '../../data/encrypted_attachment_failure.dart';
@@ -85,6 +86,7 @@ class _VideoAttachmentPlayerState extends State<VideoAttachmentPlayer> {
         mimeType: widget.attachment.mimeType,
       );
       final playerPage = page;
+      await prepareEmbeddedWeb();
       final controller = WebViewController(
         onPermissionRequest: (request) {
           request.deny();

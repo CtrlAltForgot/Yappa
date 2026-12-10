@@ -228,6 +228,7 @@ void main() {
       'All apps',
       'Calendar',
       'DJ',
+      'Watch',
       'TTS',
     ]);
     expect(ServerAdminPage.values.map((p) => p.group).toSet().toList(), [
@@ -258,12 +259,17 @@ void main() {
       expect(find.text(heading), findsOneWidget);
     }
     // The list of pages is taller than the dialog, so it scrolls.
-    final navList = find
-        .ancestor(
-          of: find.byKey(const ValueKey('settings-nav-branding')),
-          matching: find.byType(Scrollable),
-        )
-        .first;
+    // Found once: the first entry leaves the tree when the list scrolls.
+    final navList = find.byWidget(
+      tester.widget(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('settings-nav-branding')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      ),
+    );
     for (final page in ServerAdminPage.values) {
       final entry = find.byKey(ValueKey('settings-nav-${page.name}'));
       await tester.scrollUntilVisible(entry, 80, scrollable: navList);

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/window_chrome.dart';
 import '../data/window_restart.dart';
+import '../shared/embedded_web.dart';
 import '../features/connect/connect_screen.dart';
 import '../features/shell/shell_bar_controls.dart';
 import '../features/shell/shell_screen.dart';
@@ -142,42 +143,50 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
               debugShowCheckedModeBanner: false,
               theme: buildYappaTheme(),
               navigatorObservers: [_routes],
-              builder: (context, child) => AppUpdateScope(
-                controller: _updates,
-                child: NetworkAssetScope(
-                  loader: appState.downloadNetworkAsset,
-                  child: _withBackdrop(
-                    Column(
-                      children: [
-                        ListenableBuilder(
-                          listenable: Listenable.merge([
-                            _routes.covered,
-                            _routes.dimmed,
-                          ]),
-                          builder: (context, _) => WindowTitleBar(
-                            title: appState.hasActiveSession
-                                ? _windowTitle(appState)
-                                : 'Yappa',
-                            titleFont: appState.hasActiveSession
-                                ? appState.selectedServer.brandFont
-                                : null,
-                            // Under a dialog the bar darkens with the rest
-                            // of the window, so no bright strip is left.
-                            color: _routes.dimmed.value ? Colors.black54 : null,
-                            // On the main screen the title bar is the app's
-                            // top bar too: logo, profile and settings.
-                            leading: appState.hasActiveSession
-                                ? ShellBarControls(
-                                    appState: appState,
-                                    blocked: _routes.covered.value,
-                                    dimmed: _routes.dimmed.value,
-                                  )
-                                : null,
+              // A click anywhere in Yappa takes the keyboard back from an
+              // embedded video (see returnKeyboardToYappa).
+              builder: (context, child) => Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) => returnKeyboardToYappa(),
+                child: AppUpdateScope(
+                  controller: _updates,
+                  child: NetworkAssetScope(
+                    loader: appState.downloadNetworkAsset,
+                    child: _withBackdrop(
+                      Column(
+                        children: [
+                          ListenableBuilder(
+                            listenable: Listenable.merge([
+                              _routes.covered,
+                              _routes.dimmed,
+                            ]),
+                            builder: (context, _) => WindowTitleBar(
+                              title: appState.hasActiveSession
+                                  ? _windowTitle(appState)
+                                  : 'Yappa',
+                              titleFont: appState.hasActiveSession
+                                  ? appState.selectedServer.brandFont
+                                  : null,
+                              // Under a dialog the bar darkens with the rest
+                              // of the window, so no bright strip is left.
+                              color: _routes.dimmed.value
+                                  ? Colors.black54
+                                  : null,
+                              // On the main screen the title bar is the app's
+                              // top bar too: logo, profile and settings.
+                              leading: appState.hasActiveSession
+                                  ? ShellBarControls(
+                                      appState: appState,
+                                      blocked: _routes.covered.value,
+                                      dimmed: _routes.dimmed.value,
+                                    )
+                                  : null,
+                            ),
                           ),
-                        ),
-                        AppUpdateBanner(controller: _updates),
-                        Expanded(child: child ?? const SizedBox.shrink()),
-                      ],
+                          AppUpdateBanner(controller: _updates),
+                          Expanded(child: child ?? const SizedBox.shrink()),
+                        ],
+                      ),
                     ),
                   ),
                 ),
