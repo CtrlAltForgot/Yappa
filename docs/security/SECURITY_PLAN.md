@@ -749,6 +749,63 @@ the receive coordinator no longer accepts a caller-supplied owner predicate.
 This protects client authorization consistency but does not turn a
 server-issued role into cryptographically self-certified MLS metadata.
 
+#### Message latency changes (2026-12-10)
+
+Measured cause: one chat message cost about seven requests, each on a new TLS
+connection, plus a full re-encryption of the channel's local history. The
+changes below remove that cost. None of them changes what is encrypted, to
+whom, or which checks run before a message is accepted.
+
+- **Local history journal.** `MlsEventStore` used to rewrite, re-encrypt and
+  re-verify the whole history file for every event (measured about 0.1 ms per
+  stored event, so about 280 ms per message at 2,500 events). New events are
+  now appended to `events.v1.journal` as individual AES-256-GCM records under
+  the same OS-vault key. Each record's associated data binds the store
+  context, a random journal id, the record's index and the previous record's
+  tag, so a record cannot be removed from the middle, reordered or moved to
+  another journal. The journal is folded into the `events.v1.bin` snapshot
+  every 256 events and on any snapshot rewrite; replay after a crash between
+  those two steps is idempotent. A record cut short by a crash (file shorter
+  than its length prefix) is dropped and the event is received again; a
+  complete record that fails authentication is rejected like a tampered
+  snapshot. As before, nothing detects an attacker with disk access rolling
+  the files back to an older valid state or truncating the newest records.
+  If an older Yappa (which ignores the journal) runs in between and writes a
+  snapshot, the next replay merges the journal's authenticated events back in
+  by server sequence instead of failing.
+  Tests: `client/test/mls_event_store_test.dart`.
+- **YUID binding verification is remembered** per `MlsKeyPackageService` for
+  the exact bytes that verified (message, YUID public key, signature). The
+  check is a pure function of those bytes; a changed binding verifies again.
+- **Projection may reuse the credential directory for up to 60 seconds.**
+  This applies only to turning already authenticated local events into
+  displayed messages. Receiving, Welcome/commit processing and membership
+  reconciliation still fetch the directory every time, and a projection that
+  fails with the cached copy repeats with a fresh one. Consequence: a device
+  revoked within the last minute can still pass the display-time membership
+  check on another client; it is still excluded at receive time.
+- **Connections are reused.** `ApiClient` keeps one connection pool per
+  server origin (idle limit 45 s over HTTPS, 3 s over plain HTTP) instead of
+  a new TLS handshake per request. Certificate validation and the secure LAN
+  route are unchanged; changing or clearing a LAN route drops that pool.
+- **A realtime chat message triggers a receive-only pass** (fetch, decrypt,
+  acknowledge, project) instead of the full pass that also replenished
+  KeyPackages, reconciled membership and refreshed history recovery. Commits,
+  Welcomes, channel selection and reconnects still run the full pass. This
+  device's own message coming back over the socket is ignored, because its
+  send path already stores it and it cannot decrypt its own ciphertext.
+- **Sends and receives of one server share a queue**, and each channel's
+  unfinished sends are resumed before a new one (previously a send that lost
+  its response blocked every later message with "Resume the pending
+  encrypted message"). Pending sends in other channels no longer block,
+  since each channel is its own MLS group. A message is shown locally before
+  it is sent; that copy is held in memory only and is never written to the
+  plaintext message cache. A failed message whose ciphertext was staged can
+  be retried but not discarded, because the server may already hold it.
+
+Not verified: none of this has been measured against the deployed server or
+with two real clients; the numbers above are from local unit benchmarks.
+
 Group authorization now enforces exact coverage of the distinct active,
 credentialed device directory. Every leaf must match one credential, duplicate
 device leaves fail, and omission of any enrolled device fails closed. This

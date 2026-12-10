@@ -2883,6 +2883,29 @@ switch), and enhanced channels carry a small shield in the sidebar.
   2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
   remain outside end-to-end encryption.
 
+## Message Send Latency
+
+Added 2026-12-10 after a tester on Windows saw their own messages take 1 to 4
+seconds to appear. Client only; no backend or schema change.
+
+- A sent message is shown at once from an in-memory outgoing list in
+  `AppState` (`selectedMessages` appends it), greyed until the server confirms
+  it. Its id is the encrypted event id, so the confirmed message replaces it
+  in place. A failure shows "Not sent" with Retry (and Delete when nothing
+  left the device). Failed messages retry on reconnect, and messages whose
+  send was cut off by closing the app come back as "Not sent".
+- Sends run one at a time per server (`_inSendQueue`), encrypted ones through
+  `MlsChannelRuntime.send` / `MlsSendCoordinator.sendResumable`.
+- Real latency: kept-open connections in `ApiClient`, a receive-only pass for
+  realtime chat messages, one cached credential directory for projection,
+  remembered YUID verifications, and an append-only journal for local
+  history. Details and security notes: `docs/security/SECURITY_PLAN.md`,
+  "Message latency changes".
+- Still per message and not yet reduced: two full MLS state exports and file
+  rewrites per `MlsLocalDevice.mutate`, a `chmod` process per rewrite on
+  Linux, and an OS-vault write for the receive cursor.
+- Not measured against the deployed server or with two real clients.
+
 ## Release Principle
 
 Repository code, deployed backend behavior, database schema, and client

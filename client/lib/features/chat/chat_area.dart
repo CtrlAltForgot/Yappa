@@ -61,6 +61,10 @@ class ChatArea extends StatefulWidget {
   onEditMessage;
   final Future<void> Function(ChatMessage message)? onDeleteMessage;
 
+  /// For a message of this device that could not be sent.
+  final ValueChanged<ChatMessage>? onRetryUnsentMessage;
+  final ValueChanged<ChatMessage>? onDiscardUnsentMessage;
+
   /// Runs `/clear`. Null when this account may not clear messages.
   final Future<({int deleted, bool more})> Function(ClearCommand command)?
   onClearMessages;
@@ -139,6 +143,8 @@ class ChatArea extends StatefulWidget {
     super.key,
     required this.channel,
     required this.messages,
+    this.onRetryUnsentMessage,
+    this.onDiscardUnsentMessage,
     required this.onSend,
     this.composerAction,
     this.onSendWithAttachments,
@@ -1279,6 +1285,8 @@ class _ChatAreaState extends State<ChatArea> {
                     widget.onDownloadEncryptedAttachment,
                 onPreviewEncryptedAttachment:
                     widget.onPreviewEncryptedAttachment,
+                onRetryUnsentMessage: widget.onRetryUnsentMessage,
+                onDiscardUnsentMessage: widget.onDiscardUnsentMessage,
                 onToggleReaction:
                     widget.channel.encryptionMode == ChannelEncryptionMode.e2ee
                     ? widget.onToggleEncryptedReaction

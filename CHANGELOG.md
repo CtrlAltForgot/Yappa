@@ -16,6 +16,13 @@ a complete semantic-versioning policy.
   `bash src/voice-worker/import-synopti-voices.sh` in the server folder,
   then open Server Admin > TTS. They arrive as shared voices owned by the
   server owner, and everyone can pick one in the Voices tab.
+- Messages you send appear at once, greyed until the server has them, and a
+  message that could not be sent says "Not sent" with Retry instead of
+  vanishing. Sending and receiving are also faster: connections to the
+  server are reused, a chat message no longer triggers a full membership
+  sync, and saving a message no longer rewrites the channel's whole local
+  history. A send that lost its connection no longer blocks later messages.
+  Client only.
 - Pictures in a voice channel's chat, and in every other encrypted chat,
   now show inline like in any other text chat instead of a locked file card
   with a "Decrypt local preview" button. The picture is decrypted on the
