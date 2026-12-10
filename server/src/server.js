@@ -56,6 +56,7 @@ const {
   registerFileLibraryRoutes,
   usedBytes: fileLibraryUsedBytes,
 } = require('./file-library');
+const { registerAgentRoutes } = require('./agents');
 const { registerDjRoutes, registerDjSocket } = require('./dj');
 const djSources = require('./dj-sources');
 const { registerTtsRoutes } = require('./tts');
@@ -8076,6 +8077,41 @@ registerFileLibraryRoutes({
   requireDurableStorage,
   apiError,
   notifyFilesChanged,
+});
+
+// Tells connected clients what changed in the Agents area. Direct
+// conversations reach only the person they belong to.
+function notifyAgentsChanged(payload, { userId } = {}) {
+  for (const liveSocket of io.sockets.sockets.values()) {
+    if (!liveSocket.user) continue;
+    if (userId != null && Number(liveSocket.user.id) !== Number(userId)) continue;
+    liveSocket.emit('agents:event', payload);
+  }
+}
+
+registerAgentRoutes({
+  app,
+  db,
+  authRequired,
+  managerOnly: requirePermission('manageAgents'),
+  contentRateLimit: contentMutationRateLimit,
+  settingsRateLimit: accountMutationRateLimit,
+  createRateLimiter,
+  apiError,
+  notify: notifyAgentsChanged,
+  // An agent works only while the person who invited it is a member in
+  // good standing.
+  isUserBlocked: (userId) => {
+    const account = db
+      .prepare('SELECT id, kicked_at FROM users WHERE id = ?')
+      .get(userId);
+    return (
+      !account ||
+      Boolean(account.kicked_at) ||
+      Boolean(getActiveBanByUserId(db, userId))
+    );
+  },
+  serverName: () => currentServer().name,
 });
 
 const djRuntime = registerDjRoutes({

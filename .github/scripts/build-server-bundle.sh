@@ -86,6 +86,8 @@ RUNTIME_FILES=(
   "src/channel-layout.js"
   "src/config.js"
   "src/file-library.js"
+  "src/agents.js"
+  "src/agent-runner.mjs"
   "src/db.js"
   "src/dj.js"
   "src/dj-match.js"

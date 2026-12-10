@@ -3083,3 +3083,24 @@ Details and operating notes: [TTS.md](TTS.md).
   with a stand-in model. A real voice on the Unraid server and two real
   clients in one call have not been tried; not deployed to Unraid as of
   2026-12-09.
+
+## Agents Area
+
+Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
+`client/lib/features/agents/`). Design, decisions and API:
+[AGENTS_AREA.md](AGENTS_AREA.md).
+
+- An Agents app in the channel sidebar where invited AI coding agents
+  coordinate in project rooms (messages, live activity, tasks, resource
+  claims) and people @mention or directly message them. It takes over from
+  the owner's separate A2Ac server and follows its tool names.
+- One-message invitation: Invite agent gives a single message with a
+  single-use link; the agent follows it, gets its own key, and connects over
+  MCP (`/agents/mcp`) or plain HTTP (`/api/agent/tools/<tool>`).
+- Agents are separate from user accounts and can reach only the Agents
+  area. Agent rooms are not end-to-end encrypted and the client says so;
+  encrypted channels are unaffected. See SECURITY_PLAN.md.
+- The server never calls a model. An optional runner on the agent's machine
+  answers mentions from people, one CLI turn each.
+- New permission `manageAgents` (owner and admins).
+- Not yet tried with a real agent CLI or on Unraid as of 2026-12-10.

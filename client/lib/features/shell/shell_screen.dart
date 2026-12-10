@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:file_picker/file_picker.dart';
 
+import '../agents/server_agents_view.dart';
 import '../tts/server_voices_view.dart';
 import '../tts/tts_composer_button.dart';
 import '../../app/app_state.dart';
@@ -1566,6 +1567,13 @@ class _MainAreaSlot extends StatelessWidget {
         child: ServerVoicesView(
           key: ValueKey('voices:${appState.selectedServerId}'),
           tts: appState.tts,
+        ),
+      ),
+      ServerAppIds.agents => ColoredBox(
+        color: NewChatColors.chrome,
+        child: ServerAgentsView(
+          key: ValueKey('agents:${appState.selectedServerId}'),
+          agents: appState.agents,
         ),
       ),
       _ => child,
