@@ -3002,6 +3002,29 @@ switch), and enhanced channels carry a small shield in the sidebar.
   2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
   remain outside end-to-end encryption.
 
+## Channel Open Latency
+
+Added 2026-12-10 after the owner saw a noticeable pause when clicking a voice
+deck. Client only; no backend or schema change.
+
+- Cause: `AppState.selectChannel` awaited the channel's first history load
+  before changing the selection. For an encrypted feed (every voice deck
+  chat) that is a full `_synchronizeEncryptedChannel`: key package
+  replenish, receive, membership reconcile, projection and the
+  history-recovery check, several server round trips.
+- `selectChannel` now switches at once and loads behind the open channel;
+  the feed shows "Preparing encrypted messaging…" until it is ready.
+- After a session is restored, `_prewarmEncryptedChannels` synchronizes the
+  server's other encrypted feeds one at a time in the background, so they
+  are normally ready before they are opened. It is one pass per connection
+  with a 400 ms pause between feeds and skips feeds already synchronized,
+  so it adds no recurring idle work.
+- `CoalescingRunner` (`client/lib/data/coalescing_runner.dart`) keeps full
+  syncs of one channel from overlapping: a call during a run waits and then
+  runs once more.
+- Not measured against the real server; the redraw cost of the chat itself
+  (inline media, background animation) was not profiled.
+
 ## Message Send Latency
 
 Added 2026-12-10 after a tester on Windows saw their own messages take 1 to 4

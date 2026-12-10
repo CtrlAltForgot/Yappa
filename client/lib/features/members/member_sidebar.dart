@@ -169,7 +169,14 @@ class MemberSidebar extends StatelessWidget {
 
     return Container(
       width: 280,
-      decoration: BoxDecoration(color: NewChatColors.chrome),
+      margin: const EdgeInsets.fromLTRB(
+        yappaPanelGap,
+        0,
+        yappaPanelGap,
+        yappaPanelGap,
+      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: yappaPanelDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -378,15 +385,12 @@ class _MemberTile extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       decoration: BoxDecoration(
+        // No box of its own inside the member list's panel; someone in a
+        // voice deck gets a faint lift.
         color: member.isInVoiceDeck
-            ? const Color(0xFF171C24)
-            : NewChatColors.surface,
+            ? NewChatColors.hover
+            : NewChatColors.chrome,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: member.isInVoiceDeck
-              ? const Color(0xFF324052)
-              : NewChatColors.outline,
-        ),
       ),
       child: Row(
         children: [
