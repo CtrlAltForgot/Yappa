@@ -466,14 +466,22 @@ class MessageInputState extends State<MessageInput> {
     });
   }
 
-  Widget _buildComposer() {
+  Widget _buildComposer() => LayoutBuilder(
+    builder: (context, constraints) =>
+        _buildComposerFor(narrow: constraints.maxWidth < 460),
+  );
+
+  Widget _buildComposerFor({required bool narrow}) {
     final hintText = 'Message ${widget.channel.name}';
 
+    // The voice chat panel is narrow, so the margins shrink with it.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      padding: narrow
+          ? const EdgeInsets.fromLTRB(8, 4, 8, 10)
+          : const EdgeInsets.fromLTRB(20, 8, 20, 20),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.all(10),
+        padding: EdgeInsets.all(narrow ? 4 : 10),
         decoration: BoxDecoration(
           color: _isDragActive
               ? NewChatColors.surface.withValues(alpha: 0.7)
@@ -612,106 +620,140 @@ class MessageInputState extends State<MessageInput> {
                       onAccept: _acceptSlashSuggestion,
                     ),
             ),
-            Row(
-              children: [
-                _ComposerTool(
-                  icon: Icons.attach_file_rounded,
-                  onTap: _isEditing ? null : (_canAttach ? _pickFiles : null),
-                  busy: _isUploading,
+            // One box holds everything, so the text keeps the width that is
+            // left however narrow the panel is.
+            ListenableBuilder(
+              listenable: _focusNode,
+              builder: (context, child) => AnimatedContainer(
+                key: const ValueKey('composer-box'),
+                duration: const Duration(milliseconds: 120),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                  color: NewChatColors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: _focusNode.hasFocus
+                        ? NewChatColors.accentGlow
+                        : NewChatColors.outline,
+                    width: 1.2,
+                  ),
                 ),
-                const SizedBox(width: 12),
-                ?widget.leadingAction,
-                Expanded(
-                  child: Shortcuts(
-                    shortcuts: <ShortcutActivator, Intent>{
-                      SingleActivator(LogicalKeyboardKey.enter):
-                          const _SubmitMessageIntent(),
-                      SingleActivator(LogicalKeyboardKey.numpadEnter):
-                          const _SubmitMessageIntent(),
-                      SingleActivator(LogicalKeyboardKey.keyV, control: true):
-                          const _PasteMessageIntent(),
-                      SingleActivator(LogicalKeyboardKey.keyV, meta: true):
-                          const _PasteMessageIntent(),
-                      if (_slashOpen) ...<ShortcutActivator, Intent>{
-                        SingleActivator(LogicalKeyboardKey.arrowUp):
-                            const _SlashMoveIntent(-1),
-                        SingleActivator(LogicalKeyboardKey.arrowDown):
-                            const _SlashMoveIntent(1),
-                        SingleActivator(LogicalKeyboardKey.tab):
-                            const _SlashAcceptIntent(),
-                        SingleActivator(LogicalKeyboardKey.escape):
-                            const _SlashDismissIntent(),
+                child: child,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _ComposerTool(
+                    key: const ValueKey('composer-attach'),
+                    icon: _isEditing
+                        ? Icons.edit_outlined
+                        : Icons.attach_file_rounded,
+                    tooltip: _isEditing
+                        ? 'Editing your message'
+                        : 'Attach files',
+                    onTap: _isEditing ? null : (_canAttach ? _pickFiles : null),
+                    busy: _isUploading,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Shortcuts(
+                      shortcuts: <ShortcutActivator, Intent>{
+                        SingleActivator(LogicalKeyboardKey.enter):
+                            const _SubmitMessageIntent(),
+                        SingleActivator(LogicalKeyboardKey.numpadEnter):
+                            const _SubmitMessageIntent(),
+                        SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                            const _PasteMessageIntent(),
+                        SingleActivator(LogicalKeyboardKey.keyV, meta: true):
+                            const _PasteMessageIntent(),
+                        if (_slashOpen) ...<ShortcutActivator, Intent>{
+                          SingleActivator(LogicalKeyboardKey.arrowUp):
+                              const _SlashMoveIntent(-1),
+                          SingleActivator(LogicalKeyboardKey.arrowDown):
+                              const _SlashMoveIntent(1),
+                          SingleActivator(LogicalKeyboardKey.tab):
+                              const _SlashAcceptIntent(),
+                          SingleActivator(LogicalKeyboardKey.escape):
+                              const _SlashDismissIntent(),
+                        },
                       },
-                    },
-                    child: Actions(
-                      actions: <Type, Action<Intent>>{
-                        _SubmitMessageIntent:
-                            CallbackAction<_SubmitMessageIntent>(
-                              onInvoke: (intent) {
-                                _submit();
-                                return null;
-                              },
+                      child: Actions(
+                        actions: <Type, Action<Intent>>{
+                          _SubmitMessageIntent:
+                              CallbackAction<_SubmitMessageIntent>(
+                                onInvoke: (intent) {
+                                  _submit();
+                                  return null;
+                                },
+                              ),
+                          _PasteMessageIntent:
+                              CallbackAction<_PasteMessageIntent>(
+                                onInvoke: (intent) {
+                                  _pasteFromClipboard();
+                                  return null;
+                                },
+                              ),
+                          _SlashMoveIntent: CallbackAction<_SlashMoveIntent>(
+                            onInvoke: (intent) {
+                              _moveSlashSelection(intent.step);
+                              return null;
+                            },
+                          ),
+                          _SlashAcceptIntent:
+                              CallbackAction<_SlashAcceptIntent>(
+                                onInvoke: (intent) {
+                                  _acceptSlashSuggestion();
+                                  return null;
+                                },
+                              ),
+                          _SlashDismissIntent:
+                              CallbackAction<_SlashDismissIntent>(
+                                onInvoke: (intent) {
+                                  _dismissSlashAssist();
+                                  return null;
+                                },
+                              ),
+                        },
+                        child: TextField(
+                          controller: _controller,
+                          focusNode: _focusNode,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          minLines: 1,
+                          maxLines: 6,
+                          decoration: InputDecoration(
+                            hintText: _isEditing
+                                ? 'Edit your message'
+                                : hintText,
+                            // A long channel name is cut short rather than
+                            // wrapped, which made the box grow tall.
+                            hintMaxLines: 1,
+                            isDense: true,
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 10,
                             ),
-                        _PasteMessageIntent:
-                            CallbackAction<_PasteMessageIntent>(
-                              onInvoke: (intent) {
-                                _pasteFromClipboard();
-                                return null;
-                              },
-                            ),
-                        _SlashMoveIntent: CallbackAction<_SlashMoveIntent>(
-                          onInvoke: (intent) {
-                            _moveSlashSelection(intent.step);
-                            return null;
-                          },
-                        ),
-                        _SlashAcceptIntent: CallbackAction<_SlashAcceptIntent>(
-                          onInvoke: (intent) {
-                            _acceptSlashSuggestion();
-                            return null;
-                          },
-                        ),
-                        _SlashDismissIntent:
-                            CallbackAction<_SlashDismissIntent>(
-                              onInvoke: (intent) {
-                                _dismissSlashAssist();
-                                return null;
-                              },
-                            ),
-                      },
-                      child: TextField(
-                        controller: _controller,
-                        focusNode: _focusNode,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        minLines: 1,
-                        maxLines: 6,
-                        decoration: InputDecoration(
-                          hintText: _isEditing ? 'Edit your message' : hintText,
-                          prefixIcon: Icon(
-                            _isEditing
-                                ? Icons.edit_outlined
-                                : Icons.subdirectory_arrow_right_rounded,
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton(
-                  onPressed: _isSending ? null : _submit,
-                  child: _isSending
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(
-                          _isEditing ? Icons.check_rounded : Icons.send_rounded,
-                        ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  ?widget.leadingAction,
+                  _ComposerTool(
+                    key: const ValueKey('composer-send'),
+                    icon: _isEditing ? Icons.check_rounded : Icons.send_rounded,
+                    tooltip: _isEditing ? 'Save' : 'Send',
+                    onTap: _isSending ? null : _submit,
+                    busy: _isSending,
+                    filled: true,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -762,46 +804,56 @@ class MessageInputState extends State<MessageInput> {
   }
 }
 
+/// A small button inside the message box.
 class _ComposerTool extends StatelessWidget {
   final IconData icon;
+  final String tooltip;
   final VoidCallback? onTap;
   final bool busy;
 
+  /// The send button stands out in the accent colour.
+  final bool filled;
+
   const _ComposerTool({
+    super.key,
     required this.icon,
+    required this.tooltip,
     required this.onTap,
     this.busy = false,
+    this.filled = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final disabled = onTap == null;
+    final Color color = filled
+        ? Colors.white
+        : disabled
+        ? NewChatColors.textMuted.withValues(alpha: 0.5)
+        : NewChatColors.textMuted;
 
-    return InkWell(
-      onTap: disabled || busy ? null : onTap,
-      mouseCursor: disabled || busy
-          ? SystemMouseCursors.basic
-          : SystemMouseCursors.click,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        width: 52,
-        height: 52,
-        decoration: BoxDecoration(
-          color: disabled ? NewChatColors.panelAlt : NewChatColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: NewChatColors.outline),
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: disabled || busy ? null : onTap,
+        mouseCursor: disabled || busy
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: filled ? NewChatColors.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: busy
+              ? const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(icon, size: 20, color: color),
         ),
-        child: busy
-            ? const Padding(
-                padding: EdgeInsets.all(14),
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(
-                icon,
-                color: disabled
-                    ? NewChatColors.textMuted.withValues(alpha: 0.5)
-                    : NewChatColors.textMuted,
-              ),
       ),
     );
   }

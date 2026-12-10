@@ -22,6 +22,8 @@ independent review justify that claim.
   encrypted, a message that is read aloud is also sent to your server so it
   can make the audio; switch "Read my messages aloud" off if you do not
   want that. Channels with enhanced encryption are never read aloud.
+- The message box is tidier: attach, text to speech and send now sit inside
+  one compact box, which fits the narrow chat beside a voice channel.
 - New: custom voices. When your server owner switches them on, a Voices
   tab appears in the channel list. Record yourself reading a few sentences
   (about 15 seconds) or upload a clip, and your messages are read out in

@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- The message box is one compact box with the attach, text to speech and
+  send buttons inside it, so it fits the narrow voice chat panel. A long
+  channel name in the placeholder is cut short instead of wrapping.
 - Custom voices for text to speech (backend schema 19), off by default.
   Server Admin > TTS gains a "Custom voices" card: the switch, how many
   voices each member can keep, the state of the voice cloning engine, and

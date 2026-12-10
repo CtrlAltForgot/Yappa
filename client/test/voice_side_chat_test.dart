@@ -229,7 +229,7 @@ void main() {
       expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
       expect(tester.widget<EditableText>(field).controller.text, 'gg');
 
-      await tester.tap(find.byType(FilledButton));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
       await tester.pumpAndSettle();
       expect(sent, ['gg']);
     });
