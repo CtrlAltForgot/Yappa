@@ -27,6 +27,13 @@ independent review justify that claim.
   "Not sent" with a Retry button, and it tries again by itself when the
   connection comes back. Messages from other people arrive faster too, and
   chat no longer slows down as a channel's history grows.
+- Videos and sound files now play right in the chat, in text channels and
+  in voice channel chats. Press play on a video to watch it where it is;
+  sound files get play, pause and a bar to skip around. Nothing downloads
+  until you press play.
+- On Linux you can drag a picture straight out of your web browser onto a
+  chat and Yappa fetches and attaches it. Your computer downloads the
+  picture from that website itself, just like your browser did.
 - Pictures in a voice channel's chat now show up right in the chat, just
   like in a text channel, instead of a locked file card you had to open by
   hand. Click a picture for the full view, right-click it to download it.

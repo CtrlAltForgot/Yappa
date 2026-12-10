@@ -6,6 +6,16 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Videos and sound files in a chat now play right there, in every chat
+  including voice channel chats and encrypted text channels. A video shows
+  a player box with a play button; a sound file gets play, pause and a seek
+  bar. Nothing is downloaded until play is pressed. Videos over 150 MB and
+  sounds over 100 MB keep the plain file card. Video uses the system's web
+  view, so on Linux the formats it plays depend on the installed GStreamer
+  codecs.
+- Linux: a picture dragged straight out of a web browser onto a chat is
+  downloaded and attached (PNG, JPEG, GIF, WebP or BMP, up to 25 MB). A
+  link that is not a picture says so under the message box.
 - Right-clicking someone in a call opens a volume slider (0 to 150%, only
   for you) in place of the list of fixed levels. Admins and the owner also
   get Server mute, Server deafen and Disconnect from call there, for anyone

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/media_e2ee_coordinator.dart';
 import 'package:yappa/data/mls_channel_runtime.dart';
+import 'package:yappa/data/web_drop.dart';
 import 'package:yappa/features/chat/chat_area.dart';
 import 'package:yappa/features/chat/history_recovery_notice.dart';
 import 'package:yappa/models/channel_model.dart';
@@ -85,6 +86,7 @@ void main() {
     ValueChanged<double>? onResize,
     ValueChanged<String>? onSend,
     Future<void> Function(List<File> files, String content)? onSendEncrypted,
+    Future<File> Function(Uri link)? fetchWebPicture,
   }) {
     return MaterialApp(
       theme: buildYappaTheme(),
@@ -102,6 +104,7 @@ void main() {
           ),
           onSend: onSend ?? (_) {},
           onSendEncryptedAttachment: onSendEncrypted,
+          fetchWebPicture: fetchWebPicture,
           voiceChatWidth: chatWidth,
           onResizeVoiceChat: onResize,
         ),
@@ -318,6 +321,101 @@ void main() {
       if (!Platform.isLinux) return;
       await dropFiles(tester, [picture], const Offset(200, 300));
       expect(sends, 0);
+    });
+
+    // What the Linux window reports when a picture is dragged out of a web
+    // browser: its address, not a file.
+    Future<void> dropWebLinks(
+      WidgetTester tester,
+      List<String> links,
+      Offset at,
+    ) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'yappa/drop',
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('webLinks', {'links': links, 'x': at.dx, 'y': at.dy}),
+        ),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a picture dragged from a web browser is fetched and sent', (
+      tester,
+    ) async {
+      final directory = Directory.systemTemp.createTempSync('yappa-web-drop-');
+      final picture = File('${directory.path}/cat.png')
+        ..writeAsBytesSync([1, 2, 3]);
+      final fetched = <String>[];
+      final sent = <List<String>>[];
+      await pump(
+        tester,
+        deck(
+          _lobby,
+          members: members,
+          fetchWebPicture: (link) async {
+            fetched.add(link.toString());
+            return picture;
+          },
+          onSendEncrypted: (files, content) async {
+            expect(files.single.existsSync(), isTrue);
+            sent.add(files.map((file) => file.path).toList());
+          },
+        ),
+      );
+
+      await dropWebLinks(tester, [
+        'https://example.com/cat.png',
+      ], tester.getCenter(panel));
+      expect(fetched, ['https://example.com/cat.png']);
+      expect(sent, [
+        [picture.path],
+      ]);
+      // The downloaded copy is removed once it has been sent.
+      expect(directory.existsSync(), isFalse);
+    });
+
+    testWidgets('a web link that is not a picture explains itself', (
+      tester,
+    ) async {
+      var sends = 0;
+      await pump(
+        tester,
+        deck(
+          _lobby,
+          members: members,
+          fetchWebPicture: (link) async =>
+              throw const WebDropException('That link is not a picture.'),
+          onSendEncrypted: (files, content) async => sends += 1,
+        ),
+      );
+      await dropWebLinks(tester, [
+        'https://example.com/page',
+      ], tester.getCenter(panel));
+      expect(sends, 0);
+      expect(find.text('That link is not a picture.'), findsOneWidget);
+    });
+
+    testWidgets('a web drop outside the chat window area is ignored', (
+      tester,
+    ) async {
+      var fetches = 0;
+      await pump(
+        tester,
+        deck(
+          _lobby,
+          members: members,
+          fetchWebPicture: (link) async {
+            fetches += 1;
+            throw const WebDropException('unused');
+          },
+          onSendEncrypted: (files, content) async {},
+        ),
+      );
+      await dropWebLinks(tester, [
+        'https://example.com/cat.png',
+      ], const Offset(5000, 5000));
+      expect(fetches, 0);
     });
   });
 }

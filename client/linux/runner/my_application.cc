@@ -16,6 +16,9 @@ struct _MyApplication {
   // Answers Yappa's own window requests (full screen for streams, and
   // remembering how the window looked before a restart).
   FlMethodChannel* window_channel;
+  // Reports web addresses dropped on the window (a picture dragged out of a
+  // web browser), which the file drop plugin leaves out.
+  FlMethodChannel* drop_channel;
   // Saved size, position and state of the window. Owned by the window.
   YappaWindowState* window_state;
 };
@@ -107,6 +110,63 @@ static void window_method_call_cb(FlMethodChannel* channel,
   if (!fl_method_call_respond(method_call, response, &error)) {
     g_warning("Failed to answer window request: %s", error->message);
   }
+}
+
+// Appends the http(s) address in `candidate`, if it is one, to `links`.
+static void append_web_link(FlValue* links, const gchar* candidate) {
+  if (candidate == nullptr) {
+    return;
+  }
+  g_autofree gchar* trimmed = g_strstrip(g_strdup(candidate));
+  if (g_str_has_prefix(trimmed, "http://") ||
+      g_str_has_prefix(trimmed, "https://")) {
+    fl_value_append_take(links, fl_value_new_string(trimmed));
+  }
+}
+
+// A drop on the Flutter view. Files are handled by the drop plugin, which
+// listens to the same signal; this only passes on web addresses, sent as
+// "webLinks" {links: [string], x: double, y: double} on "yappa/drop".
+static void drop_data_received_cb(GtkWidget* widget,
+                                  GdkDragContext* drag_context,
+                                  gint x,
+                                  gint y,
+                                  GtkSelectionData* selection_data,
+                                  guint info,
+                                  guint time,
+                                  gpointer user_data) {
+  FlMethodChannel* channel = FL_METHOD_CHANNEL(user_data);
+  if (selection_data == nullptr ||
+      gtk_selection_data_get_length(selection_data) <= 0) {
+    return;
+  }
+
+  g_autoptr(FlValue) links = fl_value_new_list();
+  g_auto(GStrv) uris = gtk_selection_data_get_uris(selection_data);
+  if (uris != nullptr) {
+    for (gchar** uri = uris; *uri != nullptr; uri++) {
+      append_web_link(links, *uri);
+    }
+  } else {
+    g_autofree guchar* text = gtk_selection_data_get_text(selection_data);
+    if (text != nullptr) {
+      g_auto(GStrv) lines =
+          g_strsplit_set(reinterpret_cast<const gchar*>(text), "\r\n", -1);
+      for (gchar** line = lines; *line != nullptr; line++) {
+        append_web_link(links, *line);
+      }
+    }
+  }
+  if (fl_value_get_length(links) == 0) {
+    return;
+  }
+
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string(args, "links", links);
+  fl_value_set_string_take(args, "x", fl_value_new_float(x));
+  fl_value_set_string_take(args, "y", fl_value_new_float(y));
+  fl_method_channel_invoke_method(channel, "webLinks", args, nullptr, nullptr,
+                                  nullptr);
 }
 
 // Implements GApplication::activate.
@@ -205,6 +265,17 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
 
+  // Registered after the plugins, so the drop plugin has already made the
+  // view a drop target for files, text and addresses.
+  g_autoptr(FlStandardMethodCodec) drop_codec = fl_standard_method_codec_new();
+  g_clear_object(&self->drop_channel);
+  self->drop_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "yappa/drop",
+      FL_METHOD_CODEC(drop_codec));
+  g_signal_connect_object(view, "drag-data-received",
+                          G_CALLBACK(drop_data_received_cb),
+                          self->drop_channel, static_cast<GConnectFlags>(0));
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -243,6 +314,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->drop_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

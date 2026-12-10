@@ -17,15 +17,36 @@ class DecryptedAttachmentPreview {
         'Only encrypted attachments can use a local preview.',
       );
     }
+    return _createPrivate(
+      'preview.${attachment.isImage ? _extensionFor(attachment.mimeType) : 'bin'}',
+    );
+  }
+
+  /// A private place for a sound file while it plays: the audio player
+  /// reads from a file. Used for any chat, encrypted or not, and erased when
+  /// playback ends.
+  static Future<DecryptedAttachmentPreview> forPlayback(
+    ChatAttachment attachment,
+  ) {
+    final dot = attachment.name.lastIndexOf('.');
+    final extension = dot < 0
+        ? ''
+        : attachment.name.substring(dot + 1).toLowerCase();
+    final safe = RegExp(r'^[a-z0-9]{1,5}$').hasMatch(extension)
+        ? extension
+        : 'bin';
+    return _createPrivate('audio.$safe');
+  }
+
+  static Future<DecryptedAttachmentPreview> _createPrivate(
+    String fileName,
+  ) async {
     final directory = await Directory.systemTemp.createTemp(
       'yappa-decrypted-preview-',
     );
     try {
       await _chmod(directory.path, '700');
-      final file = File(
-        '${directory.path}${Platform.pathSeparator}'
-        'preview.${attachment.isImage ? _extensionFor(attachment.mimeType) : 'bin'}',
-      );
+      final file = File('${directory.path}${Platform.pathSeparator}$fileName');
       return DecryptedAttachmentPreview._(directory: directory, file: file);
     } catch (_) {
       await directory.delete(recursive: true);
