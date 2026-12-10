@@ -2922,7 +2922,12 @@ Details and operating notes: [TTS.md](TTS.md).
   built-in voice reads any clip the worker cannot make at once. The worker
   is set up once with `bash src/voice-worker/setup.sh` in the server
   folder, which writes `docker-compose.override.yml` and two `.env` lines;
-  Server Updates are unaffected. Verified by
+  Server Updates are unaffected. Voices from the Synopti bot's Voice
+  Studio are brought over with
+  `bash src/voice-worker/import-synopti-voices.sh` (copies its clips into
+  `data/<server>/tts/custom/import/`; the backend adds them as shared
+  voices owned by the server owner, same ids, skipping any already here).
+  Verified by
   `server/test/tts_custom_integration.js` and
   `client/test/tts_voices_test.dart` against a stand-in worker only: the
   real worker, a real cloned clip and a real microphone recording have not
