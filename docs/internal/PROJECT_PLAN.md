@@ -297,6 +297,30 @@ interface font. A client test keeps the client and server id lists equal.
 Schema 13 is not yet deployed to Unraid; until it is, choosing a font reports
 that the server needs a newer backend.
 
+Profile pictures (2026-12-10): pictures are files, not database values.
+`POST /api/users/me/avatar` (multipart field `file`, limit `AVATAR_MAX_BYTES`,
+default 20 MB) accepts PNG, JPEG, GIF and WebP judged by the file's own
+leading bytes, stores it under `<data>/<serverId>/avatars/` with a new
+unguessable name, and sets `users.avatar_url` to
+`/uploads/<serverId>/avatars/<name>`, served without sign-in and cacheable
+for good. The previous file is deleted on replace or removal. Before this the
+client sent a base64 data URI inside `PATCH /api/users/me`, which the 256 KB
+JSON body limit rejected with "The request body exceeds this server limit."
+for anything over about 190 KB, and every member list carried every picture.
+No schema change: on start the server moves existing inline pictures out to
+files (`server/src/avatars.js`) and deletes files no account points at.
+`PATCH /api/users/me` still takes a data URI from older clients (stored as a
+file) and refuses any `/uploads/` path other than the caller's current one.
+The client resolves the relative path against the owning server, keeps each
+picture in memory once and on disk between runs
+(`client/lib/data/stored_avatar_cache.dart`, 400 MB cap), and animates GIFs
+up to the upload limit. Caddy sets no request size limit. Voice call tiles
+without video are filled with a gradient of two colors taken from the
+person's picture (`client/lib/shared/avatar_palette.dart`). Not yet verified
+against the Unraid server or with a real 20 MB GIF on a slow connection;
+clients older than this release show initials for pictures uploaded after
+the server update.
+
 Display name length (2026-12-09): the shortest allowed display name is shared
 server state, `server_settings.display_name_min_length` (schema 14, 1-32,
 default 2). The owner sets it with `PATCH /api/server/settings`

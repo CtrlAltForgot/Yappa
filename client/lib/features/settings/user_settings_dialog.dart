@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -15,6 +14,9 @@ import 'settings_shell.dart';
 import 'yappa_settings_dialog.dart' show YappaFontTile;
 
 /// The pages of User Settings, in sidebar order.
+/// The largest profile picture a server accepts by default.
+const int maxProfilePictureBytes = 20 * 1024 * 1024;
+
 enum UserSettingsPage {
   profile(
     label: 'Profile',
@@ -156,26 +158,24 @@ class _YappaUserSettingsState extends State<YappaUserSettings> {
         picked?.bytes ??
         (picked?.path != null ? await File(picked!.path!).readAsBytes() : null);
     if (bytes == null || bytes.isEmpty || !mounted) return;
-    if (bytes.length > 1024 * 1024) {
+    if (bytes.length > maxProfilePictureBytes) {
       setState(() {
-        _status = 'Please choose an image under 1 MB.';
+        _status = 'Please choose an image under 20 MB.';
         _statusIsError = true;
       });
       return;
     }
-    final extension = (picked?.extension ?? 'png').toLowerCase();
-    final mime = extension == 'jpg' ? 'jpeg' : extension;
-    final dataUri = 'data:image/$mime;base64,${base64Encode(bytes)}';
     await _run(
-      () => _app.updateCurrentUserAvatar(avatarSource: dataUri),
+      () => _app.updateCurrentUserAvatar(
+        bytes: bytes,
+        fileName: picked?.name ?? 'avatar',
+      ),
       'Profile picture updated.',
     );
   }
 
-  Future<void> _removeAvatar() => _run(
-    () => _app.updateCurrentUserAvatar(avatarSource: null),
-    'Profile picture removed.',
-  );
+  Future<void> _removeAvatar() =>
+      _run(() => _app.updateCurrentUserAvatar(), 'Profile picture removed.');
 
   Future<void> _setFonts({
     required String? nameFont,
@@ -318,7 +318,7 @@ class _YappaUserSettingsState extends State<YappaUserSettings> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'PNG, JPG, WebP or GIF under 1 MB.',
+                  'PNG, JPG, WebP or GIF under 20 MB.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: NewChatColors.textMuted,

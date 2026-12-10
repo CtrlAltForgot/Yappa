@@ -33,9 +33,13 @@ class _AvatarImageState extends State<AvatarImage> {
       LinkedHashMap<String, _GifCacheEntry>();
   static int _gifCacheBytes = 0;
 
-  static const int _maxGifCacheEntries = 24;
+  static const int _maxGifCacheEntries = 64;
   static const int _maxGifCacheBytes = 24 * 1024 * 1024;
-  static const int _maxAnimatedGifBytes = 2 * 1024 * 1024;
+
+  // Profile pictures can be up to 20 MB, so anything a server accepts is
+  // animated. The picture's own bytes are shared with the app's download
+  // cache, so the budget above only counts the still frames made here.
+  static const int _maxAnimatedGifBytes = 32 * 1024 * 1024;
 
   Future<_GifCacheEntry?>? _gifFuture;
   String? _gifFutureKey;
@@ -461,8 +465,7 @@ class _GifCacheEntry {
     required this.firstFramePng,
   });
 
-  int get byteSize =>
-      (animatedBytes?.lengthInBytes ?? 0) + firstFramePng.lengthInBytes;
+  int get byteSize => firstFramePng.lengthInBytes;
 }
 
 class _ParsedDataUri {

@@ -76,6 +76,16 @@ native two-client, inspection, vector, and independent-review gates below pass.
   attachments are secretstream ciphertext whose key and display metadata live
   only inside the authenticated MLS event. Branding assets remain public so
   nodes can render before login.
+- Profile pictures are public files too (2026-12-10): anyone who knows a
+  picture's address can fetch it without signing in. Each address holds a
+  random part and is only handed to signed-in members. Uploads need a
+  session, are rate limited and size limited (`AVATAR_MAX_BYTES`, default
+  20 MB), are refused when storage is nearly full, and are accepted only when
+  the file's own leading bytes are PNG, JPEG, GIF or WebP; the stored
+  extension comes from that check, not from the uploader, and responses carry
+  `X-Content-Type-Options: nosniff`. An account cannot point its profile at
+  another account's stored file. The image itself is not re-encoded, so any
+  metadata inside it (such as a photo's location) is served as uploaded.
 - Server-hosted branding, avatars, ordinary attachment previews, text previews,
   and downloads use the same certificate-preserving signed LAN route as API
   traffic. Signed attachment grants remain in the logical public HTTPS URL;
