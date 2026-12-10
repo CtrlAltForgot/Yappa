@@ -236,8 +236,30 @@ and `prepareRestart` adds a note, honoured for ten minutes and for one start,
 that the window was minimized and/or unfocused, so the new build starts
 minimized or without taking focus. Wayland does not report minimization, so
 the runner infers it from the compositor no longer delivering frames
-(verified on weston and X11/openbox; not yet on KWin). Windows does not
-restore window state yet. The open app tab is stored as `yappa_selected_app`
+(verified on weston and X11/openbox; not yet on KWin). The Windows runner
+(`client/windows/runner/window_state.cpp`) does the same with the window
+placement in `%APPDATA%\Yappa\window-state.ini`; it was cross-compile
+checked only and has not been run on Windows yet.
+
+Yappa draws its own title bar (`client/lib/app/window_title_bar.dart`, state
+and requests in `client/lib/data/window_chrome.dart`) above every screen from
+the `MaterialApp` builder. The runners remove the system title bar and answer
+`getChromeState`, `startDrag`, `startResize`, `showWindowMenu`, `minimize`,
+`toggleMaximize` and `close` on `yappa/window`, and call `chromeStateChanged`
+back when the window is maximized, made full screen or activated. Linux
+(`client/linux/runner/window_chrome.cc`) gives the GTK window a hidden title
+bar widget so GTK keeps drawing the shadow and resize borders itself on both
+X11 and Wayland, and hands the last mouse press to the window manager for
+moves; because the release then never reaches Flutter, the runner feeds
+Flutter a synthetic release so the next click is not swallowed. Verified in a
+local release build on X11/openbox and on Wayland/weston (drag, first click
+after a drag, double-click maximize, minimize, close, position restore); not
+yet on KWin. Windows answers `WM_NCCALCSIZE` so the client area covers the
+title bar while the left, right and bottom resize borders, snapping and the
+shadow stay; the top edge is offered by the Dart bar through `startResize`.
+The Windows 11 snap-layout flyout on the maximize button is not available.
+The Windows side is cross-compile checked only. `YAPPA_SYSTEM_TITLE_BAR=1`
+keeps the system title bar on either platform. The open app tab is stored as `yappa_selected_app`
 next to the already-remembered server and channel. A failed install is not retried for the
 same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
 an HSV color wheel, brightness slider and hex field for the custom accent

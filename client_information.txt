@@ -275,9 +275,15 @@ independent review justify that claim.
   new version, checks it, replaces the old one, and restarts. Your saved
   servers and sign-ins are kept. If the update cannot be installed, Yappa
   keeps the version you have and offers the download page instead.
-- Yappa remembers how you left it. On Linux the window comes back at the same
-  size and maximized state (and the same place on X11 desktops; Wayland
-  desktops decide placement themselves). When Yappa restarts for an update
+- Yappa has its own title bar on Linux and Windows. The system title bar is
+  gone; a slim strip in Yappa's colors shows the server you are in, with
+  minimize, maximize and close at the right. Drag the strip to move the
+  window, double-click it to maximize, and right-click it for the desktop's
+  window menu. Resizing from the window edges and snapping work as before.
+- Yappa remembers how you left it. The window comes back at the same size
+  and maximized state, and at the same place on Windows and on Linux X11
+  desktops (Wayland desktops decide placement themselves). When Yappa
+  restarts for an update
   while minimized it stays minimized, and it does not jump in front of the
   app you are using. It reopens the server, channel or app tab you were on.
 - If your connection to the server drops while you are in a voice deck, Yappa

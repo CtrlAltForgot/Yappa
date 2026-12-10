@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Yappa draws its own title bar on Linux and Windows in place of the system
+  one: a slim strip in the app's colors with the server name and minimize,
+  maximize and close buttons. Drag it to move the window, double-click to
+  maximize, right-click for the window menu. Launching with
+  `YAPPA_SYSTEM_TITLE_BAR=1` keeps the system title bar. Windows now also
+  remembers the window's size, position and maximized state, and comes back
+  minimized or in the background after an update restart, as Linux already
+  did.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.
