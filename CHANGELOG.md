@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Voice & audio: the mic test meter now glides on every frame instead of
+  jumping with each microphone report, sliders and the sensitivity handle
+  follow the pointer at once (they no longer wait for the setting to be
+  saved or redraw the whole app on each step), and "Music volume while
+  turned down" moves in 1% steps instead of 5%.
 - Screen sharing starts from a go-live dialog on every platform: source
   (screens and windows, where Yappa lists them), stream quality held to the
   voice deck's ceiling, and a "Share computer sound" switch (new local

@@ -9,6 +9,8 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- The mic test bar and the sliders in Voice & audio now move smoothly, and
+  the music volume slider there no longer jumps 5% at a time.
 - App Settings > Voice & audio has been redesigned so it is easier to read.
   Devices and microphone volume are together at the top, the three ways to
   send your voice are plain choices, and the mic test bar turns green when
