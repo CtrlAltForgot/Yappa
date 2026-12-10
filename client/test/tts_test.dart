@@ -123,8 +123,15 @@ void main() {
     Completer<void>? gate;
     var speakStatus = 200;
 
-    Future<void> settle() async {
+    /// Lets pending work run. With [until], keeps waiting (up to ten
+    /// seconds) for that to hold, since downloads and file writes take as
+    /// long as the machine makes them take.
+    Future<void> settle({bool Function()? until}) async {
       for (var i = 0; i < 20; i += 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      if (until == null) return;
+      for (var i = 0; i < 2000 && !until(); i += 1) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
     }
@@ -191,7 +198,7 @@ void main() {
         await gate?.future;
       };
       tts.attach(serverId: 's1', baseUrl: _base, token: 't');
-      await settle();
+      await settle(until: () => tts.info.ready);
     });
 
     tearDown(() async {
@@ -210,12 +217,12 @@ void main() {
       gate = Completer<void>();
       tts.handleSpeak(_clip('clip-one-1'));
       tts.handleSpeak(_clip('clip-two-2'));
-      await settle();
+      await settle(until: () => played.isNotEmpty);
       expect(played, ['clip-one-1']);
       expect(tts.playing, isTrue);
       expect(playingChanges, [true]);
       gate!.complete();
-      await settle();
+      await settle(until: () => played.length == 2 && !tts.playing);
       expect(played, ['clip-one-1', 'clip-two-2']);
       expect(tts.playing, isFalse);
       expect(playingChanges, [true, false]);
@@ -230,7 +237,7 @@ void main() {
         tts.handleSpeak({'audioKey': '../bad'});
         tts.handleSpeak(_clip('missing-clip'));
         tts.handleSpeak(_clip('good-clip-1'));
-        await settle();
+        await settle(until: () => playingChanges.length == 2);
         expect(played, ['good-clip-1']);
         expect(playingChanges, [true, false]);
       },
@@ -240,9 +247,10 @@ void main() {
       gate = Completer<void>();
       tts.handleSpeak(_clip('clip-one-1'));
       tts.handleSpeak(_clip('clip-two-2'));
-      await settle();
+      // The first clip must be playing before the stop arrives.
+      await settle(until: () => played.isNotEmpty);
       tts.handleStop('7');
-      await settle();
+      await settle(until: () => playingChanges.length == 2);
       expect(tts.playing, isFalse);
       expect(playingChanges, [true, false]);
       gate!.complete();
