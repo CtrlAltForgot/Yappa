@@ -324,6 +324,7 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
     final mode = YappaAudioPreferences.voiceInputMode;
     final ducking =
         YappaAudioPreferences.duckForVoice ||
+        YappaAudioPreferences.duckForOwnVoice ||
         YappaAudioPreferences.duckForSpeech;
     final micError = appState.micInputError?.trim() ?? '';
 
@@ -634,6 +635,18 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
               ),
               const _RowDivider(),
               _SettingRow(
+                title: 'Turn music down when I talk',
+                detail: 'For when you can\'t talk and listen at once.',
+                trailing: Switch(
+                  key: const ValueKey('duck-for-own-voice'),
+                  value: YappaAudioPreferences.duckForOwnVoice,
+                  onChanged: (value) => _run(() async {
+                    await YappaAudioPreferences.setDuckForOwnVoice(value);
+                  }),
+                ),
+              ),
+              const _RowDivider(),
+              _SettingRow(
                 title: 'Turn music down for text to speech',
                 detail: 'So typed messages read aloud are easy to hear.',
                 trailing: Switch(
@@ -649,53 +662,14 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                 _SliderSetting(
                   sliderKey: const ValueKey('duck-level'),
                   label: 'Music volume while turned down',
+                  hint: 'Used for voices and for text to speech.',
                   valueText:
                       '${(YappaAudioPreferences.duckLevel * 100).round()}%',
                   value: YappaAudioPreferences.duckLevel,
                   min: YappaAudioPreferences.duckLevelMin,
                   max: YappaAudioPreferences.duckLevelMax,
                   onChanged: (value) => _run(() async {
-                    await YappaAudioPreferences.setDuckLevel(
-                      (value * 20).round() / 20,
-                    );
-                  }),
-                ),
-              ],
-              const _RowDivider(),
-              _SettingRow(
-                title: 'Sing along',
-                detail:
-                    'When someone sings over the DJ, play my music a touch '
-                    'later so their voice lands on the beat. Whoever sings '
-                    'hears the others slightly late. Headphones help a lot.',
-                trailing: Switch(
-                  key: const ValueKey('sing-along-follow'),
-                  value: YappaAudioPreferences.singAlongFollow,
-                  onChanged: (value) => _run(() async {
-                    await YappaAudioPreferences.setSingAlongFollow(value);
-                  }),
-                ),
-              ),
-              if (YappaAudioPreferences.singAlongFollow) ...[
-                const SizedBox(height: 8),
-                _SliderSetting(
-                  sliderKey: const ValueKey('sing-along-fine-tune'),
-                  label: 'Sing along timing',
-                  hint:
-                      'Singer sounds ahead of the beat? Move right. Behind? '
-                      'Move left.',
-                  valueText: _singFineTuneLabel(
-                    YappaAudioPreferences.singAlongFineTuneMs,
-                  ),
-                  value: YappaAudioPreferences.singAlongFineTuneMs.toDouble(),
-                  min: -YappaAudioPreferences.singAlongFineTuneLimitMs
-                      .toDouble(),
-                  max: YappaAudioPreferences.singAlongFineTuneLimitMs
-                      .toDouble(),
-                  onChanged: (value) => _run(() async {
-                    await YappaAudioPreferences.setSingAlongFineTuneMs(
-                      (value / 5).round() * 5,
-                    );
+                    await YappaAudioPreferences.setDuckLevel(value);
                   }),
                 ),
               ],
@@ -768,9 +742,6 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
 
 TextStyle get _detailStyle =>
     TextStyle(color: NewChatColors.textMuted, fontSize: 12.5, height: 1.35);
-
-String _singFineTuneLabel(int ms) =>
-    ms == 0 ? 'Off' : '${ms > 0 ? '+' : ''}$ms ms';
 
 class _InputModeOption {
   final YappaVoiceInputMode mode;

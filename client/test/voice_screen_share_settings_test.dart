@@ -234,7 +234,7 @@ void main() {
         ('auto-gain-control', () => YappaAudioPreferences.autoGainControl),
         ('duck-for-voice', () => YappaAudioPreferences.duckForVoice),
         ('duck-for-speech', () => YappaAudioPreferences.duckForSpeech),
-        ('sing-along-follow', () => YappaAudioPreferences.singAlongFollow),
+        ('duck-for-own-voice', () => YappaAudioPreferences.duckForOwnVoice),
       ]) {
         final finder = find.byKey(ValueKey(key));
         await tester.scrollUntilVisible(
@@ -502,7 +502,6 @@ void main() {
     await YappaAudioPreferences.setAutoGainControl(true);
     await YappaAudioPreferences.setDuckForVoice(true);
     await YappaAudioPreferences.setDuckForSpeech(true);
-    await YappaAudioPreferences.setSingAlongFollow(true);
     await YappaVideoPreferences.setScreenShareAudio(true);
     await YappaVideoPreferences.setScreenShareQuality(
       YappaScreenShareQuality.smooth1080p60,

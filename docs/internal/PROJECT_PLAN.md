@@ -2871,8 +2871,8 @@ and `client/lib/features/dj/`). Details and operating notes:
 - Sing along (2026-12-09, client only, no backend change): in a voice deck
   the DJ player is held within 35 ms of the server clock, and when one
   person is singing every other device delays its music by that person's
-  measured voice delay. Automatic, with an off switch and fine-tune in
-  Settings > Audio. Not yet checked with real audio. See DJ.md "Sing along".
+  measured voice delay. Fully automatic, no settings (the owner had the
+  switch and fine-tune removed on 2026-12-10). Not yet checked with real audio. See DJ.md "Sing along".
 - A plug.dj-style shared listening room. Off by default; the owner turns it
   on in Server Admin > DJ and picks who can listen (`viewRoles`) and who can
   queue and make playlists (`queueRoles`), the longest song (default 15 min),

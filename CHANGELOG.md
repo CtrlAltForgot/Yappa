@@ -107,6 +107,12 @@ a complete semantic-versioning policy.
   Before, the picture's own menu only had Download.
 - The message box placeholder now reads "Message" plus the channel name in
   text feeds and voice deck chats.
+- Sing along has no settings any more: the switch and timing slider are
+  gone and it always works the offset out from the call's measurements.
+  The music-dip volume slider moves smoothly instead of in 5% steps.
+- Music in voice: new "Turn music down when I talk" switch (off by
+  default) dips the DJ music on your own device while you speak in a voice
+  deck. It stops once Yappa takes you to be singing.
 - Talk over music (client only): the DJ music on a device fades to 35% (a
   setting) while someone else in its voice deck is speaking and back up
   0.7 s after they stop. Local to each device. Half as deep for the person

@@ -308,6 +308,18 @@ class SingAlongCoordinator {
   /// ducking for voices off.
   final double? Function()? duckLevel;
 
+  /// Whether other people's voices duck the music. Yes when left out.
+  final bool Function()? duckForOthers;
+
+  /// Whether this person's own voice ducks their music, for people who
+  /// cannot talk and listen at once. No when left out.
+  final bool Function()? duckForOwnVoice;
+
+  /// True while this device's microphone hears its person talking in the
+  /// call. Quicker than the media server's speaking flag, which is used as
+  /// well.
+  final bool Function()? localTalking;
+
   /// Called when this device starts or stops being the singer, so noise
   /// suppression can ease off a voice it would treat as noise.
   final void Function(bool singing)? localSinging;
@@ -321,6 +333,9 @@ class SingAlongCoordinator {
     required this.followSinger,
     this.duck,
     this.duckLevel,
+    this.duckForOthers,
+    this.duckForOwnVoice,
+    this.localTalking,
     this.localSinging,
     int Function()? now,
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
@@ -432,7 +447,7 @@ class SingAlongCoordinator {
   }
 
   /// Lowers the music while someone else in the call is making sound. A
-  /// person's own voice does not duck their own music. For someone the room
+  /// person's own voice only ducks their own music when they ask for that. For someone the room
   /// is singing along with, the music only drops halfway, so a singer is
   /// clear without the song disappearing under them.
   void _updateDuck(
@@ -446,15 +461,24 @@ class SingAlongCoordinator {
       _setDuck(null);
       return;
     }
-    final others = voicing.where((id) => id != localId).toSet();
-    if (others.isNotEmpty) _lastTalkAt = now;
+    final others = duckForOthers?.call() ?? true
+        ? voicing.where((id) => id != localId).toSet()
+        : const <String>{};
+    // Someone singing needs to hear the song, so once this person is the
+    // singer their own voice stops ducking it.
+    final me =
+        (duckForOwnVoice?.call() ?? false) &&
+        singer != localId &&
+        (voicing.contains(localId) || (localTalking?.call() ?? false));
+    if (others.isNotEmpty || me) _lastTalkAt = now;
     if (now - _lastTalkAt >= _duckHoldMs) {
       _setDuck(null);
       return;
     }
     // While holding after the last word, keep the level as it was.
-    if (others.isEmpty) return;
-    final onlySinger = singer != null && others.every((id) => id == singer);
+    if (others.isEmpty && !me) return;
+    final onlySinger =
+        !me && singer != null && others.every((id) => id == singer);
     _setDuck(onlySinger ? (1 + level) / 2 : level);
   }
 
