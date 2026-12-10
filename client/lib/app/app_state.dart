@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
+import '../data/stored_avatar_cache.dart';
 import '../data/noise_suppression_controller.dart';
 import '../data/dj_controller.dart';
 import '../data/tts_controller.dart';
@@ -115,6 +116,7 @@ class AppState extends ChangeNotifier {
     _voicesVisible = visible;
     notifyListeners();
   }
+
   final SecretStorage _secretStorage;
   late final YuidIdentityService _yuidIdentity = YuidIdentityService(
     secretStorage: _secretStorage,
@@ -159,6 +161,7 @@ class AppState extends ChangeNotifier {
   final Map<String, bool> _audioMuteAutoMutedMicByServerId = {};
   final Map<String, String> _localDisplayNamesByAccount = {};
   final Map<String, String> _localAvatarSourcesByAccount = {};
+  final StoredAvatarCache _storedAvatars = StoredAvatarCache();
   final Map<String, Map<String, double>> _voiceMemberVolumesByServerId = {};
 
   /// Categories and app placement per server. A server missing here, or
@@ -387,8 +390,30 @@ class AppState extends ChangeNotifier {
   bool get isBusy => _isBusy;
   String? get lastError => _lastError;
 
-  Future<Uint8List> downloadNetworkAsset(String url) =>
-      _api.downloadNetworkAsset(url);
+  /// Downloads a picture. A profile picture stored on a server arrives as a
+  /// path on that server (`/uploads/<server>/avatars/<name>`): it is fetched
+  /// from the server it belongs to, and only once, because the name never
+  /// points at a different picture.
+  Future<Uint8List> downloadNetworkAsset(String url) {
+    final resolved = resolveServerAssetUrl(url);
+    return _storedAvatars.load(
+      resolved,
+      () => _api.downloadNetworkAsset(resolved),
+    );
+  }
+
+  /// Turns a server-relative asset path into a full address.
+  String resolveServerAssetUrl(String url) {
+    final trimmed = url.trim();
+    if (!trimmed.startsWith('/')) return trimmed;
+    final owner =
+        _serverById(StoredAvatarCache.storedServerId(trimmed)) ??
+        _serverById(selectedServerId);
+    final address = owner?.address ?? '';
+    if (address.isEmpty) return trimmed;
+    return '${_api.normalizeBaseUrl(address)}$trimmed';
+  }
+
   bool get isSelectedServerUnreachable =>
       selectedServerId.isNotEmpty && _unreachableServerId == selectedServerId;
   String get currentUsername => _currentUsername ?? 'Offline';
@@ -3510,7 +3535,12 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<String?> updateCurrentUserAvatar({String? avatarSource}) async {
+  /// Sets the current user's profile picture from the picked file's [bytes],
+  /// or removes it when [bytes] is null.
+  Future<String?> updateCurrentUserAvatar({
+    Uint8List? bytes,
+    String fileName = 'avatar',
+  }) async {
     final serverId = selectedServerId;
     final server = _serverById(serverId);
     final token = _tokensByServerId[serverId];
@@ -3523,22 +3553,26 @@ class AppState extends ChangeNotifier {
     }
 
     try {
-      final updatedUser = await _api.updateCurrentUserSettings(
-        baseUrl: server.address,
-        token: token,
-        avatarUrl: avatarSource == null || avatarSource.trim().isEmpty
-            ? null
-            : avatarSource,
-      );
+      final Member updatedUser;
+      if (bytes == null) {
+        updatedUser = await _api.updateCurrentUserSettings(
+          baseUrl: server.address,
+          token: token,
+          avatarUrl: null,
+        );
+      } else {
+        updatedUser = await _api.uploadCurrentUserAvatar(
+          baseUrl: server.address,
+          token: token,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
 
       final members = List<Member>.from(
         _membersByServer[serverId] ?? const <Member>[],
       );
       final userId = _userIdByServerId[serverId];
-      final requestedAvatar =
-          avatarSource == null || avatarSource.trim().isEmpty
-          ? null
-          : avatarSource;
       var replaced = false;
       for (var i = 0; i < members.length; i++) {
         final member = members[i];
@@ -3547,7 +3581,7 @@ class AppState extends ChangeNotifier {
           members[i] = _mergeProfileUpdate(
             member,
             updatedUser,
-            requestedAvatar: requestedAvatar,
+            requestedAvatar: updatedUser.avatarUrl,
             avatarWasUpdated: true,
           );
           replaced = true;
@@ -3561,6 +3595,10 @@ class AppState extends ChangeNotifier {
       await _persist();
       return null;
     } on ApiException catch (error) {
+      if (error.statusCode == 404 && error.code != 'user_not_found') {
+        return 'This server needs updating before it can take profile '
+            'pictures. Ask its owner to update it in Server Admin.';
+      }
       return error.message;
     } catch (_) {
       return 'Could not update your profile picture right now.';

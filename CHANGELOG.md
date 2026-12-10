@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Profile pictures can be up to 20 MB (was 1 MB, and in practice about
+  190 KB before the server refused them with "The request body exceeds this
+  server limit."). They are now uploaded and stored as files on the server
+  instead of inside the database, downloaded once per device, and animated
+  at any accepted size. Existing pictures are moved over when the backend
+  updates. Needs the matching backend update.
+- Voice call tiles take on a gradient in the colors of each person's
+  profile picture.
 - The message box is one compact box with the attach, text to speech and
   send buttons inside it, so it fits the narrow voice chat panel. A long
   channel name in the placeholder is cut short instead of wrapping.

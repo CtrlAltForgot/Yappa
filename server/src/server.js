@@ -27,6 +27,11 @@ const {
 } = require('./roles');
 const { PROFILE_FONT_IDS, parseProfileFont, storedProfileFont } = require('./profile-fonts');
 const {
+  AVATAR_DEFAULT_MAX_BYTES,
+  createAvatarStore,
+  decodeAvatarDataUri,
+} = require('./avatars');
+const {
   parseVoiceSettingsPatch,
   serializeVoiceSettingsForStorage,
   storedVoiceSettings,
@@ -239,6 +244,11 @@ const ATTACHMENT_URL_TTL_SECONDS = integerEnvironmentValue(
   'ATTACHMENT_URL_TTL_SECONDS',
   15 * 60,
   { min: 60, max: 3600 },
+);
+const AVATAR_MAX_BYTES = integerEnvironmentValue(
+  'AVATAR_MAX_BYTES',
+  AVATAR_DEFAULT_MAX_BYTES,
+  { min: 64 * 1024, max: 100 * 1024 * 1024 },
 );
 const DURABLE_STORAGE_CRITICAL_FREE_BYTES = integerEnvironmentValue(
   'DURABLE_STORAGE_CRITICAL_FREE_BYTES',
@@ -1126,6 +1136,18 @@ ensureDir(sharedStorageRoot);
 ensureDir(brandingIconRoot);
 ensureDir(brandingBannerRoot);
 
+// Profile pictures live here as files. Pictures an older server kept inside
+// the database are moved out on start.
+const avatarUrlPrefix = `/uploads/${serverId}/avatars`;
+const avatarStore = createAvatarStore({
+  avatarsRoot: path.join(serverRoot, 'avatars'),
+  urlPrefix: avatarUrlPrefix,
+  randomId,
+  logFailure: (event, error) => logOperationalFailure(event, error),
+});
+avatarStore.migrateInlineAvatars(db);
+avatarStore.removeOrphans(db);
+
 function currentStorageCapacity({
   incomingBytes = 0,
   includeBackupSize = false,
@@ -1562,6 +1584,20 @@ app.use(
     fallthrough: false,
     maxAge: '1h',
   }),
+);
+
+// Each picture has its own unguessable, never reused name, so clients may
+// keep a copy for as long as they like.
+app.use(
+  avatarUrlPrefix,
+  express.static(avatarStore.root, {
+    index: false,
+    dotfiles: 'ignore',
+    immutable: true,
+    maxAge: '365d',
+  }),
+  (_req, res) =>
+    apiError(res, 404, 'avatar_not_found', 'That profile picture is gone.'),
 );
 
 function toId(value) {
@@ -6501,19 +6537,51 @@ app.patch(
       if (!cleaned) {
         patch.avatarUrl = null;
       } else {
-        if (cleaned.length > 1500000) {
-          return apiError(
-            res,
-            400,
-            'avatar_too_large',
-            'Profile picture payload is too large.',
-          );
-        }
-        if (
-          !cleaned.startsWith('data:image/') &&
-          !cleaned.startsWith('/uploads/') &&
-          !/^https?:\/\//i.test(cleaned)
-        ) {
+        if (cleaned.startsWith('data:image/')) {
+          // Older clients send the picture inline. It is stored as a file
+          // like any other upload.
+          const bytes = decodeAvatarDataUri(cleaned);
+          if (bytes && bytes.length > AVATAR_MAX_BYTES) {
+            return apiError(
+              res,
+              413,
+              'avatar_too_large',
+              'Profile picture is too large.',
+              { maxBytes: AVATAR_MAX_BYTES },
+            );
+          }
+          if (
+            !requireDurableStorage(req, res, {
+              incomingBytes: bytes ? bytes.length : 0,
+            })
+          ) {
+            return;
+          }
+          const saved = bytes ? avatarStore.saveBytes(user.id, bytes) : null;
+          if (!saved) {
+            return apiError(
+              res,
+              400,
+              'invalid_avatar_image',
+              'Profile pictures must be PNG, JPEG, GIF or WebP images.',
+            );
+          }
+          patch.avatarUrl = saved.url;
+        } else if (cleaned.startsWith('/uploads/')) {
+          // A stored picture can only be kept, not pointed at by hand:
+          // otherwise one account could claim another account's file.
+          if (cleaned !== user.avatar_url) {
+            return apiError(
+              res,
+              400,
+              'invalid_avatar_url',
+              'Upload a profile picture instead of setting its path.',
+            );
+          }
+          patch.avatarUrl = cleaned;
+        } else if (/^https?:\/\//i.test(cleaned) && cleaned.length <= 2048) {
+          patch.avatarUrl = cleaned;
+        } else {
           return apiError(
             res,
             400,
@@ -6521,7 +6589,6 @@ app.patch(
             'avatarUrl must be an image data URI or image URL.',
           );
         }
-        patch.avatarUrl = cleaned;
       }
     }
   }
@@ -6560,7 +6627,14 @@ app.patch(
 
   const updatedUser = updateUserProfile(db, user.id, patch);
   if (!updatedUser) {
+    if (patch.avatarUrl !== user.avatar_url) avatarStore.remove(patch.avatarUrl);
     return apiError(res, 404, 'user_not_found', 'User was not found.');
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(patch, 'avatarUrl') &&
+    patch.avatarUrl !== user.avatar_url
+  ) {
+    avatarStore.remove(user.avatar_url);
   }
 
   const voicePresence = getVoicePresenceForUser(updatedUser.id);
@@ -6575,6 +6649,96 @@ app.patch(
       voiceState: getVoiceMediaStateForUser(updatedUser.id),
     }),
   });
+  },
+);
+
+const avatarUpload = multer({
+  storage: multer.diskStorage({
+    destination(_req, _file, cb) {
+      cb(null, avatarStore.root);
+    },
+    filename(_req, _file, cb) {
+      cb(null, `incoming_${Date.now()}_${randomId('av')}.upload`);
+    },
+  }),
+  limits: {
+    fileSize: AVATAR_MAX_BYTES,
+    files: 1,
+    fields: 2,
+    fieldSize: 1024,
+  },
+}).single('file');
+
+// Uploads a profile picture as a file, so it is not held to the small JSON
+// body limit and members download it once instead of with every member list.
+app.post(
+  '/api/users/me/avatar',
+  authRequired,
+  uploadRateLimit,
+  (req, res, next) => {
+    if (expectedRequestBytes(req) > AVATAR_MAX_BYTES + 64 * 1024) {
+      return apiError(
+        res,
+        413,
+        'avatar_too_large',
+        'Profile picture is too large.',
+        { maxBytes: AVATAR_MAX_BYTES },
+      );
+    }
+    if (!requireDurableStorage(req, res)) return undefined;
+    return avatarUpload(req, res, (error) => {
+      if (
+        error instanceof multer.MulterError &&
+        error.code === 'LIMIT_FILE_SIZE'
+      ) {
+        return apiError(
+          res,
+          413,
+          'avatar_too_large',
+          'Profile picture is too large.',
+          { maxBytes: AVATAR_MAX_BYTES },
+        );
+      }
+      return next(error);
+    });
+  },
+  (req, res) => {
+    const user = req.auth.user;
+    if (!req.file) {
+      return apiError(
+        res,
+        400,
+        'missing_file',
+        'No profile picture was uploaded.',
+      );
+    }
+    const saved = avatarStore.adoptUpload(user.id, req.file.path);
+    if (!saved) {
+      return apiError(
+        res,
+        400,
+        'invalid_avatar_image',
+        'Profile pictures must be PNG, JPEG, GIF or WebP images.',
+      );
+    }
+    const updatedUser = updateUserProfile(db, user.id, { avatarUrl: saved.url });
+    if (!updatedUser) {
+      avatarStore.remove(saved.url);
+      return apiError(res, 404, 'user_not_found', 'User was not found.');
+    }
+    avatarStore.remove(user.avatar_url);
+
+    const voicePresence = getVoicePresenceForUser(updatedUser.id);
+    emitPresence();
+    return res.status(201).json({
+      ok: true,
+      user: serializeUser(updatedUser, {
+        isOnline: getOnlineUserIds().has(updatedUser.id),
+        voiceChannelId: voicePresence?.voiceChannelId || null,
+        voiceJoinedAt: voicePresence?.voiceJoinedAt || null,
+        voiceState: getVoiceMediaStateForUser(updatedUser.id),
+      }),
+    });
   },
 );
 

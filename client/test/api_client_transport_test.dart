@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -118,5 +121,71 @@ void main() {
     expect(requestedUri.host, '203.0.113.10');
     expect(requestedUri.queryParameters['grant'], 'signed');
     expect(bytes, <int>[1, 2, 3, 4]);
+  });
+
+  test('a profile picture is uploaded as a file, not inside JSON', () async {
+    late http.BaseRequest sent;
+    late List<int> body;
+    final api = ApiClient(
+      clientFactory: (_) => MockClient.streaming((request, stream) async {
+        sent = request;
+        body = await stream.toBytes();
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'ok': true,
+                'user': {
+                  'id': '7',
+                  'username': 'ajax',
+                  'displayName': 'Ajax',
+                  'avatarUrl': '/uploads/srv_1/avatars/u7_1_av_abc.gif',
+                },
+              }),
+            ),
+          ),
+          201,
+        );
+      }),
+    );
+
+    // Far larger than the server's 256 KB JSON limit.
+    final picture = Uint8List(3 * 1024 * 1024)..setAll(0, 'GIF89a'.codeUnits);
+    final member = await api.uploadCurrentUserAvatar(
+      baseUrl: 'https://chat.example.com',
+      token: 'token-1',
+      bytes: picture,
+      fileName: 'party.gif',
+    );
+
+    expect(sent.method, 'POST');
+    expect(sent.url.toString(), 'https://chat.example.com/api/users/me/avatar');
+    expect(sent.headers['Authorization'], 'Bearer token-1');
+    expect(sent.headers['content-type'], startsWith('multipart/form-data'));
+    expect(body.length, greaterThan(picture.length));
+    expect(
+      latin1.decode(body.sublist(0, 400)),
+      allOf(contains('name="file"'), contains('filename="party.gif"')),
+    );
+    expect(member.avatarUrl, '/uploads/srv_1/avatars/u7_1_av_abc.gif');
+  });
+
+  test('a server too old for picture uploads answers with its 404', () async {
+    final api = ApiClient(
+      clientFactory: (_) => MockClient((request) async {
+        return http.Response('Cannot POST /api/users/me/avatar', 404);
+      }),
+    );
+    await expectLater(
+      api.uploadCurrentUserAvatar(
+        baseUrl: 'https://chat.example.com',
+        token: 'token-1',
+        bytes: Uint8List.fromList([1]),
+        fileName: 'a.png',
+      ),
+      throwsA(
+        isA<ApiException>().having((e) => e.statusCode, 'statusCode', 404),
+      ),
+    );
   });
 }

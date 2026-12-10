@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Profile pictures can now be up to 20 MB, so bigger animated GIFs work.
+  Uploading one no longer fails with "The request body exceeds this server
+  limit." Your server needs the latest Yappa backend for this; pictures
+  set after that update show as initials on older versions of the app.
+- In a voice call, each person's tile is now tinted with a gradient in the
+  colors of their profile picture.
 - New: text to speech in voice channels. Join a voice channel, type in its
   chat, and your message is read out loud to everyone in the call, which is
   handy if you have no mic. The speaker button beside the message box lets
