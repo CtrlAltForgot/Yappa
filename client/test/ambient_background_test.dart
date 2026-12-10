@@ -33,8 +33,8 @@ void main() {
       AmbientPace.isSlow([...List.filled(50, 2000), ...List.filled(10, 90000)]),
       isFalse,
     );
-    expect(AmbientPace.stepDown(AmbientPace.full), 10);
-    expect(AmbientPace.stepDown(10), 5);
+    expect(AmbientPace.full, 10);
+    expect(AmbientPace.stepDown(AmbientPace.full), 5);
     expect(AmbientPace.stepDown(5), 0);
     expect(AmbientPace.stepDown(0), 0);
   });
@@ -137,6 +137,30 @@ void main() {
     await YappaAppearance.load();
     expect(YappaAppearance.movingBackground, isFalse);
     await YappaAppearance.setMovingBackground(true);
+  });
+
+  test('the glow slider leaves the default look alone and can go light', () {
+    const dark = Color(0xFF7B1424);
+    const light = Color(0xFFDA5368);
+    const standard = YappaAppearance.defaultGlowLevel;
+    expect(AmbientBackgroundPainter.strengthFor(standard), 1);
+    expect(AmbientBackgroundPainter.shade(dark, light, standard), dark);
+    expect(AmbientBackgroundPainter.shade(dark, light, 0), dark);
+    expect(AmbientBackgroundPainter.shade(dark, light, 1), light);
+    expect(AmbientBackgroundPainter.strengthFor(0), inInclusiveRange(0.4, 0.6));
+    expect(AmbientBackgroundPainter.strengthFor(1), inInclusiveRange(1.8, 2.1));
+  });
+
+  test('the glow level is remembered and stays in range', () async {
+    SharedPreferences.setMockInitialValues({});
+    await YappaAppearance.load();
+    expect(YappaAppearance.glowLevel, YappaAppearance.defaultGlowLevel);
+    await YappaAppearance.setGlowLevel(3);
+    expect(YappaAppearance.glowLevel, 1);
+    await YappaAppearance.setGlowLevel(0.8, save: false);
+    await YappaAppearance.load();
+    expect(YappaAppearance.glowLevel, 1);
+    await YappaAppearance.setGlowLevel(YappaAppearance.defaultGlowLevel);
   });
 
   test('a selected row has no outline and fades out to the right', () {

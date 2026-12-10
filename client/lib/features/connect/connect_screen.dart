@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
+import '../../app/yappa_fonts.dart';
 import '../../models/server_model.dart';
 import '../../shared/network_asset_scope.dart';
 import '../settings/yappa_settings_dialog.dart';
@@ -875,9 +876,12 @@ class _ServerPickerTile extends StatelessWidget {
                                   server.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 18,
+                                  style: YappaFonts.brandStyle(
+                                    const TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 18,
+                                    ),
+                                    server.brandFont,
                                   ),
                                 ),
                               ),

@@ -634,15 +634,23 @@ class MessageInputState extends State<MessageInput> {
                 key: const ValueKey('composer-box'),
                 duration: const Duration(milliseconds: 120),
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                // A soft pill with no outline. Focus shows as a glow of the
+                // accent under it rather than a line around it.
                 decoration: BoxDecoration(
-                  color: NewChatColors.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: _focusNode.hasFocus
-                        ? NewChatColors.accentGlow
-                        : NewChatColors.outline,
-                    width: 1.2,
+                  color: Color.alphaBlend(
+                    const Color(0x12FFFFFF),
+                    NewChatColors.panel,
                   ),
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(
+                      color: NewChatColors.accentSoft.withValues(
+                        alpha: _focusNode.hasFocus ? 0.38 : 0,
+                      ),
+                      blurRadius: 26,
+                      spreadRadius: -6,
+                    ),
+                  ],
                 ),
                 child: child,
               ),
@@ -850,8 +858,8 @@ class _ComposerTool extends StatelessWidget {
           width: 36,
           height: 36,
           decoration: BoxDecoration(
-            color: filled ? NewChatColors.accent : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            gradient: filled ? yappaAccentGradient() : null,
+            borderRadius: BorderRadius.circular(18),
           ),
           child: busy
               ? const Padding(

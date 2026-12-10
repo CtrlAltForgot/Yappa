@@ -265,6 +265,44 @@ async function run() {
     assert.equal(cleared.json.user.nameFont, null);
     assert.equal(cleared.json.user.messageFont, 'lora');
     assert.equal(cleared.json.user.name, 'Font Fan');
+
+    // The server's own font (branding.font): owner only, bundled ids only.
+    const before = await call(member, 'GET', '/api/server');
+    assert.equal(before.json.server.branding.font, null);
+    assert.equal(
+      (await call(member, 'PATCH', '/api/admin/server', { branding: { font: 'unifraktur' } })).status,
+      403,
+    );
+    const badBrand = await call(owner, 'PATCH', '/api/admin/server', {
+      branding: { font: 'Comic Sans' },
+    });
+    assert.equal(badBrand.status, 400);
+    assert.equal(badBrand.json.error.code, 'invalid_branding_font');
+    const branded = await call(owner, 'PATCH', '/api/admin/server', {
+      branding: { font: 'Unifraktur' },
+    });
+    assert.equal(branded.status, 200);
+    assert.equal(branded.json.server.branding.font, 'unifraktur');
+    // An older client saves branding without the key: the font stays.
+    const older = await call(owner, 'PATCH', '/api/admin/server', {
+      branding: { accentColor: '#112233' },
+    });
+    assert.equal(older.json.server.branding.font, 'unifraktur');
+    assert.equal((await call(member, 'GET', '/api/server')).json.server.branding.font, 'unifraktur');
+    const unbranded = await call(owner, 'PATCH', '/api/admin/server', {
+      branding: { font: null },
+    });
+    assert.equal(unbranded.json.server.branding.font, null);
+    // Server-name-only faces are not profile fonts.
+    assert.equal(
+      (await call(member, 'PATCH', '/api/users/me', { nameFont: 'unifraktur' })).status,
+      400,
+    );
+    assert.equal(
+      (await call(owner, 'PATCH', '/api/admin/server', { branding: { font: 'lora' } })).json
+        .server.branding.font,
+      'lora',
+    );
   } finally {
     watcher.close();
   }

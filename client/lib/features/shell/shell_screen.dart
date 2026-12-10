@@ -1382,16 +1382,8 @@ class _SidebarVoiceControlDock extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
-          color: NewChatColors.surface,
+          color: NewChatColors.hover,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: NewChatColors.outline),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x22000000),
-              blurRadius: 14,
-              offset: Offset(0, 6),
-            ),
-          ],
         ),
         child: Row(
           children: [
@@ -1515,7 +1507,7 @@ class _SidebarVoiceControlDivider extends StatelessWidget {
     return Container(
       width: 1,
       height: 22,
-      color: NewChatColors.outline,
+      color: NewChatColors.hairline,
       margin: const EdgeInsets.symmetric(horizontal: 2),
     );
   }

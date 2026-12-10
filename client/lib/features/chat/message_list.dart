@@ -18,6 +18,7 @@ import '../../models/member_model.dart';
 import '../../models/message_model.dart';
 import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
+import '../../shared/window_activity.dart';
 import 'attachment_players.dart';
 
 final RegExp _messageUrlRegex = RegExp(
@@ -713,22 +714,23 @@ class _MessageDayDivider extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-      child: Row(
-        children: [
-          Expanded(child: Divider(color: NewChatColors.outline)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: NewChatColors.textMuted,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
+      // A small pill in the middle; no lines across the chat.
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(
+            color: NewChatColors.hover,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: NewChatColors.textMuted,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          Expanded(child: Divider(color: NewChatColors.outline)),
-        ],
+        ),
       ),
     );
   }
@@ -773,7 +775,6 @@ class _MessageHoverActions extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       child: Container(
         decoration: BoxDecoration(
-          border: Border.all(color: NewChatColors.outline),
           borderRadius: BorderRadius.circular(10),
           boxShadow: const [
             BoxShadow(
@@ -1531,14 +1532,16 @@ class _DecryptedImageState extends State<_DecryptedImage> {
   Widget build(BuildContext context) {
     final bytes = _bytes;
     if (bytes != null) {
-      return Image.memory(
-        bytes,
-        fit: widget.fit,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) => _placeholder(
-          Text(
-            'Could not load image preview',
-            style: TextStyle(color: NewChatColors.textMuted),
+      return PlaysOnlyInFront(
+        child: Image.memory(
+          bytes,
+          fit: widget.fit,
+          gaplessPlayback: true,
+          errorBuilder: (context, error, stackTrace) => _placeholder(
+            Text(
+              'Could not load image preview',
+              style: TextStyle(color: NewChatColors.textMuted),
+            ),
           ),
         ),
       );

@@ -8,18 +8,28 @@ import 'package:yappa/app/theme.dart';
 import 'package:yappa/app/yappa_fonts.dart';
 import 'package:yappa/features/settings/user_settings_dialog.dart';
 import 'package:yappa/models/member_model.dart';
+import 'package:yappa/models/server_model.dart';
 
 void main() {
   group('YappaFonts', () {
-    test('matches the server allowlist', () {
+    test('matches the server allowlists', () {
       final source = File('../server/src/profile-fonts.js').readAsStringSync();
-      final start = source.indexOf('PROFILE_FONT_IDS = Object.freeze([');
-      final end = source.indexOf(']);', start);
-      final ids = RegExp(r"'([a-z0-9-]+)'")
-          .allMatches(source.substring(start, end))
-          .map((m) => m.group(1))
-          .toList();
-      expect(ids, YappaFonts.all.map((f) => f.id).toList());
+      List<String?> idsIn(String list) {
+        final start = source.indexOf('$list = Object.freeze([');
+        final end = source.indexOf(']);', start);
+        return RegExp(r"'([a-z0-9-]+)'")
+            .allMatches(source.substring(start, end))
+            .map((m) => m.group(1))
+            .toList();
+      }
+
+      final profile = idsIn('PROFILE_FONT_IDS');
+      expect(profile, YappaFonts.forProfiles.map((f) => f.id).toList());
+      // Server names may also use the display faces listed after them.
+      expect([
+        ...profile,
+        ...idsIn('BRANDING_FONT_IDS'),
+      ], YappaFonts.all.map((f) => f.id).toList());
     });
 
     test('every font is declared and shipped with a license', () {
@@ -46,6 +56,50 @@ void main() {
       expect(YappaFonts.byId('unknown-future-font'), isNull);
       expect(YappaFonts.familyFor(null), isNull);
       expect(YappaFonts.forInterface.any((f) => f.id == 'pacifico'), isFalse);
+    });
+
+    test('styles a server name in the server font', () {
+      const base = TextStyle(fontSize: 20, fontWeight: FontWeight.w800);
+      expect(YappaFonts.brandStyle(base, null), same(base));
+      expect(YappaFonts.brandStyle(base, ''), same(base));
+      expect(YappaFonts.brandStyle(base, 'from-a-newer-yappa'), same(base));
+
+      final gothic = YappaFonts.brandStyle(base, 'unifraktur');
+      expect(gothic.fontFamily, 'YappaUnifraktur');
+      expect(gothic.fontWeight, FontWeight.w400);
+      expect(gothic.fontSize, greaterThan(20));
+
+      final engraved = YappaFonts.brandStyle(base, 'cinzel');
+      expect(engraved.fontFamily, 'YappaCinzel');
+      expect(engraved.fontWeight, FontWeight.w800);
+      // Bold is only kept where a Bold file ships.
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      for (final font in YappaFonts.all) {
+        final block = pubspec
+            .split('family: ${font.family}\n')[1]
+            .split('- family:')[0];
+        expect(block.contains('weight: 700'), font.hasBold, reason: font.id);
+      }
+    });
+
+    test('a server record keeps, clears or does not know its name font', () {
+      Map<String, dynamic> json(Object? branding) => {
+        'id': 's',
+        'name': 'mishka\'s lair',
+        'branding': ?branding,
+      };
+      expect(
+        ChatServer.fromJson(json({'font': 'Unifraktur'})).brandFont,
+        'unifraktur',
+      );
+      expect(ChatServer.fromJson(json({'font': null})).brandFont, '');
+      expect(ChatServer.fromJson(json(<String, dynamic>{})).brandFont, '');
+      expect(ChatServer.fromJson(json(null)).brandFont, isNull);
+      final saved = ChatServer.fromJson(json({'font': 'cinzel'}));
+      expect(ChatServer.fromJson(saved.toJson()).brandFont, 'cinzel');
+      // A cleared font replaces the old one; an unknown one does not.
+      expect(saved.copyWith(brandFont: '').brandFont, '');
+      expect(saved.copyWith().brandFont, 'cinzel');
     });
   });
 
@@ -150,7 +204,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('settings-nav-fonts')));
     await tester.pumpAndSettle();
-    for (final font in YappaFonts.all) {
+    for (final font in YappaFonts.forProfiles) {
       expect(find.byKey(ValueKey('name-font-${font.id}')), findsOneWidget);
       expect(find.byKey(ValueKey('message-font-${font.id}')), findsOneWidget);
     }

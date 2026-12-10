@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
 import '../data/stored_avatar_cache.dart';
+import '../data/coalescing_runner.dart';
 import '../data/decrypted_attachment_cache.dart';
 import '../data/mic_send_plan.dart';
 import '../data/noise_suppression_controller.dart';
@@ -170,6 +171,8 @@ class AppState extends ChangeNotifier {
   final Map<String, Future<MlsServerRuntime>> _mlsRuntimeFuturesByServerId = {};
   final Map<String, MlsChannelRuntime> _mlsChannelsByChannelId = {};
   final Map<String, MlsChannelStartup> _mlsStartupByChannelId = {};
+  final CoalescingRunner<String> _mlsChannelSync = CoalescingRunner();
+  final Set<String> _prewarmingServerIds = {};
 
   /// Messages this device wrote that the server has not confirmed yet. They
   /// are shown straight away and never persisted with the channel history.
@@ -284,6 +287,7 @@ class AppState extends ChangeNotifier {
        _selectedServerId = selectedServerId,
        _selectedChannelId = selectedChannelId {
     _micInput.addListener(_handleMicInputChanged);
+    _micInput.meter.addListener(_syncVoiceActivityFromMic);
     _voiceTransport.addListener(_handleVoiceTransportChanged);
     _voiceTransport.onLocalIceCandidate = _handleLocalVoiceIceCandidate;
     _mediaE2ee = MediaE2eeCoordinator(
@@ -469,6 +473,13 @@ class AppState extends ChangeNotifier {
   MicInputSnapshot get micInputSnapshot => _micInput.snapshot;
   bool get micPermissionGranted => _micInput.hasPermission;
   bool get micCaptureActive => _micInput.isCapturing;
+
+  /// Fires for every microphone reading, many times a second while the
+  /// microphone is on. [micInputLevel], [micInputPeak] and
+  /// [micInputThreshold] change without this app state notifying, so that a
+  /// call does not rebuild the whole window for each reading; a level meter
+  /// listens here instead.
+  Listenable get micInputMeter => _micInput.meter;
   double get micInputLevel => _micInput.level;
   double get micInputPeak => _micInput.peak;
   double get micInputThreshold => _micInput.threshold;
@@ -1736,6 +1747,7 @@ class AppState extends ChangeNotifier {
 
       await _loadMembers(serverId: auth.server.id, token: auth.token);
       await _loadInitialMessagesForServer(auth.server.id, auth.token);
+      unawaited(_prewarmEncryptedChannels(auth.server.id, auth.token));
       _connectRealtime(auth.server.id, auth.token);
 
       _lastError = null;
@@ -1794,40 +1806,44 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    if (!_refreshedMessageChannelIds.contains(channelId)) {
-      final server = _serverById(selectedServerId);
-      final token = _tokensByServerId[selectedServerId];
-      final channel = _channelById(channelId);
-
-      if (server != null &&
-          token != null &&
-          channel != null &&
-          channel.hasTextFeed) {
-        try {
-          if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
-              channel.encryptionVersion == 1) {
-            await _synchronizeEncryptedChannel(
-              server: server,
-              token: token,
-              channel: channel,
-            );
-          } else if (channel.allowsPlaintextMessaging) {
-            await _refreshPlaintextMessageHistory(
-              server: server,
-              token: token,
-              channel: channel,
-            );
-            _refreshedMessageChannelIds.add(channel.id);
-          }
-        } catch (_) {
-          // Keep the cached feed available during a temporary outage.
-        }
-      }
-    }
-
+    // Show the channel straight away. Its history loads behind it: an
+    // encrypted feed (every voice deck chat is one) needs several server
+    // round trips to synchronize, and waiting for them here made the click
+    // feel stuck.
     _selectedChannelId = channelId;
     notifyListeners();
-    await _persist();
+    unawaited(_persist());
+
+    if (_refreshedMessageChannelIds.contains(channelId)) return;
+    final server = _serverById(selectedServerId);
+    final token = _tokensByServerId[selectedServerId];
+    final channel = _channelById(channelId);
+    if (server == null ||
+        token == null ||
+        channel == null ||
+        !channel.hasTextFeed) {
+      return;
+    }
+    try {
+      if (channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+          channel.encryptionVersion == 1) {
+        await _synchronizeEncryptedChannel(
+          server: server,
+          token: token,
+          channel: channel,
+        );
+      } else if (channel.allowsPlaintextMessaging) {
+        await _refreshPlaintextMessageHistory(
+          server: server,
+          token: token,
+          channel: channel,
+        );
+        _refreshedMessageChannelIds.add(channel.id);
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep the cached feed available during a temporary outage.
+    }
   }
 
   /// Clicking an already selected encrypted feed that never finished
@@ -2963,6 +2979,8 @@ class AppState extends ChangeNotifier {
     String? accentColor,
     String? iconUrl,
     String? bannerUrl,
+    String? brandFont,
+    bool setBrandFont = false,
   }) async {
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
@@ -2985,6 +3003,11 @@ class AppState extends ChangeNotifier {
 
       if (accentColor != null) {
         branding['accentColor'] = accentColor;
+      }
+
+      // Only sent when asked, so saving other branding never clears it.
+      if (setBrandFont) {
+        branding['font'] = brandFont;
       }
 
       final updatedServer = await _api.updateServerProfile(
@@ -3521,6 +3544,7 @@ class AppState extends ChangeNotifier {
     _voiceActivityReleaseTimer?.cancel();
     _disconnectRealtime();
     _micInput.removeListener(_handleMicInputChanged);
+    _micInput.meter.removeListener(_syncVoiceActivityFromMic);
     _voiceTransport.removeListener(_handleVoiceTransportChanged);
     _micInput.dispose();
     _voiceTransport.dispose();
@@ -3625,6 +3649,7 @@ class AppState extends ChangeNotifier {
 
     await _loadMembers(serverId: me.server.id, token: token);
     await _loadInitialMessagesForServer(me.server.id, token);
+    unawaited(_prewarmEncryptedChannels(me.server.id, token));
 
     if (reconnectRealtime) {
       _connectRealtime(me.server.id, token);
@@ -4548,7 +4573,77 @@ class AppState extends ChangeNotifier {
     return runtime;
   }
 
+  /// Synchronizes one encrypted feed. Calls for the same channel never
+  /// overlap: one that arrives while another is running waits for it and
+  /// then runs once more, so nothing that arrived in between is missed.
   Future<void> _synchronizeEncryptedChannel({
+    required ChatServer server,
+    required String token,
+    required ChatChannel channel,
+  }) => _mlsChannelSync.run(
+    channel.id,
+    () => _runEncryptedChannelSynchronization(
+      server: server,
+      token: token,
+      channel: channel,
+    ),
+    stillWanted: () =>
+        _tokensByServerId[server.id] == token &&
+        _channelById(channel.id) != null,
+  );
+
+  /// Prepares the server's other encrypted feeds in the background, one at
+  /// a time, so opening a voice deck chat or another encrypted channel
+  /// later shows its messages at once.
+  ///
+  /// This is one pass per connection, not recurring work: a feed that is
+  /// already synchronized is skipped, only one pass runs per server, and a
+  /// short pause between feeds keeps it from competing with the app.
+  Future<void> _prewarmEncryptedChannels(String serverId, String token) async {
+    if (!_prewarmingServerIds.add(serverId)) return;
+    try {
+      await _prewarmEncryptedChannelsOnce(serverId, token);
+    } finally {
+      _prewarmingServerIds.remove(serverId);
+    }
+  }
+
+  Future<void> _prewarmEncryptedChannelsOnce(
+    String serverId,
+    String token,
+  ) async {
+    final channelIds = _channelsForServer(serverId)
+        .where(
+          (channel) =>
+              channel.hasTextFeed &&
+              channel.encryptionMode == ChannelEncryptionMode.e2ee &&
+              channel.encryptionVersion == 1,
+        )
+        .map((channel) => channel.id)
+        .toList(growable: false);
+    for (final channelId in channelIds) {
+      final server = _serverById(serverId);
+      final channel = _channelById(channelId);
+      if (server == null || _tokensByServerId[serverId] != token) return;
+      if (channel == null ||
+          _refreshedMessageChannelIds.contains(channelId) ||
+          _mlsChannelSync.isRunning(channelId)) {
+        continue;
+      }
+      try {
+        await _synchronizeEncryptedChannel(
+          server: server,
+          token: token,
+          channel: channel,
+        );
+      } catch (_) {
+        // Opening the channel tries again.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+  }
+
+  Future<void> _runEncryptedChannelSynchronization({
     required ChatServer server,
     required String token,
     required ChatChannel channel,
@@ -5625,6 +5720,7 @@ class AppState extends ChangeNotifier {
             : server.accentColor,
         iconUrl: server.iconUrl ?? existing.iconUrl,
         bannerUrl: server.bannerUrl ?? existing.bannerUrl,
+        brandFont: server.brandFont ?? existing.brandFont,
         identityPublicKey: server.identityPublicKey.trim().isEmpty
             ? existing.identityPublicKey
             : server.identityPublicKey,

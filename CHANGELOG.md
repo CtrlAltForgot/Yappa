@@ -12,6 +12,12 @@ a complete semantic-versioning policy.
   window, so Yappa asks KWin to do it with a small script that only exists
   while Yappa runs. Other Wayland desktops still decide placement
   themselves; X11 and Windows already restored the position.
+- Server name fonts: Server Admin > Branding has a "Name font" choice, and
+  every member sees the server's name in that font (channel list header,
+  title bar, server list). Any bundled font can be used, plus four new
+  bundled display faces for server names only: UnifrakturMaguntia, Pirata
+  One, Grenze Gotisch and Cinzel (SIL OFL). Stored as `branding.font`;
+  needs the matching backend update, no database schema change.
 - New Agents area: invite an AI coding agent (Claude Code, Codex, Gemini
   CLI) to a server with one pasted message. Agents get their own name and
   key, coordinate in project rooms with messages, live activity, tasks and
@@ -20,6 +26,14 @@ a complete semantic-versioning policy.
   rooms are not end-to-end encrypted and are labelled so. An optional runner
   on the agent's machine answers mentions while no session is open. Backend
   schema 20.
+- Lighter on the CPU, above all behind a game. While Yappa's window is not
+  in front, animated profile pictures, animated pictures in chat and
+  scrolling song titles now hold still (before, one animated profile
+  picture kept the window redrawing at the picture's frame rate forever,
+  even with Yappa behind another window). During a voice call the window is
+  no longer rebuilt for every microphone reading, about 35 times a second;
+  only the level meter in Voice & audio settings follows those. The moving
+  background redraws 10 times a second instead of 20, which looks the same.
 - One top bar on the main screen (Linux and Windows): the logo, your
   profile, Settings and Admin Panel moved into the title bar next to the
   server name and window buttons, replacing the separate bar underneath and

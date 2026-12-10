@@ -319,6 +319,22 @@ interface font. A client test keeps the client and server id lists equal.
 Schema 13 is not yet deployed to Unraid; until it is, choosing a font reports
 that the server needs a newer backend.
 
+Server name font (2026-12-10): a server can show its own name in a bundled
+font. It is shared server state inside `server_config.branding_json` as
+`branding.font` (no schema change), set through `PATCH /api/admin/server`
+(`manageServer` permission; validated against `BRANDING_FONT_IDS` in
+`server/src/profile-fonts.js`; a request without the key keeps the stored
+font, null clears it), serialized as `server.branding.font` and propagated
+by the existing `server:update` broadcast. `BRANDING_FONT_IDS` is every
+profile font plus four display faces offered for server names only
+(`brandOnly` in the client catalog): UnifrakturMaguntia, Pirata One, Grenze
+Gotisch and Cinzel, fifteen bundled fonts in all. The client
+(`ChatServer.brandFont`, `YappaFonts.brandStyle`) draws the name in it in
+the channel list header, the title bar, the saved-server list and the
+Branding preview; fonts without a Bold file are drawn at regular weight.
+The picker is "Name font" in Server Admin > Branding and reports when the
+server is too old to keep the choice. Not yet deployed to Unraid.
+
 Profile pictures (2026-12-10): pictures are files, not database values.
 `POST /api/users/me/avatar` (multipart field `file`, limit `AVATAR_MAX_BYTES`,
 default 20 MB) accepts PNG, JPEG, GIF and WebP judged by the file's own
@@ -3008,6 +3024,29 @@ switch), and enhanced channels carry a small shield in the sidebar.
   2026-12-09. DJ, Files, Calendar and channel metadata are unaffected and
   remain outside end-to-end encryption.
 
+## Channel Open Latency
+
+Added 2026-12-10 after the owner saw a noticeable pause when clicking a voice
+deck. Client only; no backend or schema change.
+
+- Cause: `AppState.selectChannel` awaited the channel's first history load
+  before changing the selection. For an encrypted feed (every voice deck
+  chat) that is a full `_synchronizeEncryptedChannel`: key package
+  replenish, receive, membership reconcile, projection and the
+  history-recovery check, several server round trips.
+- `selectChannel` now switches at once and loads behind the open channel;
+  the feed shows "Preparing encrypted messaging…" until it is ready.
+- After a session is restored, `_prewarmEncryptedChannels` synchronizes the
+  server's other encrypted feeds one at a time in the background, so they
+  are normally ready before they are opened. It is one pass per connection
+  with a 400 ms pause between feeds and skips feeds already synchronized,
+  so it adds no recurring idle work.
+- `CoalescingRunner` (`client/lib/data/coalescing_runner.dart`) keeps full
+  syncs of one channel from overlapping: a call during a run waits and then
+  runs once more.
+- Not measured against the real server; the redraw cost of the chat itself
+  (inline media, background animation) was not profiled.
+
 ## Message Send Latency
 
 Added 2026-12-10 after a tester on Windows saw their own messages take 1 to 4
@@ -3030,6 +3069,25 @@ seconds to appear. Client only; no backend or schema change.
   rewrites per `MlsLocalDevice.mutate`, a `chmod` process per rewrite on
   Linux, and an OS-vault write for the receive cursor.
 - Not measured against the deployed server or with two real clients.
+
+## Idle Cost
+
+Yappa is meant to sit behind a game. Rules that keep it near zero CPU there
+(measured 2026-12-10, see CHANGELOG):
+
+- Nothing decorative moves while the window is not in front.
+  `client/lib/shared/window_activity.dart` has the signal
+  (`WindowActivity.inFront`, true only for `AppLifecycleState.resumed`) and
+  `PlaysOnlyInFront`, which holds animated pictures on their current frame.
+  Animated profile pictures, chat pictures, scrolling titles and the ambient
+  background all follow it. New looping animation must do the same.
+- Per-sample data never goes through `AppState.notifyListeners`, which
+  rebuilds the whole window. Microphone readings (25 a second in a call)
+  go to `AppState.micInputMeter`; only a level meter listens there.
+  `MicInputService` notifies the app only when permission, capturing,
+  talking or the error changes.
+- Not measured: CPU inside a real voice call (the sandbox has no LiveKit),
+  and anything on a real graphics card.
 
 ## Client Look
 

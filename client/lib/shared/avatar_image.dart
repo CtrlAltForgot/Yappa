@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'network_asset_scope.dart';
+import 'window_activity.dart';
 
 class AvatarImage extends StatefulWidget {
   final String? source;
@@ -342,10 +343,44 @@ class _AnimatedGifLayerState extends State<_AnimatedGifLayer> {
   Timer? _frameTimer;
   int _decodeGeneration = 0;
 
+  /// Whether the picture should be moving right now. It holds its current
+  /// frame while the window is not in front (or this part of the app is
+  /// covered), instead of decoding frames nobody is looking at.
+  bool _playing = true;
+  bool _tickersEnabled = true;
+
+  /// Whether a frame is being decoded or a timer is waiting to decode one.
+  bool _frameLoopRunning = false;
+
   @override
   void initState() {
     super.initState();
+    WindowActivity.inFront.addListener(_syncPlaying);
+    _playing = WindowActivity.inFront.value;
     _startDecoder();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickersEnabled = TickerMode.valuesOf(context).enabled;
+    _syncPlaying();
+  }
+
+  void _syncPlaying() {
+    final playing = WindowActivity.inFront.value && _tickersEnabled;
+    if (playing == _playing) return;
+    _playing = playing;
+    if (!playing) {
+      if (_frameTimer?.isActive ?? false) {
+        _frameTimer?.cancel();
+        _frameLoopRunning = false;
+      }
+      return;
+    }
+    if (!_frameLoopRunning && _codec != null && _frameImage != null) {
+      _decodeNextFrame(_decodeGeneration);
+    }
   }
 
   @override
@@ -359,6 +394,7 @@ class _AnimatedGifLayerState extends State<_AnimatedGifLayer> {
   Future<void> _startDecoder() async {
     final generation = ++_decodeGeneration;
     _frameTimer?.cancel();
+    _frameLoopRunning = false;
     _codec?.dispose();
     _codec = null;
     _frameImage?.dispose();
@@ -386,6 +422,7 @@ class _AnimatedGifLayerState extends State<_AnimatedGifLayer> {
   Future<void> _decodeNextFrame(int generation) async {
     final codec = _codec;
     if (!mounted || generation != _decodeGeneration || codec == null) return;
+    _frameLoopRunning = true;
     try {
       final frame = await codec.getNextFrame();
       if (!mounted || generation != _decodeGeneration) {
@@ -398,11 +435,18 @@ class _AnimatedGifLayerState extends State<_AnimatedGifLayer> {
         _firstAnimatedFrameReady = true;
       });
       previous?.dispose();
+      // The first frame is always shown; after that the loop only goes on
+      // while the picture should be moving. [_syncPlaying] restarts it.
+      if (!_playing) {
+        _frameLoopRunning = false;
+        return;
+      }
       _frameTimer = Timer(
         normalizedGifFrameDuration(frame.duration),
         () => _decodeNextFrame(generation),
       );
     } catch (_) {
+      if (generation == _decodeGeneration) _frameLoopRunning = false;
       if (mounted && generation == _decodeGeneration) {
         setState(() => _firstAnimatedFrameReady = false);
       }
@@ -411,6 +455,7 @@ class _AnimatedGifLayerState extends State<_AnimatedGifLayer> {
 
   @override
   void dispose() {
+    WindowActivity.inFront.removeListener(_syncPlaying);
     _decodeGeneration += 1;
     _frameTimer?.cancel();
     _codec?.dispose();

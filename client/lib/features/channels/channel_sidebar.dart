@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../voice/voice_member_menu.dart';
 
 import '../../app/theme.dart';
+import '../../app/yappa_fonts.dart';
 import '../../models/channel_layout_model.dart';
 import 'channel_emoji_catalog.dart';
 import '../../models/channel_model.dart';
@@ -1640,7 +1641,12 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     final bannerUrl = _resolvedAssetUrl(widget.server.bannerUrl);
 
     return Container(
-      color: NewChatColors.chrome,
+      margin: const EdgeInsets.only(
+        right: yappaPanelGap,
+        bottom: yappaPanelGap,
+      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: yappaPanelDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2456,7 +2462,11 @@ class _ServerHeader extends StatelessWidget {
                             server.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleLarge,
+                            style: YappaFonts.brandStyle(
+                              Theme.of(context).textTheme.titleLarge ??
+                                  const TextStyle(fontSize: 20),
+                              server.brandFont,
+                            ),
                           ),
                           if (tagline.isNotEmpty) ...[
                             const SizedBox(height: 4),

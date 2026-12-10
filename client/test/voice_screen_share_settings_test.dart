@@ -23,6 +23,10 @@ class _FakeAppState extends Fake implements AppState {
   double threshold = 0.18;
 
   @override
+  Listenable get micInputMeter => _meter;
+  final ValueNotifier<int> _meter = ValueNotifier<int>(0);
+
+  @override
   double get micInputLevel => level;
   @override
   double get micInputPeak => 0.52;

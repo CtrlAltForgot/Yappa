@@ -24,7 +24,14 @@ class AmbientBackground extends StatefulWidget {
   /// Whether the glow drifts. When false the same picture stays still.
   final bool moving;
 
-  const AmbientBackground({super.key, required this.moving});
+  /// How bright the glow is, 0 to 1 (see [YappaAppearance.glowLevel]).
+  final double glow;
+
+  const AmbientBackground({
+    super.key,
+    required this.moving,
+    this.glow = YappaAppearance.defaultGlowLevel,
+  });
 
   @override
   State<AmbientBackground> createState() => _AmbientBackgroundState();
@@ -137,8 +144,17 @@ class _AmbientBackgroundState extends State<AmbientBackground>
       child: CustomPaint(
         painter: AmbientBackgroundPainter(
           base: NewChatColors.background,
-          accent: NewChatColors.accent,
-          accentSoft: NewChatColors.accentSoft,
+          accent: AmbientBackgroundPainter.shade(
+            NewChatColors.accent,
+            NewChatColors.accentGlow,
+            widget.glow,
+          ),
+          accentSoft: AmbientBackgroundPainter.shade(
+            NewChatColors.accentSoft,
+            NewChatColors.accentGlow,
+            widget.glow,
+          ),
+          strength: AmbientBackgroundPainter.strengthFor(widget.glow),
           seconds: _seconds,
         ),
         child: const SizedBox.expand(),
@@ -149,12 +165,17 @@ class _AmbientBackgroundState extends State<AmbientBackground>
 
 /// How often the moving background redraws, and when it backs off.
 abstract final class AmbientPace {
-  /// Redraws a second at full pace. The drift is slow and the glow has no
-  /// edges, so this looks continuous on any display.
-  static const int full = 20;
+  /// Redraws a second at full pace. Every redraw puts the whole window
+  /// together again, so this is the main cost of the moving glow and is kept
+  /// as low as still looks continuous. The glow is faint and has no edges:
+  /// at its fastest and steepest a pixel changes by about ten of its 256
+  /// brightness steps a second, so ten redraws a second already move it one
+  /// step at a time and more would draw the same picture twice.
+  static const int full = 10;
 
-  /// Frames looked at together before deciding anything.
-  static const int windowFrames = 60;
+  /// Frames looked at together before deciding anything (three seconds at
+  /// full pace).
+  static const int windowFrames = 30;
 
   /// A typical frame slower than this means drawing the window is real work
   /// on this computer (no graphics card, or a very busy one).
@@ -171,7 +192,7 @@ abstract final class AmbientPace {
     return sorted[sorted.length ~/ 2] > slowFrameMicros;
   }
 
-  /// The next slower pace after [pace]: 20, 10, 5, then 0 (stopped).
+  /// The next slower pace after [pace]: 10, 5, then 0 (stopped).
   static int stepDown(int pace) => pace > 5 ? pace ~/ 2 : 0;
 }
 
@@ -180,6 +201,9 @@ class AmbientBackgroundPainter extends CustomPainter {
   final Color base;
   final Color accent;
   final Color accentSoft;
+
+  /// Multiplies every glow's strength; 1 is the default look.
+  final double strength;
   final ValueListenable<double> seconds;
 
   AmbientBackgroundPainter({
@@ -187,7 +211,22 @@ class AmbientBackgroundPainter extends CustomPainter {
     required this.accent,
     required this.accentSoft,
     required this.seconds,
+    this.strength = 1,
   }) : super(repaint: seconds);
+
+  /// The glow's strength multiplier at brightness [glow] (0 to 1). Exactly 1
+  /// at the default, about half at 0 and about double at 1.
+  static double strengthFor(double glow) =>
+      1 + (glow - YappaAppearance.defaultGlowLevel) * 1.45;
+
+  /// The color a glow uses at brightness [glow]: its usual dark [shade] up to
+  /// the default, then moving toward the accent's [lightest] shade, so a
+  /// light accent can really look light.
+  static Color shade(Color shade, Color lightest, double glow) {
+    const start = YappaAppearance.defaultGlowLevel;
+    final t = ((glow - start) / (1 - start)).clamp(0.0, 1.0);
+    return Color.lerp(shade, lightest, t)!;
+  }
 
   /// How strong each glow is at its center. Kept low: the color should be
   /// felt more than seen.
@@ -244,7 +283,7 @@ class AmbientBackgroundPainter extends CustomPainter {
         ..shader = RadialGradient(
           colors: [
             for (final step in _falloff)
-              color.withValues(alpha: strength * step),
+              color.withValues(alpha: (strength * step).clamp(0.0, 1.0)),
           ],
           stops: _falloffStops,
         ).createShader(rect),
@@ -265,7 +304,7 @@ class AmbientBackgroundPainter extends CustomPainter {
       Offset(0, size.height * 0.35),
       edgeRadius,
       accent,
-      edgeStrength,
+      edgeStrength * strength,
     );
 
     // The drifting part.
@@ -276,14 +315,14 @@ class AmbientBackgroundPainter extends CustomPainter {
       Offset(size.width * centers.soft.dx, size.height * centers.soft.dy),
       poolRadius,
       accentSoft,
-      softPoolStrength,
+      softPoolStrength * strength,
     );
     _glow(
       canvas,
       Offset(size.width * centers.deep.dx, size.height * centers.deep.dy),
       poolRadius,
       accent,
-      deepPoolStrength,
+      deepPoolStrength * strength,
     );
   }
 
@@ -291,5 +330,6 @@ class AmbientBackgroundPainter extends CustomPainter {
   bool shouldRepaint(AmbientBackgroundPainter oldDelegate) =>
       oldDelegate.base != base ||
       oldDelegate.accent != accent ||
-      oldDelegate.accentSoft != accentSoft;
+      oldDelegate.accentSoft != accentSoft ||
+      oldDelegate.strength != strength;
 }
