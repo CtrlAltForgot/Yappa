@@ -300,13 +300,18 @@ void main() {
     home: Scaffold(body: child),
   );
 
-  // Lets real file and timer work finish between frames.
+  // Lets real file and timer work finish between frames. A spinner means
+  // something is still running (a slow disk, for example), so wait for it
+  // rather than for a fixed time.
   Future<void> pumpReal(WidgetTester tester) async {
-    for (var i = 0; i < 6; i += 1) {
+    for (var i = 0; i < 250; i += 1) {
       await tester.pump();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
+      await tester.pump();
+      final busy = find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+      if (i >= 5 && !busy) break;
     }
     await tester.pumpAndSettle();
   }
