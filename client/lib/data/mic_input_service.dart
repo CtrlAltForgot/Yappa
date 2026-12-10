@@ -138,7 +138,7 @@ class MicInputService extends ChangeNotifier {
 
       await _safeCancelAmplitudeSubscription();
       _amplitudeSubscription = _recorder
-          .onAmplitudeChanged(const Duration(milliseconds: 70))
+          .onAmplitudeChanged(const Duration(milliseconds: 40))
           .listen(_handleAmplitude);
 
       _peakDecayTimer?.cancel();
