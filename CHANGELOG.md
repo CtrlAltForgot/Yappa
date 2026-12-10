@@ -10,7 +10,8 @@ a complete semantic-versioning policy.
   jumping with each microphone report, sliders and the sensitivity handle
   follow the pointer at once (they no longer wait for the setting to be
   saved or redraw the whole app on each step), and "Music volume while
-  turned down" moves in 1% steps instead of 5%.
+  turned down" moves in 1% steps instead of 5%. Microphone volume now ranges
+  from 50% to 150% (was up to 300%); a higher saved value becomes 150%.
 - Screen sharing starts from a go-live dialog on every platform: source
   (screens and windows, where Yappa lists them), stream quality held to the
   voice deck's ceiling, and a "Share computer sound" switch (new local

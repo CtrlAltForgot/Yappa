@@ -316,6 +316,14 @@ void main() {
     expect(find.text('$percent%'), findsOneWidget);
   });
 
+  test('microphone volume stays between 50% and 150%', () async {
+    await YappaAudioPreferences.setInputGain(3.0);
+    expect(YappaAudioPreferences.inputGain, 1.5);
+    await YappaAudioPreferences.setInputGain(0.1);
+    expect(YappaAudioPreferences.inputGain, 0.5);
+    await YappaAudioPreferences.setInputGain(1.0);
+  });
+
   group('Screen share settings page', () {
     testWidgets('has real options where Linux capture options are hidden', (
       tester,

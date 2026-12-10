@@ -28,8 +28,7 @@ class YappaAudioPreferences {
   static const _manualSensitivityKey = 'yappa_audio_manual_sensitivity';
   static const _echoCancellationKey = 'yappa_audio_echo_cancellation';
   static const _noiseSuppressionKey = 'yappa_audio_noise_suppression';
-  static const _noiseSuppressionModeKey =
-      'yappa_audio_noise_suppression_mode';
+  static const _noiseSuppressionModeKey = 'yappa_audio_noise_suppression_mode';
   static const _autoGainControlKey = 'yappa_audio_auto_gain_control';
   static const _duckForVoiceKey = 'yappa_audio_duck_for_voice';
   static const _duckForSpeechKey = 'yappa_audio_duck_for_speech';
@@ -44,6 +43,10 @@ class YappaAudioPreferences {
   static YappaVoiceInputMode voiceInputMode =
       YappaVoiceInputMode.voiceActivityDetection;
   static String pushToTalkKeyLabel = 'Mouse 4';
+
+  /// Microphone volume range: half to one and a half times.
+  static const double inputGainMin = 0.5;
+  static const double inputGainMax = 1.5;
   static double inputGain = 1.0;
   static bool automaticSensitivity = true;
   static double manualSensitivity = 0.12;
@@ -91,7 +94,10 @@ class YappaAudioPreferences {
         ? prefs.getString(_pushToTalkKeyLabelKey)!.trim()
         : 'Mouse 4';
 
-    inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(0.5, 3.0);
+    inputGain = (prefs.getDouble(_inputGainKey) ?? 1.0).clamp(
+      inputGainMin,
+      inputGainMax,
+    );
     automaticSensitivity = prefs.getBool(_automaticSensitivityKey) ?? true;
     manualSensitivity = (prefs.getDouble(_manualSensitivityKey) ?? 0.12).clamp(
       0.0,
@@ -175,7 +181,7 @@ class YappaAudioPreferences {
 
   static Future<void> setInputGain(double value) async {
     await load();
-    inputGain = value.clamp(0.5, 3.0);
+    inputGain = value.clamp(inputGainMin, inputGainMax);
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_inputGainKey, inputGain);

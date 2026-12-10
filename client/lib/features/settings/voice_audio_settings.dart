@@ -409,8 +409,8 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                 label: 'Microphone volume',
                 valueText: (value) => '${(value * 100).round()}%',
                 value: YappaAudioPreferences.inputGain,
-                min: 0.5,
-                max: 3.0,
+                min: YappaAudioPreferences.inputGainMin,
+                max: YappaAudioPreferences.inputGainMax,
                 onChanged: (value) =>
                     _live(() => YappaAudioPreferences.setInputGain(value)),
                 onChangeEnd: _dragEnded,
