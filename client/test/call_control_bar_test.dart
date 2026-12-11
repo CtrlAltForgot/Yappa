@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yappa/data/call_connection_stats.dart';
+import 'package:yappa/features/voice/call_connection_dialog.dart';
 import 'package:yappa/features/voice/call_control_bar.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -72,5 +74,60 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byKey(const ValueKey('call-bar-leave')));
     expect(left, 0);
+  });
+
+  testWidgets('connection button opens a readout that samples until closed', (
+    tester,
+  ) async {
+    var samples = 0;
+    Future<List<CallConnectionLine>> sample() async {
+      samples += 1;
+      return const [
+        CallConnectionLine(
+          peerId: null,
+          rates: CallAudioRates(route: CallRoute.directUdp, roundTripMs: 24),
+        ),
+        CallConnectionLine(
+          peerId: 'u2',
+          rates: CallAudioRates(
+            route: CallRoute.directTcp,
+            lossPercent: 4,
+            concealedPercent: 6,
+          ),
+        ),
+      ];
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: CallControlBar(
+              inCall: true,
+              onShowConnection: () => showCallConnectionDialog(
+                context: context,
+                sample: sample,
+                nameFor: (id) => id == 'u2' ? 'Ajax' : '?',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byKey(const ValueKey('call-bar-connection')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('call-bar-connection')));
+    await tester.pumpAndSettle();
+    expect(find.text('Call connection'), findsOneWidget);
+    expect(find.text('Ajax, to you'), findsOneWidget);
+    expect(
+      find.textContaining('TCP fallback', findRichText: true),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 2));
+    expect(samples, 2);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    expect(samples, 2);
   });
 }

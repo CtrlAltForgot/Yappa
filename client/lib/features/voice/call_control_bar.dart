@@ -24,6 +24,9 @@ class CallControlBar extends StatelessWidget {
   final Future<void> Function(bool value)? onSetCameraEnabled;
   final Future<void> Function(bool value)? onSetScreenShareEnabled;
 
+  /// Opens the connection readout (route, ping, packet loss).
+  final VoidCallback? onShowConnection;
+
   const CallControlBar({
     super.key,
     required this.inCall,
@@ -39,6 +42,7 @@ class CallControlBar extends StatelessWidget {
     this.onSetAudioMuted,
     this.onSetCameraEnabled,
     this.onSetScreenShareEnabled,
+    this.onShowConnection,
   });
 
   static const Color _off = Color(0xFFFF667E);
@@ -120,6 +124,16 @@ class CallControlBar extends StatelessWidget {
                 tint: screenShareEnabled ? _live : null,
                 onTap: _toggle(onSetScreenShareEnabled, !screenShareEnabled),
               ),
+              if (onShowConnection != null) ...[
+                const SizedBox(width: 8),
+                _CallRoundButton(
+                  key: const ValueKey('call-bar-connection'),
+                  tooltip: 'Call connection',
+                  icon: Icons.network_check_rounded,
+                  tint: null,
+                  onTap: onShowConnection,
+                ),
+              ],
               if (elapsed.isNotEmpty) ...[
                 const SizedBox(width: 14),
                 Text(

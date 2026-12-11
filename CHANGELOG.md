@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Calls have a connection readout (gauge button in the call controls):
+  per direction it shows the ICE route (direct UDP, TCP fallback or TURN
+  relay), ping, packet loss, concealed ("patched") audio, jitter, jitter
+  buffer and bitrate, sampled every 2 s only while open, with a Copy
+  button. Added to find why a friend hears choppy voice (his recording
+  shows the sender's Opus held to 8 kHz, its packet-loss mode).
 - New Watch tab: watch YouTube videos together. Paste a link or search,
   videos line up in a shared queue, and play, pause and seeking are shared
   by everyone who has the tab open (clients follow the server's clock;

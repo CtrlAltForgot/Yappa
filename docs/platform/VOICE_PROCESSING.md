@@ -160,6 +160,37 @@ Not verified:
   speech quality than the model alone. If High sounds processed, try the model
   alone (capture with `noiseSuppression: false` in High).
 
+## Diagnosing choppy voice
+
+2026-12-11: the owner's friend still heard "Skype-style lag every few
+seconds" on the owner's voice after the gate change. His 24 s screen
+recording (Windows client, release .20) showed:
+
+- No silent gaps at all (searched in 2 ms steps), so the track was not being
+  muted, gated or decrypt-dropped.
+- The owner's voice was cut off at 8 kHz for the whole clip, while the deck
+  asks for 96 kbit/s, which Opus sends up to 20 kHz. libopus switches to
+  SILK-only wideband (8 kHz) when in-band FEC is on and the encoder is told
+  of packet loss, so the sender was being told that packets were lost, and the
+  stutter is the receiver's jitter buffer stretching and patching over gaps.
+- The same friend's chat messages arrived 1 to 4 s late in the same call,
+  which also points at the network path (both reach him through the
+  server's home upload) rather than at audio processing.
+
+To find which leg loses packets, the call bar has a connection readout
+(`client/lib/features/voice/call_connection_dialog.dart`, stats in
+`client/lib/data/call_connection_stats.dart`, sampled by
+`VoiceTransportService.sampleConnection`). For this device's microphone it
+shows the route, ping, the loss the server reports back
+(`remote-inbound-rtp`), the sent and target bitrate; for each person heard,
+route, loss, concealed samples, jitter and jitter buffer. It samples only
+while open. "TCP fallback" as the route means the server's UDP ports
+(50000-50100) are not reachable from that device; over TCP a single lost
+packet holds up the audio behind it.
+
+On the server, `docker logs yappa-livekit` shows how each participant
+connected.
+
 ## Ideas not done
 
 - A strength slider. The native API already takes an attenuation limit in dB
