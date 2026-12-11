@@ -866,8 +866,12 @@ are described in BACKEND_UPDATES.md.
 ## Current Deployment Notes
 
 - LiveKit is pinned to `v1.13.4`.
-- LiveKit uses UDP range `50000-50100`; single-port UDP mux failed on this
-  Unraid host and must not be restored without testing.
+- LiveKit uses UDP range `50000-50100` by default. `LIVEKIT_UDP_PORT` in
+  `.env` switches to one UDP mux port (2026-12-11, for the owner's router,
+  which cannot forward ranges; the range had never been forwarded, so remote
+  members fell back to ICE/TCP and stuttered). An earlier single-port attempt
+  failed on this Unraid host for an unrecorded reason; LiveKit ignores
+  `udp_port` while `port_range_*` is also set, which may have been it.
 - LiveKit binds to `0.0.0.0` and advertises the private LAN address for LAN use.
 - The Unraid deployment has working public TLS certificates for its internal
   IP-derived API and LiveKit transport names. Direct LAN HTTP/WS listeners

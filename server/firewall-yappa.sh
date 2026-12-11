@@ -95,6 +95,12 @@ load_current_rules() {
   turn_port="${turn_port:-443}"
   udp_start="${udp_start:-50000}"
   udp_end="${udp_end:-50100}"
+  local udp_single
+  udp_single="$(read_env_value LIVEKIT_UDP_PORT)"
+  if [[ -n "$udp_single" ]]; then
+    udp_start="$udp_single"
+    udp_end="$udp_single"
+  fi
   for port in \
     "$http_port" "$https_port" "$proxy_port" "$tcp_port" \
     "$turn_port" "$udp_start" "$udp_end"; do
@@ -106,6 +112,10 @@ load_current_rules() {
   if ((10#$udp_start > 10#$udp_end)); then
     echo "LiveKit UDP firewall range is reversed." >&2
     exit 1
+  fi
+  local udp_rule="$udp_start:$udp_end"
+  if [[ "$udp_start" == "$udp_end" ]]; then
+    udp_rule="$udp_start"
   fi
   if [[ -n "$LAN_CIDR" ]] && ! validate_ipv4_cidr "$LAN_CIDR"; then
     echo "--lan-cidr must be one explicit IPv4 CIDR." >&2
@@ -121,7 +131,7 @@ load_current_rules() {
       add_rule tcp "$proxy_port" "$LAN_CIDR"
       add_rule tcp "$tcp_port" "$LAN_CIDR"
       add_rule udp "$turn_port" "$LAN_CIDR"
-      add_rule udp "$udp_start:$udp_end" "$LAN_CIDR"
+      add_rule udp "$udp_rule" "$LAN_CIDR"
       add_rule udp 41200 "$LAN_CIDR"
       ;;
     automatic-ip | custom-domain)
@@ -129,7 +139,7 @@ load_current_rules() {
       add_rule tcp "$https_port" any
       add_rule udp "$turn_port" any
       add_rule tcp "$tcp_port" any
-      add_rule udp "$udp_start:$udp_end" any
+      add_rule udp "$udp_rule" any
       if [[ -n "$LAN_CIDR" ]]; then
         add_rule udp 41200 "$LAN_CIDR"
       fi

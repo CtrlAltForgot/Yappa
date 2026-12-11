@@ -331,6 +331,9 @@ assert.match(
   /Router port forwarding \(external -> internal\):/,
 );
 assert.match(startup, /turn:\s*\n\s+enabled: true\s*\n\s+udp_port:/);
+// A single media UDP port replaces the range; LiveKit ignores it otherwise.
+assert.match(startup, /LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: \$\{LIVEKIT_UDP_PORT\}"/);
+assert.match(startup, /\$\{LIVEKIT_MEDIA_UDP_CONFIG\}\n  use_external_ip/);
 assert.match(
   startup,
   /UDP \$\{LIVEKIT_TURN_UDP_PORT:-443\} -> \$\{LIVEKIT_TURN_UDP_PORT:-443\} \(voice fallback\)/,
