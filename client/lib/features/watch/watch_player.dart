@@ -10,6 +10,7 @@ import '../../app/theme.dart';
 import '../../data/watch_controller.dart';
 import '../../data/watch_sync.dart';
 import '../../models/watch_model.dart';
+import '../../data/youtube_session.dart';
 import '../../shared/embedded_web.dart';
 
 /// Where the player page for a video lives. Tests replace it.
@@ -57,7 +58,8 @@ const watchBridgeScript = r'''
   }
   function send(event) {
     var v = video();
-    var msg = { e: event, err: failed(), id: videoId() };
+    var msg = { e: event, err: failed(), id: videoId(),
+      si: /(^|;\s*)(SAPISID|__Secure-3PAPISID)=/.test(document.cookie) };
     if (v) {
       msg.p = v.paused;
       msg.c = Math.round(v.currentTime * 1000);
@@ -122,13 +124,28 @@ const watchBridgeScript = r'''
 /// It exists only while the Watch tab is showing a video. Leaving the tab
 /// shuts the page down, so nothing decodes or plays in the background.
 class WatchPlayer extends StatefulWidget {
+  /// The one player of the run. The Watch tab shows it; while somebody is
+  /// tuned in on another screen the shell keeps it, hidden, so the sound
+  /// goes on. The same key moves the same page between the two places.
+  static final GlobalKey sharedKey = GlobalKey(debugLabel: 'watch-player');
+
   final WatchController watch;
   final WatchEmbedUri embedUri;
+
+  /// True while the player is kept for its sound only: nothing is drawn
+  /// and the page is taken off the screen.
+  final bool hidden;
+
+  /// Changing it loads the video again (after a YouTube sign-in, so the
+  /// player picks the account up).
+  final int reloadToken;
 
   const WatchPlayer({
     super.key,
     required this.watch,
     this.embedUri = youtubeEmbedUri,
+    this.hidden = false,
+    this.reloadToken = 0,
   });
 
   @override
@@ -170,6 +187,27 @@ class _WatchPlayerState extends State<WatchPlayer> {
     super.initState();
     _watch.addListener(_onRoom);
     _onRoom();
+  }
+
+  @override
+  void didUpdateWidget(WatchPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reloadToken != widget.reloadToken) {
+      final current = _watch.room.current;
+      final web = _web;
+      if (current != null && web != null) {
+        _sync.playerReloading();
+        _ignoreReadingsUntil = DateTime.now().add(const Duration(seconds: 4));
+        unawaited(
+          _load(
+            web,
+            current.video,
+            startMs: current.video.live ? 0 : _watch.positionMs,
+            play: _watch.room.playing,
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -381,6 +419,8 @@ class _WatchPlayerState extends State<WatchPlayer> {
       return;
     }
     _pageReady = true;
+    final signedIn = json['si'];
+    if (signedIn is bool) YouTubeSession.note(signedIn);
     final current = _watch.room.current;
     final shared = _shared;
     if (current == null || shared == null) return;
@@ -463,6 +503,9 @@ class _WatchPlayerState extends State<WatchPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    // Kept for its sound: the page leaves the screen (on Linux the native
+    // layer is hidden, which also stops it drawing frames).
+    if (widget.hidden) return const SizedBox.shrink();
     final web = _web;
     final current = _watch.room.current;
     // On Linux the web view is a native layer above everything Yappa

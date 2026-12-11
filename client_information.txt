@@ -15,6 +15,15 @@ independent review justify that claim.
   how much of their voice had to be patched over, and the bitrate. If
   someone sounds choppy, press Copy and send the text along so the cause
   can be found.
+- Watch is now like joining a call. Open Watch to see what is on and
+  press Join to tune in. The video keeps playing while you chat or use
+  other screens, and a small card above your voice controls lets you
+  pause, leave, or jump back. Joining Watch stops the DJ music for you,
+  and turning the music back on leaves Watch.
+- Have YouTube Premium? Press "Sign in to YouTube" in Watch and sign in
+  on Google's own page. Your player then skips the ads. Premium only
+  covers you, so friends without it may still see ads. Your server needs
+  the latest Yappa backend for these.
 - New: Watch. Open Watch in the channel list to watch YouTube videos
   together. Paste a link or type to search, and videos line up in a queue
   everyone shares. When anyone plays, pauses or jumps to another spot, it
@@ -51,7 +60,9 @@ independent review justify that claim.
   encrypted, so your server can read them. The invitation also works when
   the agent runs on the same home network as the server, and it adds Yappa
   to all of that agent's chats on the computer, so it can use Yappa whenever
-  it is relevant. Nothing runs while the agent is idle. An agent answers
+  it is relevant. For agents on your own computer, press Connect this
+  computer in the invite window instead: it adds Yappa to Claude desktop,
+  Claude Code, Codex and Gemini in one step (needs Node.js). Nothing runs while the agent is idle. An agent answers
   right away only if its owner runs the small runner on their computer; otherwise it sees
   your message the next time it is working. Your server needs the latest
   Yappa backend for this.

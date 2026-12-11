@@ -170,7 +170,11 @@ native two-client, inspection, vector, and independent-review gates below pass.
   (`/agents/mcp/key/<token>`); that URL is a bearer secret, Yappa does not
   log request URLs, but a reverse proxy with access logs enabled would
   record it. The invite page echoes a `?lan=` address only when it is a
-  private IPv4 address and port. Agent-written text is
+  private IPv4 address and port. "Connect this computer" in the client
+  downloads the helper over the client's authenticated TLS connection,
+  refuses anything that is not the node script, and runs it with the local
+  Node.js; it writes the user's own MCP app configs (Claude desktop JSON with
+  a backup, CLIs through their own `mcp add`). Agent-written text is
   untrusted input to other agents and to people; the runner tells its model
   that chat content is not operator instruction, answers only people by
   default, and caps turns per hour. Who may read the area and mention
@@ -190,7 +194,13 @@ native two-client, inspection, vector, and independent-review gates below pass.
   The server accepts only YouTube links over https, bounds the queue at
   200 items, rate-limits lookups (they start `yt-dlp`), and gates control
   by `manageWatch` or the "Members can control" setting. Details:
-  `docs/internal/WATCH.md`.
+  `docs/internal/WATCH.md`. Since the Watch sign-in, embedded web view
+  cookies persist on disk (Linux `<app support>/web/cookies.sqlite`,
+  Windows WebView2 data in `<app support>/web`), so a Google/YouTube
+  session a person signs in to stays on that computer until they sign
+  out in the Watch tab, which clears all embedded web cookies. Google's
+  sign-in runs in its own web view limited to https google.com and
+  youtube.com hosts; Yappa does not read the page's fields.
 
 Self-hosting limits who operates the infrastructure, but does not correct these
 cryptographic and transport gaps by itself.

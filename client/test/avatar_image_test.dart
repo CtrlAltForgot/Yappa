@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/shared/avatar_image.dart';
 import 'package:yappa/shared/network_asset_scope.dart';
@@ -108,5 +109,43 @@ void main() {
     final image = tester.widget<Image>(find.byType(Image));
     expect(image.image, isA<MemoryImage>());
     expect(image.fit, BoxFit.cover);
+  });
+
+  testWidgets('the fallback initial sits in the middle of a tight box', (
+    tester,
+  ) async {
+    // Voice tiles hand the avatar a tight square with nothing that centers
+    // its child, which used to pin the letter to the top-left corner.
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 160,
+            height: 160,
+            child: ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(80)),
+              child: AvatarImage(source: null, fallbackInitial: 'A', size: 160),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final box = tester.getRect(find.byType(AvatarImage));
+    // Measure the glyph itself, not the text widget's box: a tightly sized
+    // text widget fills the square but draws its letter in the corner.
+    final paragraph = tester.renderObject<RenderParagraph>(find.text('A'));
+    final letter = paragraph
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 1),
+        )
+        .single
+        .toRect()
+        .shift(paragraph.localToGlobal(Offset.zero));
+    expect(box.size, const Size(160, 160));
+    expect((letter.center.dx - box.center.dx).abs(), lessThan(1));
+    expect((letter.center.dy - box.center.dy).abs(), lessThan(1));
   });
 }

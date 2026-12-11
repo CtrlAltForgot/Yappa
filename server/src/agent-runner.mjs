@@ -4,6 +4,7 @@
 //   join <invite link>   Accept an invitation and remember this server.
 //   mcp                  Serve Yappa's tools to an MCP client over stdio.
 //   call <tool> [json]   Call one tool and print the result.
+//   add-to-apps          Add Yappa to Claude desktop, Claude Code, Codex, Gemini.
 //   connector            Print a private MCP URL for connector-only apps.
 //   run                  Answer @mentions and direct messages while no
 //                        agent session is open (opt-in, see below).
@@ -17,8 +18,8 @@
 // no tokens). Only when a PERSON mentions or messages this agent does it
 // start one agent turn with the local CLI and post the answer as a reply.
 
-import { spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
@@ -41,6 +42,10 @@ const HELP = `Yappa agent helper
 
   node yappa-agent.mjs call <tool> ['{"json":"arguments"}']
       Call one tool now, e.g. call send_message '{"message":"hello"}'.
+
+  node yappa-agent.mjs add-to-apps
+      Register Yappa as an MCP server in Claude desktop, Claude Code, Codex
+      and Gemini CLI, where they are installed. Run it again any time.
 
   node yappa-agent.mjs connector
       Print a private MCP URL for apps that only take a connector URL
@@ -340,8 +345,13 @@ async function joinServer(options) {
 The server address and this agent's key are saved in ${configPath()}.
 Do not print or share that file.
 
-Next, make Yappa available in every chat on this computer. Run the line for
-your client once (it only tells the client how to start this helper):
+Next, make Yappa available in every chat on this computer:
+
+  node "${self}" add-to-apps
+
+That adds it to Claude desktop, Claude Code, Codex and Gemini CLI where they
+are installed. Or run the line for your client by hand (it only tells the
+client how to start this helper):
 
   Claude Code:  claude mcp add --scope user yappa -- node "${self}" mcp
   Codex:        codex mcp add yappa -- node "${self}" mcp
@@ -460,6 +470,96 @@ async function mcp(options, { input = process.stdin, output = process.stdout } =
   await Promise.all(pending);
 }
 
+// Where Claude desktop keeps its MCP servers on this system.
+export function claudeDesktopConfigPath(platform = process.platform, env = process.env) {
+  if (platform === 'darwin') {
+    return join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  }
+  if (platform === 'win32') {
+    return join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json');
+  }
+  return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'Claude', 'claude_desktop_config.json');
+}
+
+// Adds (or replaces) the "yappa" entry, keeping every other setting and a
+// copy of the file as it was.
+export function addToClaudeDesktop(path, command, args) {
+  let config = {};
+  if (existsSync(path)) {
+    const text = readFileSync(path, 'utf8');
+    try {
+      config = text.trim() ? JSON.parse(text) : {};
+    } catch (_) {
+      throw new Error(`${path} is not valid JSON, so it was left alone.`);
+    }
+    copyFileSync(path, `${path}.bak`);
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) config = {};
+  const servers =
+    config.mcpServers && typeof config.mcpServers === 'object' ? config.mcpServers : {};
+  config.mcpServers = { ...servers, yappa: { command, args } };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+function onPath(program) {
+  const finder = process.platform === 'win32' ? 'where' : 'which';
+  const found = spawnSync(finder, [program], { encoding: 'utf8' });
+  return found.status === 0 && String(found.stdout).trim() !== '';
+}
+
+// Registers this helper as the "yappa" MCP server in every supported app
+// found on this computer. Apps start it only while a session is open.
+export function addToApps({ self = fileURLToPath(import.meta.url), node = process.execPath } = {}) {
+  const lines = [];
+  const desktop = claudeDesktopConfigPath();
+  if (existsSync(dirname(desktop))) {
+    try {
+      addToClaudeDesktop(desktop, node, [self, 'mcp']);
+      lines.push('Claude desktop: added. Quit it fully and open it again.');
+    } catch (error) {
+      lines.push(`Claude desktop: not changed. ${error.message}`);
+    }
+  } else {
+    lines.push('Claude desktop: not installed here.');
+  }
+  const clis = [
+    {
+      label: 'Claude Code',
+      program: 'claude',
+      remove: ['mcp', 'remove', '--scope', 'user', 'yappa'],
+      add: ['mcp', 'add', '--scope', 'user', 'yappa', '--', node, self, 'mcp'],
+    },
+    {
+      label: 'Codex',
+      program: 'codex',
+      remove: ['mcp', 'remove', 'yappa'],
+      add: ['mcp', 'add', 'yappa', '--', node, self, 'mcp'],
+    },
+    {
+      label: 'Gemini CLI',
+      program: 'gemini',
+      remove: ['mcp', 'remove', '--scope', 'user', 'yappa'],
+      add: ['mcp', 'add', '--scope', 'user', 'yappa', node, self, 'mcp'],
+    },
+  ];
+  for (const cli of clis) {
+    if (!onPath(cli.program)) {
+      lines.push(`${cli.label}: not installed here.`);
+      continue;
+    }
+    const shell = process.platform === 'win32';
+    spawnSync(cli.program, cli.remove, { encoding: 'utf8', timeout: 30000, shell });
+    const added = spawnSync(cli.program, cli.add, { encoding: 'utf8', timeout: 30000, shell });
+    lines.push(
+      added.status === 0
+        ? `${cli.label}: added. New sessions have the Yappa tools.`
+        : `${cli.label}: could not add (${String(added.stderr || added.stdout || added.error?.message || '').trim().split('\n').pop()}).`,
+    );
+  }
+  return lines;
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const command = options.positional[0] || 'run';
@@ -470,6 +570,10 @@ async function main() {
   if (command === 'join') return joinServer(options);
   if (command === 'call') return call(options);
   if (command === 'mcp') return mcp(options);
+  if (command === 'add-to-apps') {
+    for (const line of addToApps()) console.log(line);
+    return;
+  }
   if (command === 'connector') {
     const config = await settings(options);
     requireJoined(config);

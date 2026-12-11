@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../agents/server_agents_view.dart';
+import '../watch/watch_dock.dart';
 import '../watch/server_watch_view.dart';
 import '../tts/server_voices_view.dart';
 import '../tts/tts_composer_button.dart';
@@ -548,6 +549,15 @@ class _ShellScreenState extends State<ShellScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
+                                  WatchDock(
+                                    watch: widget.appState.watch,
+                                    onOpen: () => widget.appState.selectApp(
+                                      ServerAppIds.watch,
+                                    ),
+                                    hidden:
+                                        widget.appState.selectedAppId ==
+                                        ServerAppIds.watch,
+                                  ),
                                   DjMiniPlayer(
                                     controller: widget.appState.dj,
                                     currentUserId: widget

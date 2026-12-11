@@ -44,12 +44,13 @@ class WatchController extends ChangeNotifier {
   String? _serverId;
   String? _baseUrl;
   String? _token;
-  void Function(bool watching)? _emitWatching;
+  void Function(bool watching, bool observing)? _emitWatching;
 
   WatchInfo _info = WatchInfo.unavailable;
   WatchActivity _activity = WatchActivity.idle;
   WatchRoomState _room = WatchRoomState.empty;
   bool _open = false;
+  bool _joined = false;
   bool _loaded = false;
   int _clockOffsetMs = 0;
   int _bestRttMs = 1 << 30;
@@ -61,6 +62,14 @@ class WatchController extends ChangeNotifier {
 
   /// Whether the Watch view is showing on this device.
   bool get isOpen => _open;
+
+  /// Whether this device is tuned in to the room, like being in a call:
+  /// the video plays here (even with another screen open) and counts as a
+  /// viewer. Opening the tab alone only shows the room.
+  bool get joined => _joined;
+
+  /// Whether this device wants the room's state pushed to it.
+  bool get following => _open || _joined;
 
   /// False until the room has arrived once since the view opened.
   bool get loaded => _loaded;
@@ -76,15 +85,18 @@ class WatchController extends ChangeNotifier {
 
   /// True while this device is showing a video that is playing, so other
   /// sound (the DJ) can make way.
-  bool get audible => _open && _room.current != null && _room.playing;
+  bool get audible => _joined && _room.current != null && _room.playing;
 
   void attach({
     required String serverId,
     required String baseUrl,
     required String token,
-    required void Function(bool watching) emitWatching,
+    required void Function(bool watching, bool observing) emitWatching,
   }) {
-    if (_serverId != serverId) _reset();
+    if (_serverId != serverId) {
+      _reset();
+      _joined = false;
+    }
     _serverId = serverId;
     _baseUrl = baseUrl;
     _token = token;
@@ -96,6 +108,7 @@ class WatchController extends ChangeNotifier {
     _baseUrl = null;
     _token = null;
     _emitWatching = null;
+    _joined = false;
     _reset();
     notifyListeners();
   }
@@ -113,8 +126,8 @@ class WatchController extends ChangeNotifier {
   /// this device was watching.
   void handleConnected() {
     unawaited(refreshInfo());
-    if (_open) {
-      _emitWatching?.call(true);
+    if (following) {
+      _tellServer();
       unawaited(refreshState());
     }
   }
@@ -127,7 +140,7 @@ class WatchController extends ChangeNotifier {
   }
 
   void handleRealtimeState(Map<String, dynamic> json) {
-    if (!_open) return;
+    if (!following) return;
     final state = WatchRoomState.fromJson(json);
     // Without a timed round trip yet, the push itself is the best reading
     // of the server's clock.
@@ -228,21 +241,43 @@ class WatchController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// The Watch view came on screen.
+  void _tellServer() => _emitWatching?.call(_joined, _open && !_joined);
+
+  /// The Watch view came on screen: the room shows, nothing plays yet.
   void open() {
     if (_open) return;
+    final wasFollowing = following;
     _open = true;
-    _emitWatching?.call(true);
-    unawaited(refreshState());
+    _tellServer();
+    if (!wasFollowing) unawaited(refreshState());
     notifyListeners();
   }
 
-  /// The Watch view left the screen: this device stops watching.
+  /// The Watch view left the screen. A device that joined keeps playing.
   void close() {
     if (!_open) return;
     _open = false;
-    _loaded = false;
-    _emitWatching?.call(false);
+    if (!following) _loaded = false;
+    _tellServer();
+    notifyListeners();
+  }
+
+  /// Tune in: the video plays on this device until [leave], on any screen.
+  void join() {
+    if (_joined || _serverId == null || !_info.canView) return;
+    final wasFollowing = following;
+    _joined = true;
+    _tellServer();
+    if (!wasFollowing) unawaited(refreshState());
+    notifyListeners();
+  }
+
+  /// Tune out: the video stops on this device.
+  void leave() {
+    if (!_joined) return;
+    _joined = false;
+    if (!following) _loaded = false;
+    _tellServer();
     notifyListeners();
   }
 
@@ -281,6 +316,7 @@ class WatchController extends ChangeNotifier {
 
   /// Each returns null when it worked, or what to tell the person.
   Future<String?> play({int? positionMs}) {
+    join();
     final current = _room.current;
     final finished =
         current != null &&
@@ -336,6 +372,8 @@ class WatchController extends ChangeNotifier {
   Future<String?> addVideo(String videoId) => _add({'videoId': videoId});
 
   Future<String?> _add(Map<String, dynamic> body) async {
+    // Whoever starts an empty room wants to see it.
+    if (_room.current == null) join();
     try {
       // Looking a video up can take the server a few seconds.
       await _request(

@@ -12,6 +12,14 @@ a complete semantic-versioning policy.
   buffer and bitrate, sampled every 2 s only while open, with a Copy
   button. Added to find why a friend hears choppy voice (his recording
   shows the sender's Opus held to 8 kHz, its packet-loss mode).
+- Watch now works like a call: opening the tab shows what is on, Join
+  tunes in, and the video keeps playing while you use the rest of Yappa,
+  with a small card above the voice controls to pause, leave or go back.
+  Joining Watch turns the DJ's music off and turning the music on leaves
+  Watch. People with YouTube Premium can sign in to YouTube in the Watch
+  tab (Google's own page) so their player has no ads; embedded web view
+  cookies now persist between runs. Needs the matching backend update
+  (`observing` on `watch:watching`); no schema change.
 - New Watch tab: watch YouTube videos together. Paste a link or search,
   videos line up in a shared queue, and play, pause and seeking are shared
   by everyone who has the tab open (clients follow the server's clock;
@@ -43,6 +51,12 @@ a complete semantic-versioning policy.
   bundled display faces for server names only: UnifrakturMaguntia, Pirata
   One, Grenze Gotisch and Cinzel (SIL OFL). Stored as `branding.font`;
   needs the matching backend update, no database schema change.
+- Invite agent has "Connect this computer": one click joins the Agents area
+  from this computer and adds Yappa to Claude desktop, Claude Code, Codex
+  and Gemini CLI where installed (needs Node.js). It goes through Yappa's
+  own connection, so it works on the server's home network and for apps
+  whose terminal runs in the cloud. The helper gained `add-to-apps`, and the
+  pasted invitation now ends with it. Needs the matching backend update.
 - Agent invitations now work for an agent on the same home network as the
   server, where the public address often refuses connections. The pasted
   message carries two commands: download the Yappa agent helper, then

@@ -308,9 +308,25 @@ class _AvatarImageState extends State<AvatarImage> {
     );
   }
 
-  Widget _fallback() => Text(
-    widget.fallbackInitial,
-    style: TextStyle(fontSize: widget.size * 0.4, fontWeight: FontWeight.w900),
+  // The initial fills the avatar's own square and sits in its middle, so it
+  // stays centered whatever the parent does with an unsized child.
+  Widget _fallback() => SizedBox.square(
+    dimension: widget.size,
+    child: Center(
+      child: Text(
+        widget.fallbackInitial,
+        textAlign: TextAlign.center,
+        textHeightBehavior: const TextHeightBehavior(
+          applyHeightToFirstAscent: false,
+          applyHeightToLastDescent: false,
+        ),
+        style: TextStyle(
+          fontSize: widget.size * 0.4,
+          fontWeight: FontWeight.w900,
+          height: 1,
+        ),
+      ),
+    ),
   );
 }
 
