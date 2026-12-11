@@ -44,9 +44,49 @@ events:
 Every play has a unique `playId`, so late answers about an earlier video
 are ignored.
 
+## Join and leave
+
+Watching works like a call. Opening the tab shows the room (video,
+position, queue) without playing anything; Join tunes in. Once joined,
+the video keeps playing on any screen until Leave: the one player
+(`WatchPlayer.sharedKey`, a GlobalKey) moves from the Watch stage to a
+zero-size spot in the sidebar card (`watch_dock.dart`) without reloading
+the page, and the card offers play/pause, Leave and a way back. The
+client tells the server `watching` (joined, counts as a viewer and keeps
+the room moving) or `observing` (tab open, gets the room's state only).
+Adding a video to an empty room or pressing play joins.
+
+Only one shared sound plays at a time: joining Watch turns DJ listening
+off, and turning DJ listening on leaves Watch (`AppState`).
+
+Measured in the sandbox (software decoding, no GPU): the web process
+uses about 4% of a core while a joined video plays behind another
+screen (it still decodes the video), and nothing once you leave.
+
+## YouTube sign-in
+
+A person with YouTube Premium can sign in to their own Google account in
+the Watch tab (`youtube_sign_in.dart`), so their player has no ads.
+Premium only covers their own view. The sign-in is Google's own page in
+a separate embedded web view limited to google.com and youtube.com hosts;
+Yappa never reads what is typed. Signed-in is detected from YouTube's
+script-readable `SAPISID` cookie, reported by the player bridge, and the
+yes/no is kept in shared preferences only for the label.
+
+Cookies of every embedded web view now persist: on Linux the runner's
+`persistWebCookies` method (`my_application.cc`) points WebKitGTK at
+`<app support>/web/cookies.sqlite`; on Windows WebView2's user data
+folder is `<app support>/web`. Sign out clears all embedded web cookies.
+No ad blocking or stripping: that breaks YouTube's terms.
+
+Google refuses sign-in in some embedded browsers ("This browser or app
+may not be secure"). The sign-in page loaded and accepted input in the
+sandbox's WebKitGTK; a full sign-in was not possible there, and WebView2
+on Windows is reported to be refused more often.
+
 ## Staying light
 
-- The room only moves while somebody has the tab open
+- The room only moves while somebody has joined
   (`watch:watching`). When the last viewer leaves, it pauses and
   remembers that it was playing; the first person back resumes it.
 - Full state is pushed only to sockets that are watching. Everyone else

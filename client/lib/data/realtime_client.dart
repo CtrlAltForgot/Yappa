@@ -793,10 +793,14 @@ class RealtimeClient {
     } catch (_) {}
   }
 
-  /// Tells the server whether this device has the Watch room open.
-  void setWatchWatching(bool watching) {
+  /// Tells the server whether this device joined the Watch room
+  /// ([watching]) or only has it on screen ([observing]).
+  void setWatchWatching(bool watching, bool observing) {
     try {
-      _socket?.emit('watch:watching', {'watching': watching});
+      _socket?.emit('watch:watching', {
+        'watching': watching,
+        'observing': observing,
+      });
     } catch (_) {}
   }
 

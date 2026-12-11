@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../data/watch_controller.dart';
+import '../../data/youtube_session.dart';
 import '../../models/watch_model.dart';
 import '../../shared/window_activity.dart';
 import 'watch_player.dart';
+import 'youtube_sign_in.dart';
 
 /// `1:02:03` or `4:05`.
 String formatWatchTime(int milliseconds) {
@@ -22,8 +24,8 @@ String formatWatchTime(int milliseconds) {
 /// The Watch app: one YouTube video for everyone in the server, in step,
 /// with a shared queue beside it.
 ///
-/// Being on this screen is what "watching" means: opening it joins the room
-/// and leaving it stops the video on this device.
+/// Opening this screen shows the room; Join tunes in like joining a call,
+/// and the video then keeps playing on other screens until Leave.
 class ServerWatchView extends StatefulWidget {
   final WatchController watch;
   final String? currentUserId;
@@ -51,7 +53,8 @@ class _ServerWatchViewState extends State<ServerWatchView> {
   Timer? _noticeTimer;
   final Set<String> _adding = {};
   final Set<String> _added = {};
-  final _playerKey = GlobalKey();
+  bool _signingIn = false;
+  int _reloadToken = 0;
 
   WatchController get _watch => widget.watch;
 
@@ -60,6 +63,7 @@ class _ServerWatchViewState extends State<ServerWatchView> {
     super.initState();
     _watch.addListener(_changed);
     _input.addListener(_changed);
+    unawaited(YouTubeSession.load());
     // After the first frame, so opening the room never notifies listeners
     // while the app is still building.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -155,26 +159,56 @@ class _ServerWatchViewState extends State<ServerWatchView> {
     final stage = AnimatedSwitcher(
       duration: YappaMotion.enter,
       switchInCurve: YappaMotion.curve,
-      child: current == null
+      child: _signingIn
+          ? YouTubeSignIn(
+              key: const ValueKey('watch-sign-in'),
+              onClosed: (signedIn) => setState(() {
+                _signingIn = false;
+                // The player loads the video again to pick the account up.
+                if (signedIn) _reloadToken += 1;
+              }),
+            )
+          : current == null
           ? _EmptyStage(
               key: const ValueKey('watch-empty'),
               loaded: _watch.loaded,
               onAdd: _inputFocus.requestFocus,
             )
+          : !_watch.joined
+          ? _JoinStage(
+              key: const ValueKey('watch-join-stage'),
+              video: current.video,
+              viewers: room.viewers.length,
+              onJoin: _watch.join,
+            )
           : KeyedSubtree(
               key: const ValueKey('watch-player'),
               child:
                   widget.playerBuilder?.call(context) ??
-                  // Keyed so the page survives the layout changing between
-                  // side by side and stacked when the window is resized.
-                  WatchPlayer(key: _playerKey, watch: _watch),
+                  // The one shared player: the same page moves here from
+                  // the sidebar (and back) without reloading.
+                  WatchPlayer(
+                    key: WatchPlayer.sharedKey,
+                    watch: _watch,
+                    reloadToken: _reloadToken,
+                  ),
             ),
     );
 
     final main = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Header(viewers: room.viewers),
+        _Header(
+          viewers: room.viewers,
+          joined: _watch.joined,
+          onLeave: _watch.leave,
+          signingIn: _signingIn,
+          onSignIn: () => setState(() => _signingIn = true),
+          onSignOut: () async {
+            await signOutOfYouTube();
+            if (mounted) setState(() => _reloadToken += 1);
+          },
+        ),
         const SizedBox(height: 14),
         Expanded(child: stage),
         if (current != null) ...[
@@ -239,8 +273,20 @@ class _ServerWatchViewState extends State<ServerWatchView> {
 
 class _Header extends StatelessWidget {
   final List<WatchPerson> viewers;
+  final bool joined;
+  final VoidCallback onLeave;
+  final bool signingIn;
+  final VoidCallback onSignIn;
+  final Future<void> Function() onSignOut;
 
-  const _Header({required this.viewers});
+  const _Header({
+    required this.viewers,
+    required this.joined,
+    required this.onLeave,
+    required this.signingIn,
+    required this.onSignIn,
+    required this.onSignOut,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -284,7 +330,200 @@ class _Header extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(width: 10),
+        _YouTubeAccount(
+          signingIn: signingIn,
+          onSignIn: onSignIn,
+          onSignOut: onSignOut,
+        ),
+        const SizedBox(width: 10),
+        // Joining happens on the stage, where the video would be; once in,
+        // Leave sits up here like hanging up a call.
+        AnimatedSwitcher(
+          duration: YappaMotion.enter,
+          child: joined
+              ? _PillButton(
+                  key: const ValueKey('watch-leave'),
+                  icon: Icons.logout_rounded,
+                  label: 'Leave',
+                  onPressed: onLeave,
+                )
+              : const SizedBox.shrink(),
+        ),
       ],
+    );
+  }
+}
+
+/// "Sign in to YouTube", or who is signed in, in the Watch header.
+class _YouTubeAccount extends StatelessWidget {
+  final bool signingIn;
+  final VoidCallback onSignIn;
+  final Future<void> Function() onSignOut;
+
+  const _YouTubeAccount({
+    required this.signingIn,
+    required this.onSignIn,
+    required this.onSignOut,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: YouTubeSession.signedIn,
+      builder: (context, signedIn, _) {
+        if (signingIn) return const SizedBox.shrink();
+        if (!signedIn) {
+          return Tooltip(
+            message:
+                'With YouTube Premium, signing in removes ads on this '
+                'computer. Friends without Premium may still see them.',
+            child: _PillButton(
+              key: const ValueKey('watch-youtube-sign-in'),
+              icon: Icons.account_circle_outlined,
+              label: 'Sign in to YouTube',
+              onPressed: onSignIn,
+            ),
+          );
+        }
+        return PopupMenuButton<String>(
+          key: const ValueKey('watch-youtube-account'),
+          tooltip: 'YouTube account',
+          color: NewChatColors.panel,
+          onSelected: (_) => unawaited(onSignOut()),
+          itemBuilder: (context) => const [
+            PopupMenuItem(
+              value: 'out',
+              child: Text('Sign out of YouTube on this computer'),
+            ),
+          ],
+          child: IgnorePointer(
+            child: _PillButton(
+              icon: Icons.check_circle_rounded,
+              label: 'YouTube signed in',
+              onPressed: () {},
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A quiet pill: soft fill, no outline.
+class _PillButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  const _PillButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: NewChatColors.hover,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: NewChatColors.textMuted),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A video is on but this device has not joined: its picture, who is
+/// watching, and Join. Nothing loads or plays until then.
+class _JoinStage extends StatelessWidget {
+  final WatchVideo video;
+  final int viewers;
+  final VoidCallback onJoin;
+
+  const _JoinStage({
+    super.key,
+    required this.video,
+    required this.viewers,
+    required this.onJoin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: AspectRatio(
+        aspectRatio: 16 / 9,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(YappaRadii.control),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const ColoredBox(color: Colors.black),
+              if (video.thumbnail.isNotEmpty)
+                Opacity(
+                  opacity: 0.35,
+                  child: Image.network(
+                    video.thumbnail,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                ),
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      viewers == 0
+                          ? 'Nobody is watching yet'
+                          : viewers == 1
+                          ? '1 person is watching'
+                          : '$viewers people are watching',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _AccentButton(
+                      key: const ValueKey('watch-join-stage-button'),
+                      icon: Icons.play_arrow_rounded,
+                      label: 'Join',
+                      onPressed: onJoin,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Keeps playing while you use the rest of Yappa.',
+                      style: TextStyle(
+                        color: NewChatColors.textMuted,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

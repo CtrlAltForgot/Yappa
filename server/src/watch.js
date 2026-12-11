@@ -237,6 +237,9 @@ class WatchRuntime {
     this.playCounter = 0;
     this.lastAction = null;
     this.watchers = new Map();
+    // Sockets that only look at the room (tab open, not joined): they get
+    // its state but do not count as viewers and do not keep it moving.
+    this.observers = new Set();
     this.known = new Map();
     this.endTimer = null;
     this.saveTimer = null;
@@ -340,13 +343,14 @@ class WatchRuntime {
     };
   }
 
-  // Only people with the tab open get the room; everyone else gets the
-  // short `watch:activity` line the sidebar shows.
+  // Only people who joined or have the tab open get the room; everyone
+  // else gets the short `watch:activity` line the sidebar shows.
   broadcast() {
     if (!this.io) return;
     let payload = null;
     for (const socket of this.io.sockets.sockets.values()) {
-      if (!socket.user || !this.watchers.has(socket.id)) continue;
+      if (!socket.user) continue;
+      if (!this.watchers.has(socket.id) && !this.observers.has(socket.id)) continue;
       payload ||= this.snapshot();
       socket.emit('watch:state', payload);
     }
@@ -411,8 +415,12 @@ class WatchRuntime {
 
   // -- who is watching
 
-  setWatching(socketId, userId, watching) {
+  setWatching(socketId, userId, watching, observing = false) {
     const had = this.watchers.has(socketId);
+    const looked = this.observers.has(socketId);
+    if (observing) this.observers.add(socketId);
+    else this.observers.delete(socketId);
+    if (observing && !looked && had === watching) this.sendTo(socketId);
     if (watching) this.watchers.set(socketId, Number(userId));
     else this.watchers.delete(socketId);
     if (had === watching) {
@@ -439,6 +447,7 @@ class WatchRuntime {
   }
 
   dropSocket(socketId) {
+    this.observers.delete(socketId);
     if (this.watchers.has(socketId)) this.setWatching(socketId, null, false);
   }
 
@@ -856,9 +865,13 @@ function registerWatchRoutes({
 function registerWatchSocket(socket, runtime, db) {
   socket.on('watch:watching', (payload = {}) => {
     const account = db.prepare('SELECT role FROM users WHERE id = ?').get(socket.user.id);
-    const watching = payload?.watching === true &&
-      !!account && accessFor(account, readSettings(db)).canView;
-    runtime.setWatching(socket.id, socket.user.id, watching);
+    const canView = !!account && accessFor(account, readSettings(db)).canView;
+    runtime.setWatching(
+      socket.id,
+      socket.user.id,
+      canView && payload?.watching === true,
+      canView && payload?.observing === true,
+    );
   });
   socket.on('disconnect', () => runtime.dropSocket(socket.id));
 }

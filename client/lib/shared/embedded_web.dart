@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'package:webview_all/webview_all.dart';
 import 'package:webview_all_linux/webview_all_linux.dart';
@@ -18,13 +19,33 @@ bool _prepared = false;
 /// Call before making a [WebViewController]. On Windows the first web view
 /// fixes the engine's settings for the whole run, so every place that makes
 /// one calls this first. It starts nothing by itself on Linux.
+///
+/// It also gives the web views a place to keep cookies between runs, so a
+/// YouTube sign-in in the Watch tab is remembered.
 Future<void> prepareEmbeddedWeb() async {
   _webViewMade = true;
   if (_prepared) return;
   _prepared = true;
+  String? folder;
+  try {
+    folder =
+        '${(await getApplicationSupportDirectory()).path}'
+        '${Platform.pathSeparator}web';
+  } catch (_) {}
+  if (Platform.isLinux) {
+    // WebKitGTK keeps cookies in memory only unless told otherwise.
+    if (folder == null) return;
+    try {
+      await _windowChannel.invokeMethod<Object?>('persistWebCookies', {
+        'path': '$folder${Platform.pathSeparator}cookies.sqlite',
+      });
+    } catch (_) {}
+    return;
+  }
   if (!Platform.isWindows) return;
   try {
     await WindowsWebViewController.initializeEnvironment(
+      userDataPath: folder,
       additionalArguments: '--autoplay-policy=no-user-gesture-required',
     );
   } catch (_) {

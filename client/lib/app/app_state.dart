@@ -132,11 +132,22 @@ class AppState extends ChangeNotifier {
     ..addListener(_handleWatchChanged);
   bool _watchVisible = false;
   bool _watchAudible = false;
+  bool _watchJoined = false;
+  bool _djListening = true;
 
   // The sidebar only needs rebuilding when the Watch app appears or
   // disappears; the Watch view and its sidebar row listen to [watch]
   // themselves. The DJ's music makes way while a video plays here.
   void _handleWatchChanged() {
+    // Only one of the two plays here: tuning in to Watch turns the DJ's
+    // music off, and turning the music on leaves Watch.
+    final joined = watch.joined;
+    if (joined != _watchJoined) {
+      _watchJoined = joined;
+      if (joined && dj.listeningEnabled) {
+        unawaited(dj.setListeningEnabled(false));
+      }
+    }
     final audible = watch.audible;
     if (audible != _watchAudible) {
       _watchAudible = audible;
@@ -1147,6 +1158,11 @@ class AppState extends ChangeNotifier {
   // the DJ widgets listen to [dj] themselves.
   void _handleDjChanged() {
     _syncSingAlong();
+    final listening = dj.listeningEnabled;
+    if (listening != _djListening) {
+      _djListening = listening;
+      if (listening && watch.joined) watch.leave();
+    }
     final visible = dj.info.canView;
     if (visible == _djVisible) return;
     _djVisible = visible;
