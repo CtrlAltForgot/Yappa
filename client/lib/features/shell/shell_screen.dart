@@ -795,6 +795,8 @@ class _ShellScreenState extends State<ShellScreen> {
                               onSetCameraEnabled: _setSelectedCameraEnabled,
                               onSetScreenShareEnabled:
                                   _setSelectedScreenShareEnabled,
+                              sampleCallConnection:
+                                  widget.appState.sampleCallConnection,
                               onSetSpeaking: _setSelectedSpeaking,
                               onSend: (content) {
                                 widget.appState.sendMessage(content);

@@ -9,6 +9,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/call_connection_stats.dart';
 import '../data/api_client.dart';
 import '../data/audio_preferences.dart';
 import '../data/stored_avatar_cache.dart';
@@ -1396,6 +1397,10 @@ class AppState extends ChangeNotifier {
 
     return null;
   }
+
+  /// The call's connection readout (see `VoiceTransportService.sampleConnection`).
+  Future<List<CallConnectionLine>> sampleCallConnection() =>
+      _voiceTransport.sampleConnection();
 
   double voiceMemberVolumeFor(String userId) {
     final stored = _voiceMemberVolumesByServerId[selectedServerId]?[userId];

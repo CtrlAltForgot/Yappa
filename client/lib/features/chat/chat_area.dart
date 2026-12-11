@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../voice/call_connection_dialog.dart';
 import '../voice/voice_member_menu.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart' as livekit;
@@ -140,6 +141,9 @@ class ChatArea extends StatefulWidget {
   final Future<void> Function(bool value)? onSetAudioMuted;
   final Future<void> Function(bool value)? onSetCameraEnabled;
   final Future<void> Function(bool value)? onSetScreenShareEnabled;
+
+  /// Samples the call's connection for the readout behind the call bar.
+  final CallConnectionSampler? sampleCallConnection;
   final Future<void> Function(bool value)? onSetSpeaking;
 
   /// Width of the voice channel's chat, which takes the member list's place
@@ -220,6 +224,7 @@ class ChatArea extends StatefulWidget {
     this.onSetAudioMuted,
     this.onSetCameraEnabled,
     this.onSetScreenShareEnabled,
+    this.sampleCallConnection,
     this.onSetSpeaking,
     this.voiceChatWidth,
     this.onResizeVoiceChat,
@@ -1031,6 +1036,23 @@ class _ChatAreaState extends State<ChatArea> {
     }
   }
 
+  void _showCallConnection() {
+    final sample = widget.sampleCallConnection;
+    if (sample == null) return;
+    unawaited(
+      showCallConnectionDialog(
+        context: context,
+        sample: sample,
+        nameFor: (peerId) {
+          for (final member in [...widget.voiceMembers, ...widget.members]) {
+            if (member.id == peerId) return member.name;
+          }
+          return 'Someone';
+        },
+      ),
+    );
+  }
+
   String _formatElapsed(DateTime? since) {
     if (since == null) {
       return '00:00';
@@ -1504,6 +1526,9 @@ class _ChatAreaState extends State<ChatArea> {
                       onSetAudioMuted: widget.onSetAudioMuted,
                       onSetCameraEnabled: widget.onSetCameraEnabled,
                       onSetScreenShareEnabled: widget.onSetScreenShareEnabled,
+                      onShowConnection: widget.sampleCallConnection == null
+                          ? null
+                          : _showCallConnection,
                     ),
                   ),
                 )

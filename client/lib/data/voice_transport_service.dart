@@ -10,6 +10,7 @@ import 'package:livekit_client/livekit_client.dart' as livekit;
 
 import '../models/voice_channel_settings.dart';
 import 'audio_preferences.dart';
+import 'call_connection_stats.dart';
 import 'media_e2ee_coordinator.dart';
 import 'noise_suppression_controller.dart';
 import 'secure_lan_http_overrides.dart';
@@ -425,6 +426,70 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
         for (final report in reports)
           (type: report.type, values: report.values),
       ]);
+
+  final Map<String, CallAudioSample> _connectionSamples =
+      <String, CallAudioSample>{};
+
+  static CallAudioSample _connectionSample(List<StatsReport> reports) =>
+      CallAudioSample.fromEntries([
+        for (final report in reports)
+          (id: report.id, type: report.type, values: report.values),
+      ], fallbackNowMs: DateTime.now().millisecondsSinceEpoch.toDouble());
+
+  /// The connection readout: this device's microphone on its way up and each
+  /// person's voice on its way down, as rates since the last call. Only the
+  /// readout calls this, while it is open, so a call costs nothing extra.
+  Future<List<CallConnectionLine>> sampleConnection() async {
+    final room = _room;
+    if (room == null) {
+      _connectionSamples.clear();
+      return const [];
+    }
+    final lines = <CallConnectionLine>[];
+    final seen = <String>{};
+
+    Future<void> add(String key, String? peerId, List<StatsReport> r) async {
+      final now = _connectionSample(r);
+      final before = _connectionSamples[key];
+      _connectionSamples[key] = now;
+      seen.add(key);
+      lines.add(
+        CallConnectionLine(
+          peerId: peerId,
+          rates: before == null
+              ? CallAudioRates(route: now.route, roundTripMs: now.roundTripMs)
+              : CallAudioRates.between(before, now),
+        ),
+      );
+    }
+
+    final local = room.localParticipant;
+    if (local != null) {
+      for (final publication in local.audioTrackPublications) {
+        if (publication.source != livekit.TrackSource.microphone) continue;
+        final sender = publication.track?.sender;
+        if (sender == null) continue;
+        try {
+          await add('up', null, await sender.getStats());
+        } catch (_) {}
+        break;
+      }
+    }
+    for (final participant in room.remoteParticipants.values) {
+      final peerId = _participantUserId(participant);
+      for (final publication in participant.audioTrackPublications) {
+        if (publication.source != livekit.TrackSource.microphone) continue;
+        final receiver = publication.track?.receiver;
+        if (receiver == null) continue;
+        try {
+          await add('down:$peerId', peerId, await receiver.getStats());
+        } catch (_) {}
+        break;
+      }
+    }
+    _connectionSamples.removeWhere((key, _) => !seen.contains(key));
+    return lines;
+  }
 
   @override
   Future<double?> measureUplinkRoundTripMs() async {

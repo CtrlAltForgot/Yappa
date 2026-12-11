@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Calls have a connection readout (gauge button in the call controls):
+  per direction it shows the ICE route (direct UDP, TCP fallback or TURN
+  relay), ping, packet loss, concealed ("patched") audio, jitter, jitter
+  buffer and bitrate, sampled every 2 s only while open, with a Copy
+  button. Added to find why a friend hears choppy voice (his recording
+  shows the sender's Opus held to 8 kHz, its packet-loss mode).
 - Watch now works like a call: opening the tab shows what is on, Join
   tunes in, and the video keeps playing while you use the rest of Yappa,
   with a small card above the voice controls to pause, leave or go back.

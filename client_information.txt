@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New: a call connection readout. In a voice call, press the new gauge
+  button in the call controls to see how your microphone reaches the
+  server and how each person reaches you: the route, ping, packet loss,
+  how much of their voice had to be patched over, and the bitrate. If
+  someone sounds choppy, press Copy and send the text along so the cause
+  can be found.
 - Watch is now like joining a call. Open Watch to see what is on and
   press Join to tune in. The video keeps playing while you chat or use
   other screens, and a small card above your voice controls lets you
