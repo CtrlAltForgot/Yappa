@@ -327,6 +327,16 @@ Forward only these router/firewall ports to the server:
 - TCP `7881` for WebRTC ICE/TCP
 - UDP `50000-50100` for WebRTC media
 
+Without the UDP rules, remote members fall back to ICE/TCP on `7881`, which
+works but stutters under any packet loss (one lost packet holds up the audio
+behind it). Check how each member connected with
+`docker logs yappa-livekit 2>&1 | grep -o '"connectionType": "[a-z]*"'`.
+Routers that cannot forward a port range, or that refuse the same external
+port for TCP and UDP (needed when TCP `443` is already forwarded), can use the
+TURN relay alone on another port: set `LIVEKIT_TURN_UDP_PORT=3478` in `.env`,
+regenerate `livekit.yaml` (`./start-yappa.sh`), and forward UDP `3478`.
+`.env` survives in-place updates.
+
 The startup output prints these as `external -> internal` mappings so routers
 with separate fields can be configured without guessing. In automatic-IP mode
 it prints the public IP as the join address.
