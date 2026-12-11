@@ -234,6 +234,22 @@ if [[ "$YAPPA_SITE_ADDRESS" != http://* && "$LIVEKIT_SITE_ADDRESS" != http://* ]
   fi
 fi
 
+# One UDP port for all calls (LIVEKIT_UDP_PORT) suits routers that cannot
+# forward a port range; otherwise LiveKit uses the range. LiveKit ignores the
+# single port while a range is also set, so only one is written.
+if [[ -n "${LIVEKIT_UDP_PORT:-}" ]]; then
+  if ! [[ "$LIVEKIT_UDP_PORT" =~ ^[0-9]+$ ]] || ((10#$LIVEKIT_UDP_PORT < 1 || 10#$LIVEKIT_UDP_PORT > 65535)); then
+    echo "LIVEKIT_UDP_PORT must be a single port number."
+    exit 1
+  fi
+  LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: ${LIVEKIT_UDP_PORT}"
+  LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT}"
+else
+  LIVEKIT_MEDIA_UDP_CONFIG="  port_range_start: ${LIVEKIT_UDP_PORT_RANGE_START:-50000}
+  port_range_end: ${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
+  LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT_RANGE_START:-50000}-${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
+fi
+
 cat > livekit.yaml <<EOF2
 port: ${LIVEKIT_SIGNAL_PORT:-7880}
 bind_addresses:
@@ -243,8 +259,7 @@ log_level: info
 rtc:
   node_ip: ${LIVEKIT_PUBLIC_HOST:-127.0.0.1}
   tcp_port: ${LIVEKIT_TCP_PORT:-7881}
-  port_range_start: ${LIVEKIT_UDP_PORT_RANGE_START:-50000}
-  port_range_end: ${LIVEKIT_UDP_PORT_RANGE_END:-50100}
+${LIVEKIT_MEDIA_UDP_CONFIG}
   use_external_ip: ${LIVEKIT_USE_EXTERNAL_IP:-false}
 
 turn:
@@ -281,5 +296,5 @@ else
   echo "  TCP 443 -> ${YAPPA_HTTPS_PORT:-443}"
   echo "  UDP ${LIVEKIT_TURN_UDP_PORT:-443} -> ${LIVEKIT_TURN_UDP_PORT:-443} (voice fallback)"
   echo "  TCP ${LIVEKIT_TCP_PORT:-7881} -> ${LIVEKIT_TCP_PORT:-7881}"
-  echo "  UDP ${LIVEKIT_UDP_PORT_RANGE_START:-50000}-${LIVEKIT_UDP_PORT_RANGE_END:-50100} -> ${LIVEKIT_UDP_PORT_RANGE_START:-50000}-${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
+  echo "  UDP ${LIVEKIT_MEDIA_UDP_FORWARD} -> ${LIVEKIT_MEDIA_UDP_FORWARD} (voice and video)"
 fi

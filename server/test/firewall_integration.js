@@ -50,6 +50,17 @@ try {
   assert.match(publicPlan.stdout, /UDP 443\s+source any/);
   assert.match(publicPlan.stdout, /TCP 7881\s+source any/);
   assert.match(publicPlan.stdout, /UDP 50000:50100\s+source any/);
+  writeEnvironment(
+    'automatic-ip',
+    'LIVEKIT_UDP_PORT=7885\nLIVEKIT_TURN_UDP_PORT=3478\n',
+  );
+  const singlePortPlan = run(['plan', 'ufw', '']);
+  assert.equal(singlePortPlan.status, 0, singlePortPlan.stderr);
+  assert.match(singlePortPlan.stdout, /UDP 7885\s+source any/);
+  assert.match(singlePortPlan.stdout, /UDP 3478\s+source any/);
+  assert.equal(singlePortPlan.stdout.includes('50000'), false);
+  writeEnvironment('automatic-ip');
+
   for (const forbidden of ['TCP 4100 ', 'TCP 7880 ', 'TCP 7882 ', 'UDP 41201 ']) {
     assert.equal(
       publicPlan.stdout

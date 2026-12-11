@@ -331,10 +331,14 @@ Without the UDP rules, remote members fall back to ICE/TCP on `7881`, which
 works but stutters under any packet loss (one lost packet holds up the audio
 behind it). Check how each member connected with
 `docker logs yappa-livekit 2>&1 | grep -o '"connectionType": "[a-z]*"'`.
-Routers that cannot forward a port range, or that refuse the same external
-port for TCP and UDP (needed when TCP `443` is already forwarded), can use the
-TURN relay alone on another port: set `LIVEKIT_TURN_UDP_PORT=3478` in `.env`,
-regenerate `livekit.yaml` (`./start-yappa.sh`), and forward UDP `3478`.
+Routers that cannot forward a port range can carry all call media on one UDP
+port instead: set `LIVEKIT_UDP_PORT=7885` in `.env`, regenerate `livekit.yaml`
+(`./start-yappa.sh`), and forward UDP `7885`. The range is then not used.
+Routers that refuse the same external port for TCP and UDP (needed when TCP
+`443` is already forwarded) can move the TURN relay too:
+`LIVEKIT_TURN_UDP_PORT=3478` and forward UDP `3478`. The relay alone is not
+enough: a client prefers ICE/TCP on `7881` over a relayed UDP route, so
+without a reachable direct UDP port remote members still end up on TCP.
 `.env` survives in-place updates.
 
 The startup output prints these as `external -> internal` mappings so routers
