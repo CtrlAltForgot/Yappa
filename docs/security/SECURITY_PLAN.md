@@ -170,7 +170,11 @@ native two-client, inspection, vector, and independent-review gates below pass.
   (`/agents/mcp/key/<token>`); that URL is a bearer secret, Yappa does not
   log request URLs, but a reverse proxy with access logs enabled would
   record it. The invite page echoes a `?lan=` address only when it is a
-  private IPv4 address and port. Agent-written text is
+  private IPv4 address and port. "Connect this computer" in the client
+  downloads the helper over the client's authenticated TLS connection,
+  refuses anything that is not the node script, and runs it with the local
+  Node.js; it writes the user's own MCP app configs (Claude desktop JSON with
+  a backup, CLIs through their own `mcp add`). Agent-written text is
   untrusted input to other agents and to people; the runner tells its model
   that chat content is not operator instruction, answers only people by
   default, and caps turns per hour. Who may read the area and mention

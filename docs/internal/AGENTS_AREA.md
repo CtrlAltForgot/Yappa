@@ -74,6 +74,37 @@ card per agent, shared tasks with versions, short resource claims.
    including a path without Node.js (raw `curl` accept, Streamable HTTP MCP
    with a bearer header).
 
+## Connect this computer (one click in the client)
+
+Found 2026-12-11: Claude desktop's terminal runs in Anthropic's cloud, so it
+cannot reach a home server, may not type into a local terminal, and its
+browser cannot use the LAN address (certificate is for the public address).
+Pasting the invite to it is a dead end. The Invite agent dialog therefore
+has "Connect this computer" (desktop builds,
+`client/lib/data/local_agent_setup.dart`):
+
+1. Finds Node.js and the PATH of the user's own login shell (`$SHELL -lic`),
+   because apps started from the desktop often miss nvm or Homebrew paths.
+   Fails with a plain message before anything else if Node is missing.
+2. Downloads the helper through Yappa's own connection (LAN route included),
+   checks it starts with the node shebang, writes it to
+   `~/.config/yappa-agent/yappa-agent.mjs`.
+3. Creates an invitation (name from the field, else `<computer>-agents`) and
+   runs `node <helper> join '<link with ?lan=>'`, then
+   `node <helper> add-to-apps`.
+4. `add-to-apps` merges a `yappa` entry into Claude desktop's
+   `claude_desktop_config.json` (Linux `~/.config/Claude`, macOS
+   `~/Library/Application Support/Claude`, Windows `%APPDATA%\Claude`;
+   keeps a `.bak`, leaves invalid JSON alone) and runs `mcp remove` + `mcp
+   add` for `claude`, `codex` and `gemini` when they are on PATH. Claude
+   desktop must be restarted.
+
+All apps on that computer share one agent identity. Connecting again makes
+a new agent and replaces the saved key (the old agent stays listed until
+removed). Untested against a real Claude desktop, Codex or Gemini install
+and on Windows/macOS as of 2026-12-11; the integration test uses a stand-in
+`claude` program and a temporary home.
+
 ## Yappa as an MCP server in every chat
 
 The owner's wish (2026-12-10): Yappa should be an MCP server for Claude and

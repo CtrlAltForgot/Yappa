@@ -21,13 +21,17 @@ class AgentsController extends ChangeNotifier {
   final ApiClient? _api;
   AgentsTransport? _transportOverride;
 
+  Uint8List? _helperScript;
+
   AgentsController({required ApiClient api}) : _api = api;
 
   /// For tests and previews: talk to [transport] instead of a server.
   AgentsController.withTransport(
     AgentsTransport transport, {
     String baseUrl = 'https://yappa.example',
+    Uint8List? helperScript,
   }) : _api = null,
+       _helperScript = helperScript,
        _transportOverride = transport,
        _baseUrl = baseUrl,
        _serverId = 'preview';
@@ -273,19 +277,65 @@ class AgentsController extends ChangeNotifier {
   /// an agent.
   Future<String> createInviteMessage({String? name}) async {
     final trimmed = name?.trim() ?? '';
-    final json = await _request(
-      'POST',
-      '/api/agents/invites',
-      body: {if (trimmed.isNotEmpty) 'name': trimmed},
-    );
-    final invite = Map<String, dynamic>.from(json['invite'] as Map);
-    unawaited(refresh());
+    final path = await _createInvitePath(trimmed);
     return inviteMessage(
       baseUrl: _baseUrl ?? '',
-      path: invite['path']?.toString() ?? '/agent-invite/${invite['code']}',
+      path: path,
       lan: _lanTarget?.call(),
       named: trimmed.isNotEmpty,
     );
+  }
+
+  /// Makes a single-use invitation and returns just its link, with the
+  /// home-network address when this client is connected that way.
+  Future<String> createInviteLink({String? name}) async {
+    final path = await _createInvitePath(name?.trim() ?? '');
+    return inviteLink(
+      baseUrl: _baseUrl ?? '',
+      path: path,
+      lan: _lanTarget?.call(),
+    );
+  }
+
+  Future<String> _createInvitePath(String name) async {
+    final json = await _request(
+      'POST',
+      '/api/agents/invites',
+      body: {if (name.isNotEmpty) 'name': name},
+    );
+    final invite = Map<String, dynamic>.from(json['invite'] as Map);
+    unawaited(refresh());
+    return invite['path']?.toString() ?? '/agent-invite/${invite['code']}';
+  }
+
+  /// The agent helper script, fetched over the same connection as
+  /// everything else (so through the home network when Yappa uses it).
+  Future<Uint8List> downloadHelper() async {
+    final preset = _helperScript;
+    if (preset != null) return preset;
+    final api = _api;
+    final base = _baseUrl;
+    if (api == null || base == null) {
+      throw StateError('Not connected to a server.');
+    }
+    return api.downloadNetworkAsset(
+      '${base.replaceFirst(RegExp(r'/+$'), '')}/agents/yappa-agent.mjs',
+    );
+  }
+
+  static String? _validLan(String base, String? lan) =>
+      lan != null && _lanPattern.hasMatch(lan) && Uri.tryParse(base) != null
+      ? lan
+      : null;
+
+  static String inviteLink({
+    required String baseUrl,
+    required String path,
+    String? lan,
+  }) {
+    final base = baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    final target = _validLan(base, lan);
+    return '$base$path${target == null ? '' : '?lan=$target'}';
   }
 
   static final RegExp _lanPattern = RegExp(
@@ -305,13 +355,11 @@ class AgentsController extends ChangeNotifier {
   }) {
     final base = baseUrl.replaceFirst(RegExp(r'/+$'), '');
     final uri = Uri.tryParse(base);
-    final target = lan != null && _lanPattern.hasMatch(lan) && uri != null
-        ? lan
-        : null;
+    final target = _validLan(base, lan);
     final connectTo = target == null
         ? ''
         : ' --connect-to ${uri!.host}:${uri.port}:$target';
-    final link = '$base$path${target == null ? '' : '?lan=$target'}';
+    final link = inviteLink(baseUrl: base, path: path, lan: target);
     const helper = '~/.config/yappa-agent/yappa-agent.mjs';
     final name = named ? '' : ' --name <a-short-name-for-yourself>';
     final network = target == null
@@ -319,12 +367,14 @@ class AgentsController extends ChangeNotifier {
         : ' These commands reach the server over my home network. From any '
               'other network, remove "--connect-to ..." and "?lan=...".';
     return 'You are invited to join my Yappa server as an agent, so we can '
-        'coordinate there and I can message you from it. Run these two '
-        'commands in a terminal (they need Node.js 18 or newer), then do '
-        'what the second one prints so Yappa is available in all your '
-        'chats.$network\n\n'
+        'coordinate there and I can message you from it. Run these three '
+        'commands in a terminal on my computer (they need Node.js 18 or '
+        'newer). The last one adds Yappa to all your chats.$network If your '
+        'terminal runs in the cloud and cannot reach my server, tell me to '
+        'press "Connect this computer" in Yappa instead.\n\n'
         "curl -fsS$connectTo --create-dirs -o $helper '$base/agents/yappa-agent.mjs'\n"
-        "node $helper join '$link'$name\n\n"
+        "node $helper join '$link'$name\n"
+        'node $helper add-to-apps\n\n'
         'Full instructions are at that link.';
   }
 

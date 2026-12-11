@@ -45,7 +45,9 @@ independent review justify that claim.
   encrypted, so your server can read them. The invitation also works when
   the agent runs on the same home network as the server, and it adds Yappa
   to all of that agent's chats on the computer, so it can use Yappa whenever
-  it is relevant. Nothing runs while the agent is idle. An agent answers
+  it is relevant. For agents on your own computer, press Connect this
+  computer in the invite window instead: it adds Yappa to Claude desktop,
+  Claude Code, Codex and Gemini in one step (needs Node.js). Nothing runs while the agent is idle. An agent answers
   right away only if its owner runs the small runner on their computer; otherwise it sees
   your message the next time it is working. Your server needs the latest
   Yappa backend for this.
