@@ -7,8 +7,11 @@ import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/watch_controller.dart';
 import 'package:yappa/data/watch_sync.dart';
 import 'package:yappa/features/watch/server_watch_view.dart';
+import 'package:yappa/data/youtube_session.dart';
 import 'package:yappa/features/watch/watch_admin_section.dart';
+import 'package:yappa/features/watch/watch_dock.dart';
 import 'package:yappa/features/watch/watch_player.dart';
+import 'package:yappa/features/watch/youtube_sign_in.dart';
 
 /// A stand-in for the server's Watch API with a clock the test moves.
 class _FakeServer {
@@ -477,7 +480,7 @@ void main() {
   test('the controller follows the room only while the tab is open', () async {
     final server = _FakeServer();
     var clock = 5000000; // This device's clock is far from the server's.
-    final watching = <bool>[];
+    final watching = <String>[];
     final watch = WatchController.withTransport(
       server.call,
       clock: () => clock,
@@ -486,7 +489,8 @@ void main() {
       serverId: 's',
       baseUrl: 'https://yappa.example',
       token: 't',
-      emitWatching: watching.add,
+      emitWatching: (joined, looking) =>
+          watching.add(joined ? 'joined' : (looking ? 'looking' : 'gone')),
     );
     await watch.refreshInfo();
     expect(watch.info.canView, isTrue);
@@ -504,10 +508,14 @@ void main() {
     });
     expect(watch.activity.viewers, 2);
 
+    // Opening the tab shows the room; nothing plays here until Join.
     watch.open();
     await pumpEventQueue();
-    expect(watching, [true]);
+    expect(watching, ['looking']);
     expect(watch.room.current?.video.title, 'First');
+    expect(watch.audible, isFalse);
+    watch.join();
+    expect(watching, ['looking', 'joined']);
     expect(watch.audible, isTrue);
 
     // Ten seconds later on both clocks the video is ten seconds in.
@@ -536,11 +544,20 @@ void main() {
     // A reconnect tells the server again that this device is watching.
     watch.handleConnected();
     await pumpEventQueue();
-    expect(watching, [true, true]);
+    expect(watching, ['looking', 'joined', 'joined']);
 
+    // Leaving the tab keeps a joined device in the room, still following.
     watch.close();
-    expect(watching, [true, true, false]);
+    expect(watching.last, 'joined');
+    server.start(server.video('aaaaaaaaaa2', 'Second', 200));
+    watch.handleRealtimeState(server.state());
+    expect(watch.room.current?.video.title, 'Second');
+    expect(watch.audible, isTrue);
+
+    watch.leave();
+    expect(watching.last, 'gone');
     expect(watch.audible, isFalse);
+    watch.handleRealtimeState(server.state());
     watch.dispose();
   });
 
@@ -664,6 +681,112 @@ void main() {
     expect(find.text('Nothing is on yet'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
+  });
+
+  testWidgets('a video that is on waits for Join, like a call', (tester) async {
+    final server = _FakeServer();
+    server.start(server.video('aaaaaaaaaa1', 'Opening film', 600));
+    final watch = await open(tester, server);
+    expect(find.byKey(const ValueKey('watch-join-stage')), findsOneWidget);
+    expect(find.byKey(const ValueKey('fake-player')), findsNothing);
+    expect(watch.audible, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('watch-join-stage-button')));
+    await tester.pumpAndSettle();
+    expect(watch.joined, isTrue);
+    expect(find.byKey(const ValueKey('fake-player')), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch-leave')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('watch-leave')));
+    await tester.pumpAndSettle();
+    expect(watch.joined, isFalse);
+    expect(find.byKey(const ValueKey('watch-join-stage')), findsOneWidget);
+
+    // Leaving the screen after joining keeps this device in the room.
+    await tester.tap(find.byKey(const ValueKey('watch-join-stage-button')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(watch.isOpen, isFalse);
+    expect(watch.joined, isTrue);
+    expect(watch.audible, isTrue);
+  });
+
+  testWidgets('the sidebar card shows while tuned in elsewhere', (
+    tester,
+  ) async {
+    final server = _FakeServer();
+    server.start(server.video('aaaaaaaaaa1', 'Opening film', 600));
+    final watch = WatchController.withTransport(
+      server.call,
+      clock: () => server.now,
+    );
+    await watch.refreshInfo();
+    var opened = 0;
+    Widget dock({bool hidden = false}) => _app(
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: SizedBox(
+          width: 260,
+          child: WatchDock(
+            watch: watch,
+            hidden: hidden,
+            onOpen: () => opened += 1,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(dock());
+    expect(find.byKey(const ValueKey('watch-dock')), findsNothing);
+
+    watch.join();
+    await tester.pumpAndSettle();
+    expect(find.text('Opening film'), findsOneWidget);
+    expect(find.text('Watching'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('watch-dock-play')));
+    await tester.pump();
+    expect(watch.room.playing, isFalse);
+    await tester.tap(find.text('Opening film'));
+    expect(opened, 1);
+
+    // The Watch tab in front hides the card.
+    await tester.pumpWidget(dock(hidden: true));
+    expect(find.byKey(const ValueKey('watch-dock')), findsNothing);
+    await tester.pumpWidget(dock());
+    await tester.tap(find.byKey(const ValueKey('watch-dock-leave')));
+    await tester.pumpAndSettle();
+    expect(watch.joined, isFalse);
+    expect(find.byKey(const ValueKey('watch-dock')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  test('YouTube sign-in: only Google pages, and how it is recognised', () {
+    expect(youtubeSignInUri.host, 'accounts.google.com');
+    expect(
+      youtubeSignInAllows('https://accounts.google.com/v3/signin'),
+      isTrue,
+    );
+    expect(youtubeSignInAllows('https://www.youtube.com/'), isTrue);
+    expect(youtubeSignInAllows('https://myaccount.google.com/x'), isTrue);
+    expect(youtubeSignInAllows('http://accounts.google.com/'), isFalse);
+    expect(youtubeSignInAllows('https://google.com.evil.example/'), isFalse);
+    expect(youtubeSignInAllows('https://evilyoutube.com/'), isFalse);
+    expect(youtubeSignInFinishedAt('https://www.youtube.com/'), isTrue);
+    expect(
+      youtubeSignInFinishedAt('https://accounts.google.com/signin'),
+      isFalse,
+    );
+    expect(YouTubeSession.cookiesShowSignIn('PREF=f6=4; SAPISID=abc'), isTrue);
+    expect(
+      YouTubeSession.cookiesShowSignIn('__Secure-3PAPISID=x; YSC=1'),
+      isTrue,
+    );
+    expect(
+      YouTubeSession.cookiesShowSignIn('PREF=f6=4; VISITOR_INFO1=a'),
+      isFalse,
+    );
+    expect(YouTubeSession.cookiesShowSignIn('NOTSAPISID=1'), isFalse);
   });
 
   testWidgets('without control the buttons are off but adding still works', (

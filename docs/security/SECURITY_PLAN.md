@@ -194,7 +194,13 @@ native two-client, inspection, vector, and independent-review gates below pass.
   The server accepts only YouTube links over https, bounds the queue at
   200 items, rate-limits lookups (they start `yt-dlp`), and gates control
   by `manageWatch` or the "Members can control" setting. Details:
-  `docs/internal/WATCH.md`.
+  `docs/internal/WATCH.md`. Since the Watch sign-in, embedded web view
+  cookies persist on disk (Linux `<app support>/web/cookies.sqlite`,
+  Windows WebView2 data in `<app support>/web`), so a Google/YouTube
+  session a person signs in to stays on that computer until they sign
+  out in the Watch tab, which clears all embedded web cookies. Google's
+  sign-in runs in its own web view limited to https google.com and
+  youtube.com hosts; Yappa does not read the page's fields.
 
 Self-hosting limits who operates the infrastructure, but does not correct these
 cryptographic and transport gaps by itself.

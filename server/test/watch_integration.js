@@ -265,6 +265,20 @@ async function checkRoom() {
     assert.deepEqual([s.playing, s.positionMs, s.viewers.length], [false, 20_000, 0]);
     assert.deepEqual(bystander.last('watch:activity'), { active: true, playing: false, title: 'Third', viewers: 0 });
 
+    // Looking at the room without joining: its state arrives, but nobody
+    // counts as a viewer and the room stays paused.
+    const looker = io.add('s-looker', { id: users.member.id });
+    watch.registerWatchSocket(looker, runtime, db);
+    looker.handlers['watch:watching']({ watching: false, observing: true });
+    assert.equal(looker.last('watch:state').current.title, 'Third');
+    s = await state();
+    assert.deepEqual([s.playing, s.viewers.length], [false, 0]);
+    await call('owner', 'POST', '/api/watch/seek', { positionMs: 21_000 });
+    assert.equal(looker.last('watch:state').positionMs, 21_000);
+    await call('owner', 'POST', '/api/watch/seek', { positionMs: 20_000 });
+    looker.handlers.disconnect();
+    assert.equal(runtime.observers.size, 0);
+
     // A backend restart keeps the video, its place and the wish to resume.
     const restarted = new watch.WatchRuntime({ db, io, providers, now: () => clock });
     assert.deepEqual(

@@ -6,6 +6,14 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Watch now works like a call: opening the tab shows what is on, Join
+  tunes in, and the video keeps playing while you use the rest of Yappa,
+  with a small card above the voice controls to pause, leave or go back.
+  Joining Watch turns the DJ's music off and turning the music on leaves
+  Watch. People with YouTube Premium can sign in to YouTube in the Watch
+  tab (Google's own page) so their player has no ads; embedded web view
+  cookies now persist between runs. Needs the matching backend update
+  (`observing` on `watch:watching`); no schema change.
 - New Watch tab: watch YouTube videos together. Paste a link or search,
   videos line up in a shared queue, and play, pause and seeking are shared
   by everyone who has the tab open (clients follow the server's clock;

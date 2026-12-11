@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <webkit2/webkit2.h>
 #include <cstring>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -98,6 +99,29 @@ static void window_method_call_cb(FlMethodChannel* channel,
     }
     g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(fl_method_call_get_name(method_call),
+                    "persistWebCookies") == 0) {
+    // Embedded web views forget their cookies when Yappa closes unless
+    // told where to keep them. Asked for once, before the first web view,
+    // so a YouTube sign-in in the Watch tab survives a restart.
+    FlValue* args = fl_method_call_get_args(method_call);
+    FlValue* path = args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP
+                        ? fl_value_lookup_string(args, "path")
+                        : nullptr;
+    if (path == nullptr || fl_value_get_type(path) != FL_VALUE_TYPE_STRING) {
+      response = FL_METHOD_RESPONSE(fl_method_error_response_new(
+          "bad-arguments", "Expected {path: string}.", nullptr));
+    } else {
+      const gchar* file = fl_value_get_string(path);
+      g_autofree gchar* folder = g_path_get_dirname(file);
+      g_mkdir_with_parents(folder, 0700);
+      webkit_cookie_manager_set_persistent_storage(
+          webkit_web_context_get_cookie_manager(
+              webkit_web_context_get_default()),
+          file, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+      g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    }
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }

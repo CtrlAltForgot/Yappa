@@ -9,6 +9,15 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Watch is now like joining a call. Open Watch to see what is on and
+  press Join to tune in. The video keeps playing while you chat or use
+  other screens, and a small card above your voice controls lets you
+  pause, leave, or jump back. Joining Watch stops the DJ music for you,
+  and turning the music back on leaves Watch.
+- Have YouTube Premium? Press "Sign in to YouTube" in Watch and sign in
+  on Google's own page. Your player then skips the ads. Premium only
+  covers you, so friends without it may still see ads. Your server needs
+  the latest Yappa backend for these.
 - New: Watch. Open Watch in the channel list to watch YouTube videos
   together. Paste a link or type to search, and videos line up in a queue
   everyone shares. When anyone plays, pauses or jumps to another spot, it
