@@ -609,6 +609,34 @@ async function run() {
       assert.equal(fs.statSync(helperConfig).mode & 0o077, 0);
     }
 
+    // add-to-apps: Claude desktop's file keeps other servers; CLIs found on
+    // PATH get "mcp add" (stand-in programs record their arguments).
+    const fakeHome = path.join(testDir, 'home');
+    const fakeBin = path.join(testDir, 'bin');
+    fs.mkdirSync(path.join(fakeHome, '.config', 'Claude'), { recursive: true });
+    fs.mkdirSync(fakeBin, { recursive: true });
+    const desktopFile = path.join(fakeHome, '.config', 'Claude', 'claude_desktop_config.json');
+    fs.writeFileSync(desktopFile, JSON.stringify({ mcpServers: { blender: { command: 'b' } }, theme: 'dark' }));
+    const cliLog = path.join(testDir, 'cli.log');
+    fs.writeFileSync(path.join(fakeBin, 'claude'), `#!/bin/sh\necho "claude $*" >> '${cliLog}'\n`, { mode: 0o755 });
+    const added = spawnSync(process.execPath, [helper, 'add-to-apps'], {
+      env: { ...helperEnv, HOME: fakeHome, XDG_CONFIG_HOME: path.join(fakeHome, '.config'), PATH: `${fakeBin}:/usr/bin:/bin` },
+      encoding: 'utf8',
+      timeout: 20000,
+    });
+    assert.equal(added.status, 0, added.stderr);
+    assert.match(added.stdout, /Claude desktop: added/);
+    assert.match(added.stdout, /Claude Code: added/);
+    assert.match(added.stdout, /Codex: not installed/);
+    const desktop = JSON.parse(fs.readFileSync(desktopFile, 'utf8'));
+    assert.equal(desktop.theme, 'dark');
+    assert.equal(desktop.mcpServers.blender.command, 'b');
+    assert.deepEqual(desktop.mcpServers.yappa, { command: process.execPath, args: [helper, 'mcp'] });
+    assert.ok(fs.existsSync(`${desktopFile}.bak`));
+    const cliCalls = fs.readFileSync(cliLog, 'utf8').trim().split('\n');
+    assert.equal(cliCalls[0], 'claude mcp remove --scope user yappa');
+    assert.equal(cliCalls[1], `claude mcp add --scope user yappa -- ${process.execPath} ${helper} mcp`);
+
     const called = runHelper(['call', 'send_message', '{"message":"Hello from the helper."}']);
     assert.equal(called.status, 0, called.stderr);
     assert.equal(JSON.parse(called.stdout).content, 'Hello from the helper.');

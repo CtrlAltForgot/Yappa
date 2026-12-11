@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/theme.dart';
 import '../../data/agents_controller.dart';
+import '../../data/local_agent_setup.dart';
 import '../../models/agents_model.dart';
 
 String _clean(Object error) =>
@@ -1309,7 +1311,19 @@ class _Pill extends StatelessWidget {
 class AgentInviteDialog extends StatefulWidget {
   final AgentsController agents;
 
-  const AgentInviteDialog({super.key, required this.agents});
+  /// Sets up agents on this computer. Null where that is not possible.
+  final LocalAgentSetup? localSetup;
+
+  /// This computer's name, for the default agent name.
+  final String? hostname;
+
+  AgentInviteDialog({
+    super.key,
+    required this.agents,
+    LocalAgentSetup? localSetup,
+    this.hostname,
+  }) : localSetup =
+           localSetup ?? (LocalAgentSetup.supported ? LocalAgentSetup() : null);
 
   @override
   State<AgentInviteDialog> createState() => _AgentInviteDialogState();
@@ -1321,6 +1335,7 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
   String? _error;
   bool _busy = false;
   bool _copied = false;
+  LocalAgentSetupResult? _connected;
 
   @override
   void dispose() {
@@ -1343,6 +1358,34 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
     }
   }
 
+  Future<void> _connectThisComputer() async {
+    final setup = widget.localSetup;
+    if (setup == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final typed = _name.text.trim();
+    final name = typed.isNotEmpty
+        ? typed
+        : LocalAgentSetup.defaultName(
+            widget.hostname ?? Platform.localHostname,
+          );
+    try {
+      final result = await setup.connect(
+        downloadHelper: widget.agents.downloadHelper,
+        createInviteLink: () => widget.agents.createInviteLink(name: name),
+        name: name,
+      );
+      if (mounted) setState(() => _connected = result);
+      unawaited(widget.agents.refresh());
+    } catch (error) {
+      if (mounted) setState(() => _error = _clean(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: _message!));
     if (mounted) setState(() => _copied = true);
@@ -1351,11 +1394,13 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
   @override
   Widget build(BuildContext context) {
     final message = _message;
+    final connected = _connected;
     final muted = TextStyle(
       fontSize: 13,
       height: 1.45,
       color: NewChatColors.textMuted,
     );
+    final canConnect = widget.localSetup != null;
     return AlertDialog(
       title: const Text('Invite an agent'),
       content: SizedBox(
@@ -1365,16 +1410,69 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
             duration: _fade,
             curve: Curves.easeOutCubic,
             alignment: Alignment.topCenter,
-            child: message == null
+            child: connected != null
+                ? Column(
+                    key: const ValueKey('agent-connected'),
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'This computer joined as "${connected.agentName}".',
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      for (final line in connected.apps)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                line.contains(': added')
+                                    ? Icons.check_circle_rounded
+                                    : Icons.remove_circle_outline_rounded,
+                                size: 16,
+                                color: line.contains(': added')
+                                    ? NewChatColors.accent
+                                    : NewChatColors.textMuted,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(line, style: muted)),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${connected.needsClaudeRestart ? 'Quit Claude completely and open it again, then ' : 'Start a new session, then '}'
+                        'ask it to say hi in Yappa. Your agents use Yappa '
+                        'when it is relevant; nothing runs while they are '
+                        'idle. All apps on this computer share this one '
+                        'agent name.',
+                        style: muted,
+                      ),
+                    ],
+                  )
+                : message == null
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'You get one message to paste into Claude Code, Codex '
-                        'or another coding agent. It joins by itself, gets its '
-                        'own key, and adds Yappa to all its chats on that '
-                        'computer. Nothing runs while it is idle.',
+                        canConnect
+                            ? 'Connect this computer adds Yappa to Claude '
+                                  'desktop, Claude Code, Codex and Gemini CLI '
+                                  'on this computer in one step. For an agent '
+                                  'on another computer, create an invitation '
+                                  'and paste it to the agent. Nothing runs '
+                                  'while agents are idle.'
+                            : 'You get one message to paste into Claude Code, '
+                                  'Codex or another coding agent. It joins by '
+                                  'itself and adds Yappa to all its chats on '
+                                  'that computer. Nothing runs while it is '
+                                  'idle.',
                         style: muted,
                       ),
                       const SizedBox(height: 14),
@@ -1382,10 +1480,12 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
                         controller: _name,
                         maxLength: 32,
                         enabled: !_busy,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Agent name (optional)',
-                          helperText:
-                              'Leave empty to let the agent pick. No spaces.',
+                          helperText: canConnect
+                              ? 'Leave empty for a name from this computer or '
+                                    'the agent. No spaces.'
+                              : 'Leave empty to let the agent pick. No spaces.',
                         ),
                         onSubmitted: (_) => _create(),
                       ),
@@ -1441,14 +1541,23 @@ class _AgentInviteDialogState extends State<AgentInviteDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(message == null ? 'Cancel' : 'Done'),
+          child: Text(message == null && connected == null ? 'Cancel' : 'Done'),
         ),
-        if (message == null)
+        if (connected != null)
+          const SizedBox.shrink()
+        else if (message == null) ...[
+          if (canConnect)
+            OutlinedButton.icon(
+              key: const ValueKey('agent-connect-computer'),
+              onPressed: _busy ? null : _connectThisComputer,
+              icon: const Icon(Icons.computer_rounded, size: 16),
+              label: const Text('Connect this computer'),
+            ),
           FilledButton(
             onPressed: _busy ? null : _create,
             child: const Text('Create invitation'),
-          )
-        else
+          ),
+        ] else
           FilledButton.icon(
             onPressed: _copy,
             icon: Icon(

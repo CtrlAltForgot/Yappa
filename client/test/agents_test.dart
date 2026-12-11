@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/agents_controller.dart';
+import 'package:yappa/data/local_agent_setup.dart';
 import 'package:yappa/features/agents/server_agents_view.dart';
 import 'package:yappa/models/agents_model.dart';
 
@@ -439,6 +441,150 @@ void main() {
     );
     expect(shown.data, contains('/agent-invite/yinv_abc'));
     expect(find.text('Copy message'), findsOneWidget);
+  });
+
+  test('agent names made from a computer name are valid', () {
+    expect(
+      LocalAgentSetup.defaultName('Tristan-PC.local'),
+      'tristan-pc-agents',
+    );
+    expect(LocalAgentSetup.defaultName('ä'), 'my-agents');
+    expect(
+      LocalAgentSetup.defaultName('a-very-long-computer-name-indeed-yes'),
+      'a-very-long-computer-nam-agents',
+    );
+  });
+
+  group('connect this computer', () {
+    late Directory home;
+    late List<List<String>> calls;
+    setUp(() {
+      home = Directory.systemTemp.createTempSync('yappa-agent-home-');
+      calls = [];
+    });
+    tearDown(() => home.deleteSync(recursive: true));
+
+    Future<ProcessResult> fakeRun(
+      String exe,
+      List<String> args, {
+      Map<String, String>? environment,
+    }) async {
+      calls.add([exe, ...args]);
+      if (args.first == '-lic') {
+        return ProcessResult(
+          1,
+          0,
+          'motd noise\n__YAPPA_PATH__/home/me/.nvm/bin:/usr/bin\n__YAPPA_NODE__/home/me/.nvm/bin/node\n',
+          '',
+        );
+      }
+      if (args[1] == 'join') {
+        expect(environment!['PATH'], '/home/me/.nvm/bin:/usr/bin');
+        return ProcessResult(1, 0, 'Joined Home as "pc-agents".\n', '');
+      }
+      return ProcessResult(
+        1,
+        0,
+        'Claude desktop: added. Quit it fully and open it again.\n'
+            'Claude Code: not installed here.\n',
+        '',
+      );
+    }
+
+    test(
+      'installs the helper, joins over the invite link, adds apps',
+      () async {
+        final setup = LocalAgentSetup(
+          run: fakeRun,
+          home: home.path,
+          windows: false,
+        );
+        final result = await setup.connect(
+          downloadHelper: () async =>
+              Uint8List.fromList(utf8.encode('#!/usr/bin/env node\n// helper')),
+          createInviteLink: () async =>
+              'https://yappa.example/agent-invite/yinv_x?lan=192.168.1.2:8443',
+          name: 'pc-agents',
+        );
+        expect(result.agentName, 'pc-agents');
+        expect(result.needsClaudeRestart, isTrue);
+        expect(result.apps, hasLength(2));
+        final helper = '${home.path}/.config/yappa-agent/yappa-agent.mjs';
+        expect(File(helper).readAsStringSync(), contains('// helper'));
+        expect(calls[1], [
+          '/home/me/.nvm/bin/node',
+          helper,
+          'join',
+          'https://yappa.example/agent-invite/yinv_x?lan=192.168.1.2:8443',
+          '--name',
+          'pc-agents',
+          '--client',
+          'this-computer',
+        ]);
+        expect(calls[2], ['/home/me/.nvm/bin/node', helper, 'add-to-apps']);
+      },
+    );
+
+    test(
+      'refuses a download that is not the helper, before inviting',
+      () async {
+        var invited = false;
+        final setup = LocalAgentSetup(
+          run: fakeRun,
+          home: home.path,
+          windows: false,
+        );
+        await expectLater(
+          setup.connect(
+            downloadHelper: () async =>
+                Uint8List.fromList(utf8.encode('<!doctype html>')),
+            createInviteLink: () async {
+              invited = true;
+              return '';
+            },
+            name: 'pc-agents',
+          ),
+          throwsA(isA<LocalAgentSetupException>()),
+        );
+        expect(invited, isFalse);
+      },
+    );
+
+    testWidgets('the dialog connects and lists the apps', (tester) async {
+      final server = _FakeServer();
+      final agents = AgentsController.withTransport(
+        server.call,
+        helperScript: Uint8List.fromList(utf8.encode('#!/usr/bin/env node\n')),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildYappaTheme(),
+          home: Scaffold(
+            body: AgentInviteDialog(
+              agents: agents,
+              hostname: 'pc',
+              localSetup: LocalAgentSetup(
+                run: fakeRun,
+                home: home.path,
+                windows: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('agent-connect-computer')));
+      final joined = find.text('This computer joined as "pc-agents".');
+      for (var i = 0; i < 50 && joined.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('This computer joined as "pc-agents".'), findsOneWidget);
+      expect(find.textContaining('Claude desktop: added'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+    });
   });
 
   testWidgets('members who may not invite see no invite button', (
