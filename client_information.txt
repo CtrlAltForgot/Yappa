@@ -16,6 +16,11 @@ independent review justify that claim.
 - Files: if the Upload button or the save dialog cannot open, Yappa now
   says so instead of silently doing nothing, and a double-click on a file
   no longer opens two save dialogs.
+- Fixed: pictures in chats no longer turn into "Could not load image
+  preview" after a while. Picture links from the server only last a short
+  time, and messages Yappa had kept from earlier still used their old
+  ones. Yappa now fetches fresh links by itself, and keeps pictures it has
+  already shown in memory so scrolling back does not download them again.
 - New: a call connection readout. In a voice call, press the new gauge
   button in the call controls to see how your microphone reaches the
   server and how each person reaches you: the route, ping, packet loss,
