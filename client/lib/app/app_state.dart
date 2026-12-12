@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/call_connection_stats.dart';
 import '../data/api_client.dart';
+import '../data/attachment_links.dart';
 import '../data/audio_preferences.dart';
 import '../data/stored_avatar_cache.dart';
 import '../data/coalescing_runner.dart';
@@ -191,6 +192,9 @@ class AppState extends ChangeNotifier {
   late final MediaE2eeCoordinator _mediaE2ee;
 
   final Map<String, Future<LinkPreview?>> _linkPreviewCache = {};
+  final AttachmentBytesCache _attachmentBytes = AttachmentBytesCache();
+  final Map<String, Future<bool>> _attachmentRenewalByChannel = {};
+  final Map<String, DateTime> _attachmentRenewedAtByChannel = {};
   final Set<String> _refreshedMessageChannelIds = {};
   final Map<String, String> _olderMessageCursorByChannel = {};
   final Map<String, String> _forwardMessageCursorByChannel = {};
@@ -472,10 +476,141 @@ class AppState extends ChangeNotifier {
   /// points at a different picture.
   Future<Uint8List> downloadNetworkAsset(String url) {
     final resolved = resolveServerAssetUrl(url);
+    if (AttachmentLinks.attachmentIdOf(resolved) != null) {
+      return _downloadChatAttachment(resolved);
+    }
     return _storedAvatars.load(
       resolved,
       () => _api.downloadNetworkAsset(resolved),
     );
+  }
+
+  /// Downloads a picture or file from a plain chat. Its link is signed and
+  /// expires (see [AttachmentLinks]); when the server turns it away, the
+  /// channel's links are renewed and the fresh one is tried once.
+  Future<Uint8List> _downloadChatAttachment(String url) async {
+    final uri = Uri.parse(url);
+    final attachmentId = AttachmentLinks.attachmentIdOf(url)!;
+    final key = '${uri.origin}#$attachmentId';
+    final kept = _attachmentBytes.get(key);
+    if (kept != null) return kept;
+
+    Future<Uint8List> fetch(String link) async {
+      final bytes = await _api.downloadNetworkAsset(link);
+      _attachmentBytes.put(key, bytes);
+      return bytes;
+    }
+
+    try {
+      return await fetch(url);
+    } on ApiException catch (error) {
+      if (error.statusCode != 403) rethrow;
+      final channelId = _channelIdHoldingAttachment(uri.origin, attachmentId);
+      if (channelId == null) rethrow;
+      var current = _currentAttachmentUrl(channelId, attachmentId);
+      if (current == null || current == url) {
+        await _renewAttachmentLinks(channelId);
+        current = _currentAttachmentUrl(channelId, attachmentId);
+      }
+      if (current == null || current == url) rethrow;
+      return fetch(current);
+    }
+  }
+
+  String? _channelIdHoldingAttachment(String origin, String attachmentId) {
+    for (final entry in _messagesByChannel.entries) {
+      for (final message in entry.value) {
+        for (final attachment in message.attachments) {
+          if (AttachmentLinks.attachmentIdOf(attachment.url) == attachmentId &&
+              Uri.tryParse(attachment.url)?.origin == origin) {
+            return entry.key;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  String? _currentAttachmentUrl(String channelId, String attachmentId) {
+    for (final message in _messagesByChannel[channelId] ?? const []) {
+      for (final attachment in message.attachments) {
+        if (AttachmentLinks.attachmentIdOf(attachment.url) == attachmentId) {
+          return attachment.url;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Renews links that have expired or are about to, without waiting.
+  void _renewAttachmentLinksIfExpiring(String channelId) {
+    final messages = _messagesByChannel[channelId];
+    if (messages == null || !AttachmentLinks.anyExpiring(messages)) return;
+    unawaited(_renewAttachmentLinks(channelId));
+  }
+
+  /// Fetches fresh signed links for every attachment kept for [channelId].
+  /// One renewal runs per channel at a time, and not again within 20
+  /// seconds, so a picture the server refuses for another reason cannot
+  /// loop. Returns whether any link changed.
+  Future<bool> _renewAttachmentLinks(String channelId) {
+    final running = _attachmentRenewalByChannel[channelId];
+    if (running != null) return running;
+    final last = _attachmentRenewedAtByChannel[channelId];
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 20)) {
+      return Future.value(false);
+    }
+    final future = _runAttachmentLinkRenewal(channelId)
+        .catchError((Object _) => false)
+        .whenComplete(() {
+          _attachmentRenewalByChannel.remove(channelId);
+          _attachmentRenewedAtByChannel[channelId] = DateTime.now();
+        });
+    _attachmentRenewalByChannel[channelId] = future;
+    return future;
+  }
+
+  Future<bool> _runAttachmentLinkRenewal(String channelId) async {
+    final channel = _channelById(channelId);
+    if (channel == null || !channel.allowsPlaintextMessaging) return false;
+    final server = _serverById(channel.serverId);
+    final token = _tokensByServerId[channel.serverId];
+    final cached = _messagesByChannel[channelId];
+    if (server == null || token == null || cached == null) return false;
+    final fresh = await fetchFreshAttachments(
+      cached: List<ChatMessage>.from(cached),
+      fetchPage: ({String? cursor, required int limit}) => _api.fetchMessages(
+        baseUrl: server.address,
+        token: token,
+        channelId: channelId,
+        cursor: cursor,
+        limit: limit,
+      ),
+      createCursor: ({required String messageId, required String direction}) =>
+          _api.createMessageHistoryCursor(
+            baseUrl: server.address,
+            token: token,
+            channelId: channelId,
+            messageId: messageId,
+            direction: direction,
+          ),
+    );
+    if (fresh.isEmpty) return false;
+    final live = _messagesByChannel[channelId];
+    if (live == null) return false;
+    var changed = false;
+    for (var i = 0; i < live.length; i++) {
+      final attachments = fresh[live[i].id];
+      if (attachments == null) continue;
+      live[i] = live[i].copyWith(attachments: attachments);
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+      unawaited(_persist());
+    }
+    return changed;
   }
 
   /// Turns a server-relative asset path into a full address.
@@ -1861,7 +1996,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     unawaited(_persist());
 
-    if (_refreshedMessageChannelIds.contains(channelId)) return;
+    if (_refreshedMessageChannelIds.contains(channelId)) {
+      _renewAttachmentLinksIfExpiring(channelId);
+      return;
+    }
     final server = _serverById(selectedServerId);
     final token = _tokensByServerId[selectedServerId];
     final channel = _channelById(channelId);
@@ -4260,6 +4398,21 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _refreshPlaintextMessageHistory({
+    required ChatServer server,
+    required String token,
+    required ChatChannel channel,
+  }) async {
+    await _catchUpPlaintextMessageHistory(
+      server: server,
+      token: token,
+      channel: channel,
+    );
+    // Catching up only fetches what is new, so messages kept from earlier
+    // still carry their old, possibly expired attachment links.
+    _renewAttachmentLinksIfExpiring(channel.id);
+  }
+
+  Future<void> _catchUpPlaintextMessageHistory({
     required ChatServer server,
     required String token,
     required ChatChannel channel,
