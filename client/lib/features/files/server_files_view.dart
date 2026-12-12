@@ -44,6 +44,9 @@ class _ServerFilesViewState extends State<ServerFilesView> {
   int _loadedRevision = -1;
   int _requestNumber = 0;
   bool _dragActive = false;
+  // A system file dialog is open. A second one (a double-click on a file,
+  // say) is ignored: the Linux portal gives both the same request handle.
+  bool _pickerOpen = false;
   final List<_Transfer> _transfers = [];
 
   AppState get _app => widget.appState;
@@ -160,12 +163,22 @@ class _ServerFilesViewState extends State<ServerFilesView> {
   }
 
   Future<void> _pickAndUpload() async {
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: true,
-      withData: false,
-      lockParentWindow: true,
-      type: FileType.any,
-    );
+    if (_pickerOpen) return;
+    _pickerOpen = true;
+    final FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: false,
+        lockParentWindow: true,
+        type: FileType.any,
+      );
+    } catch (_) {
+      _snack('The file picker could not open. Drop files here instead.');
+      return;
+    } finally {
+      _pickerOpen = false;
+    }
     if (result == null) return;
     await _uploadFiles([
       for (final picked in result.files)
@@ -174,11 +187,21 @@ class _ServerFilesViewState extends State<ServerFilesView> {
   }
 
   Future<void> _download(SharedFile file) async {
-    final path = await FilePicker.platform.saveFile(
-      dialogTitle: 'Save file',
-      fileName: file.name,
-      lockParentWindow: true,
-    );
+    if (_pickerOpen) return;
+    _pickerOpen = true;
+    final String? path;
+    try {
+      path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save file',
+        fileName: file.name,
+        lockParentWindow: true,
+      );
+    } catch (_) {
+      _snack('The save dialog could not open.');
+      return;
+    } finally {
+      _pickerOpen = false;
+    }
     if (path == null || path.isEmpty) return;
     final transfer = _Transfer(
       name: file.name,

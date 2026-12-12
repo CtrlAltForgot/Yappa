@@ -9,6 +9,13 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Yappa now keeps a small log of any errors it runs into, in
+  ~/.local/share/com.example.Yappa/logs/yappa-errors.log on Linux. If
+  Yappa ever stops responding or acts strangely, send that file along so
+  the cause can be found. It is only written when something goes wrong.
+- Files: if the Upload button or the save dialog cannot open, Yappa now
+  says so instead of silently doing nothing, and a double-click on a file
+  no longer opens two save dialogs.
 - Fixed: pictures in chats no longer turn into "Could not load image
   preview" after a while. Picture links from the server only last a short
   time, and messages Yappa had kept from earlier still used their old
