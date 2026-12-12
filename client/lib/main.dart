@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'app/app.dart';
 import 'app/yappa_fonts.dart';
+import 'data/error_log.dart';
 
 bool _isIgnorableWebRtcStreamCancelError(Object exception) {
   return exception is PlatformException &&
@@ -32,6 +33,9 @@ void main() {
 
     FlutterError.presentError(details);
   };
+  // Also keep every error in a file, so a hang or glitch that cannot be
+  // repeated on demand still leaves something to diagnose.
+  ErrorLog.install();
 
   // The bundled fonts' SIL Open Font License texts travel with the app.
   LicenseRegistry.addLicense(() async* {
