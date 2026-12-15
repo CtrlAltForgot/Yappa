@@ -6,6 +6,16 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Call joins show the real reason when the media connection fails (HTTP
+  status, refused token, or audio unable to get through) instead of a bare
+  "LiveKit [ConnectException]", retry once after 2 s when the voice server
+  did not answer, and are written to the error log.
+- The connection readout's microphone line adds "Listeners lost": the
+  fraction lost LiveKit reports to the sender, which is the larger of the
+  upload loss and the worst listener's loss.
+- `start-yappa.sh` refuses `LIVEKIT_UDP_PORT` equal to
+  `LIVEKIT_TURN_UDP_PORT`. The two clash and LiveKit restarts forever,
+  which made every call join fail on the owner's server on 2026-12-15.
 - Calls have a connection readout (gauge button in the call controls):
   per direction it shows the ICE route (direct UDP, TCP fallback or TURN
   relay), ping, packet loss, concealed ("patched") audio, jitter, jitter

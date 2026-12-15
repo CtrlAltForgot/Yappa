@@ -242,6 +242,14 @@ if [[ -n "${LIVEKIT_UDP_PORT:-}" ]]; then
     echo "LIVEKIT_UDP_PORT must be a single port number."
     exit 1
   fi
+  # LiveKit's relay and the media port cannot share a UDP port: whichever
+  # binds second fails and LiveKit restarts forever, so every call join
+  # fails (seen on Unraid 2026-12-15 as a bare ConnectException).
+  if [[ "${LIVEKIT_TURN_UDP_PORT:-443}" =~ ^[0-9]+$ ]] && ((10#$LIVEKIT_UDP_PORT == 10#${LIVEKIT_TURN_UDP_PORT:-443})); then
+    echo "LIVEKIT_UDP_PORT and LIVEKIT_TURN_UDP_PORT are both ${LIVEKIT_UDP_PORT}; they must differ."
+    echo "Set LIVEKIT_TURN_UDP_PORT=3478 (and forward UDP 3478) or remove it to use 443."
+    exit 1
+  fi
   LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: ${LIVEKIT_UDP_PORT}"
   LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT}"
 else

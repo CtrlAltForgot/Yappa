@@ -339,6 +339,10 @@ Routers that refuse the same external port for TCP and UDP (needed when TCP
 `LIVEKIT_TURN_UDP_PORT=3478` and forward UDP `3478`. The relay alone is not
 enough: a client prefers ICE/TCP on `7881` over a relayed UDP route, so
 without a reachable direct UDP port remote members still end up on TCP.
+The media port and `LIVEKIT_TURN_UDP_PORT` must differ: if they match, or
+another program holds the port, LiveKit exits with `bind: address already
+in use` and restarts forever, and every call join fails. Check with
+`docker ps -a --filter name=yappa-livekit` and `ss -lunp | grep :7885`.
 `.env` survives in-place updates.
 
 The startup output prints these as `external -> internal` mappings so routers

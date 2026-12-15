@@ -870,8 +870,13 @@ are described in BACKEND_UPDATES.md.
   `.env` switches to one UDP mux port (2026-12-11, for the owner's router,
   which cannot forward ranges; the range had never been forwarded, so remote
   members fell back to ICE/TCP and stuttered). An earlier single-port attempt
-  failed on this Unraid host for an unrecorded reason; LiveKit ignores
-  `udp_port` while `port_range_*` is also set, which may have been it.
+  failed on this Unraid host for an unrecorded reason. On 2026-12-15
+  `yappa-livekit` was found restart-looping every minute on
+  `listen udp <LAN IP>:7885: bind: address already in use`, so every call
+  join failed with an empty `ConnectException` (Caddy answered LiveKit's
+  token check with no body). `start-yappa.sh` now refuses a media port equal
+  to `LIVEKIT_TURN_UDP_PORT`; what held the port on Unraid is being
+  confirmed.
 - LiveKit binds to `0.0.0.0` and advertises the private LAN address for LAN use.
 - The Unraid deployment has working public TLS certificates for its internal
   IP-derived API and LiveKit transport names. Direct LAN HTTP/WS listeners

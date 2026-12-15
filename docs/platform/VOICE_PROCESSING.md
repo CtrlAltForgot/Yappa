@@ -177,6 +177,17 @@ recording (Windows client, release .20) showed:
   which also points at the network path (both reach him through the
   server's home upload) rather than at audio processing.
 
+Correction, 2026-12-15: LiveKit v1.13.4 does not report only the
+sender's upload loss back to the sender. For audio it sets the fraction
+lost in its receiver report to the larger of the upload loss and the worst
+loss among the subscribers (`pkg/rtc/medialossproxy.go`,
+`rtpstats_receiver.go`), so that Opus FEC protects the weakest listener.
+The cumulative lost count in the same report is the upload's own. So the
+8 kHz recording means some listener (here the friend himself) was losing
+packets on the server-to-listener leg; it says nothing about the owner's
+upload. The readout's microphone line shows both: "Lost" from the
+cumulative count, "Listeners lost" from the fraction.
+
 To find which leg loses packets, the call bar has a connection readout
 (`client/lib/features/voice/call_connection_dialog.dart`, stats in
 `client/lib/data/call_connection_stats.dart`, sampled by

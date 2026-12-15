@@ -29,6 +29,47 @@ livekit.AudioPublishOptions audioPublishOptionsFor(
   dtx: settings.audioDtx,
 );
 
+/// Whether a failed media connection is worth one more try: the voice
+/// server did not answer (it may be restarting, or the network blinked), as
+/// opposed to refusing the call.
+bool voiceJoinErrorIsTransient(Object error) {
+  if (error is livekit.MediaConnectException) return true;
+  if (error is TimeoutException) return true;
+  if (error is livekit.ConnectException) {
+    return error.statusCode == 0 || error.statusCode >= 500;
+  }
+  return false;
+}
+
+/// A sentence for the person when joining a call's media failed.
+///
+/// LiveKit's own text is empty when the server's check of the token came
+/// back without a body (typically the proxy answering 502 because LiveKit
+/// itself is down), which used to show as just "LiveKit [ConnectException]".
+String describeVoiceJoinError(Object error) {
+  if (error is livekit.ConnectException) {
+    final code = error.statusCode;
+    final detail = error.message.trim();
+    if (code == 401 || code == 403) {
+      return 'The voice server refused the call'
+          '${detail.isEmpty ? '' : ': $detail'} (HTTP $code).';
+    }
+    if (code > 0) {
+      return 'The voice server did not answer properly (HTTP $code'
+          '${detail.isEmpty ? '' : ', $detail'}). It may be restarting; '
+          'try again in a moment.';
+    }
+    return 'Could not reach the voice server'
+        '${detail.isEmpty ? '' : ' ($detail)'}.';
+  }
+  if (error is livekit.MediaConnectException) {
+    final detail = error.message.trim();
+    return 'Reached the voice server, but call audio could not get through'
+        '${detail.isEmpty ? '' : ' ($detail)'}.';
+  }
+  return error.toString().replaceFirst('Exception: ', '');
+}
+
 /// How the camera is captured in a deck with these settings.
 livekit.CameraCaptureOptions cameraCaptureOptionsFor(
   VoiceChannelSettings settings,

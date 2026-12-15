@@ -193,9 +193,17 @@ class CallAudioRates {
   final CallRoute route;
   final double? roundTripMs;
 
-  /// Percent of packets lost on the way in (receive) or reported lost by
-  /// the server (send).
+  /// Percent of packets lost on the way in (receive) or, for this device's
+  /// microphone, lost between it and the server (from the running loss
+  /// total the server reports back).
   final double? lossPercent;
+
+  /// Send only: the loss the server tells this device's encoder about, in
+  /// percent. LiveKit reports the larger of the loss on the way up and the
+  /// worst loss among the people listening (`medialossproxy.go`), so a high
+  /// value next to a low [lossPercent] means a listener is losing packets,
+  /// and Opus drops to a narrower, sturdier mode for everyone.
+  final double? listenerLossPercent;
 
   /// Receive only: how much of the played audio was made up to hide gaps.
   final double? concealedPercent;
@@ -212,6 +220,7 @@ class CallAudioRates {
     this.route = CallRoute.unknown,
     this.roundTripMs,
     this.lossPercent,
+    this.listenerLossPercent,
     this.concealedPercent,
     this.jitterMs,
     this.jitterBufferMs,
@@ -246,8 +255,6 @@ class CallAudioRates {
           : max(0.0, now.remotePacketsLost! - before.remotePacketsLost!);
       if (sentPackets != null && remoteLost != null && sentPackets > 0) {
         loss = min(100.0, remoteLost / sentPackets * 100);
-      } else if (now.remoteFractionLost != null) {
-        loss = now.remoteFractionLost! * 100;
       }
     }
 
@@ -275,6 +282,9 @@ class CallAudioRates {
       route: now.route,
       roundTripMs: now.roundTripMs,
       lossPercent: loss,
+      listenerLossPercent: now.remoteFractionLost == null
+          ? null
+          : min(100.0, now.remoteFractionLost! * 100),
       concealedPercent: concealed,
       jitterMs: now.jitterSeconds == null ? null : now.jitterSeconds! * 1000,
       jitterBufferMs: buffer,
@@ -287,6 +297,7 @@ class CallAudioRates {
   /// choppy?
   bool get looksChoppy =>
       (lossPercent ?? 0) >= 2 ||
+      (listenerLossPercent ?? 0) >= 2 ||
       (concealedPercent ?? 0) >= 3 ||
       route == CallRoute.directTcp;
 }
@@ -317,6 +328,7 @@ String describeCallConnection(
         'My microphone -> server: ${callRouteLabel(r.route)}, '
         'ping ${_fmt(r.roundTripMs, ' ms')}, '
         'lost ${_fmt(r.lossPercent, '%', digits: 1)}, '
+        'listeners lost ${_fmt(r.listenerLossPercent, '%', digits: 1)}, '
         'sending ${_fmt(r.kbps, ' kbit/s')} '
         '(asked ${_fmt(r.targetKbps, ' kbit/s')})',
       );

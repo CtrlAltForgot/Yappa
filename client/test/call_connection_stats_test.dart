@@ -160,7 +160,32 @@ void main() {
     expect(rates.kbps, closeTo(96, 0.001));
     expect(rates.targetKbps, 96);
     expect(rates.roundTripMs, closeTo(30, 0.001));
+    expect(rates.listenerLossPercent, 0);
     expect(rates.looksChoppy, isFalse);
+  });
+
+  test('a listener losing packets shows on the microphone line', () {
+    CallAudioSample sample(int sent, double at) => CallAudioSample.fromEntries([
+      (
+        id: 'OUT',
+        type: 'outbound-rtp',
+        values: {'kind': 'audio', 'packetsSent': sent, 'bytesSent': sent * 240},
+      ),
+      (
+        id: 'RIN',
+        type: 'remote-inbound-rtp',
+        values: {'kind': 'audio', 'packetsLost': 0, 'fractionLost': 0.0625},
+      ),
+    ], fallbackNowMs: at);
+    final rates = CallAudioRates.between(sample(500, 0), sample(600, 2000));
+    // Nothing lost on the way up, but the server reports a listener's loss.
+    expect(rates.lossPercent, 0);
+    expect(rates.listenerLossPercent, closeTo(6.25, 0.001));
+    expect(rates.looksChoppy, isTrue);
+    final text = describeCallConnection([
+      CallConnectionLine(peerId: null, rates: rates),
+    ], (_) => '?');
+    expect(text, contains('listeners lost 6.3%'));
   });
 
   test('copy text names each line', () {
