@@ -53,7 +53,11 @@ Each build workflow runs two jobs in parallel, `validate` (the shared client
 gate and install contract) and `build` (package, evidence, attestation). The
 run only counts as successful when both pass. Runs are grouped by commit, so
 builds of different commits never wait for each other; the Flutter SDK and the
-validation Cargo build are cached.
+validation Cargo build are cached. The Windows packaging job also caches
+the compiled Rust dependencies of the MLS bridge and noise suppressor
+(`YAPPA_CARGO_TARGET_ROOT`, outside `client/build/`, which the build script
+deletes); only runs on `main` save that cache, and Yappa's own crates are
+always rebuilt.
 
 The publisher downloads the build runs' artifacts, verifies their recorded
 SHA-256 checksums, and creates a GitHub prerelease with the packages and their

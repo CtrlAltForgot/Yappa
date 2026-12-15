@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Cargo output kept outside build/ so CI can cache it (YAPPA_CARGO_TARGET_ROOT)
+/native/.cargo-target/
