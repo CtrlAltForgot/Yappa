@@ -11,6 +11,8 @@ import '../../data/encrypted_attachment_failure.dart';
 import '../../models/channel_model.dart';
 import '../../models/message_model.dart';
 import '../../shared/network_asset_scope.dart';
+import 'emoji_catalog.dart';
+import 'emoji_picker.dart';
 import 'slash_command_panel.dart';
 import 'slash_commands.dart';
 
@@ -102,6 +104,10 @@ class MessageInputState extends State<MessageInput> {
 
   bool _updatingWidget = false;
 
+  final LayerLink _emojiLink = LayerLink();
+  final OverlayPortalController _emojiPortal = OverlayPortalController();
+  final Object _emojiTapGroup = Object();
+
   bool get _slashOpen => _slashAssist != null;
 
   @override
@@ -113,14 +119,22 @@ class MessageInputState extends State<MessageInput> {
   }
 
   void _refreshSlashAssist() {
-    final text = _controller.text;
-    if (text == _slashLastText) return;
-    _slashLastText = text;
-    if (text != _slashDismissedText) _slashDismissedText = null;
+    final value = _controller.value;
+    final text = value.text;
+    final cursor = value.selection.isValid && value.selection.isCollapsed
+        ? value.selection.baseOffset
+        : -1;
+    final key = '$cursor|$text';
+    if (key == _slashLastText) return;
+    _slashLastText = key;
 
-    final next = _isEditing || _slashDismissedText != null
-        ? null
-        : widget.slashAssist?.call(text);
+    if (key != _slashDismissedText) _slashDismissedText = null;
+
+    SlashAssist? next;
+    if (_slashDismissedText == null) {
+      if (!_isEditing) next = widget.slashAssist?.call(text);
+      next ??= _emojiAssistFor(text, cursor);
+    }
     if (next == null && _slashAssist == null) return;
     void apply() {
       _slashAssist = next;
@@ -135,6 +149,63 @@ class MessageInputState extends State<MessageInput> {
     } else {
       setState(apply);
     }
+  }
+
+  /// Suggests emojis while a `:shortcode` is typed before the cursor.
+  SlashAssist? _emojiAssistFor(String text, int cursor) {
+    final query = activeShortcodeQuery(text, cursor);
+    if (query == null) return null;
+    final matches = searchEmojis(query.query, limit: 6);
+    if (matches.isEmpty) return null;
+    return SlashAssist(
+      syntax: const [],
+      acceptOnEnter: true,
+      suggestions: [
+        for (final entry in matches)
+          () {
+            final edit = completeShortcode(text, query, entry.emoji);
+            return SlashSuggestion(
+              label: ':${entry.shortcode}:',
+              detail: entry.name,
+              completion: edit.text,
+              cursor: edit.cursor,
+              leading: entry.emoji,
+            );
+          }(),
+      ],
+    );
+  }
+
+  /// Puts [text] where the cursor is, replacing any selected text.
+  void _insertAtCursor(String text) {
+    final value = _controller.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    final next = value.text.replaceRange(selection.start, selection.end, text);
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: selection.start + text.length),
+    );
+  }
+
+  void _toggleEmojiPicker() {
+    if (_emojiPortal.isShowing) {
+      _closeEmojiPicker();
+    } else {
+      setState(_emojiPortal.show);
+    }
+  }
+
+  void _closeEmojiPicker() {
+    if (!_emojiPortal.isShowing) return;
+    setState(_emojiPortal.hide);
+    _focusNode.requestFocus();
+  }
+
+  void _onEmojiPicked(String emoji, {required bool keepOpen}) {
+    _insertAtCursor(emoji);
+    if (!keepOpen) _closeEmojiPicker();
   }
 
   void _moveSlashSelection(int step) {
@@ -156,7 +227,9 @@ class MessageInputState extends State<MessageInput> {
         suggestions[_slashIndex < suggestions.length ? _slashIndex : 0];
     _controller.value = TextEditingValue(
       text: suggestion.completion,
-      selection: TextSelection.collapsed(offset: suggestion.completion.length),
+      selection: TextSelection.collapsed(
+        offset: suggestion.cursor ?? suggestion.completion.length,
+      ),
     );
     _focusNode.requestFocus();
     return true;
@@ -165,7 +238,7 @@ class MessageInputState extends State<MessageInput> {
   void _dismissSlashAssist() {
     if (!_slashOpen) return;
     setState(() {
-      _slashDismissedText = _controller.text;
+      _slashDismissedText = _slashLastText;
       _slashAssist = null;
     });
   }
@@ -249,7 +322,18 @@ class MessageInputState extends State<MessageInput> {
   }
 
   Future<void> _submit() async {
-    final text = _controller.text.trim();
+    // A half-typed command or emoji is finished by Enter instead of being
+    // sent.
+    final assist = _slashAssist;
+    if (assist != null &&
+        (assist.acceptOnEnter || _slashChosenByHand) &&
+        _acceptSlashSuggestion()) {
+      return;
+    }
+
+    // Shortcodes that were pasted, or typed without their closing colon
+    // turning them, still go out as emojis.
+    final text = replaceShortcodes(_controller.text.trim());
     if (_isEditing) {
       if (text.isEmpty || _isSending) return;
 
@@ -278,14 +362,6 @@ class MessageInputState extends State<MessageInput> {
     }
 
     if (text.isEmpty && _pendingAttachments.isEmpty) return;
-
-    // A half-typed command is finished by Enter instead of being sent.
-    final assist = _slashAssist;
-    if (assist != null &&
-        (assist.acceptOnEnter || _slashChosenByHand) &&
-        _acceptSlashSuggestion()) {
-      return;
-    }
 
     if (widget.onSendWithAttachments != null) {
       setState(() {
@@ -496,11 +572,18 @@ class MessageInputState extends State<MessageInput> {
   }
 
   Widget _buildComposer() => LayoutBuilder(
-    builder: (context, constraints) =>
-        _buildComposerFor(narrow: constraints.maxWidth < 460),
+    builder: (context, constraints) => _buildComposerFor(
+      narrow: constraints.maxWidth < 460,
+      // In the narrowest voice chat panel the text needs the room;
+      // typed :shortcodes: still work there.
+      showEmojiButton: constraints.maxWidth >= 280,
+    ),
   );
 
-  Widget _buildComposerFor({required bool narrow}) {
+  Widget _buildComposerFor({
+    required bool narrow,
+    required bool showEmojiButton,
+  }) {
     final hintText = 'Message ${widget.channel.name}';
 
     // The voice chat panel is narrow, so the margins shrink with it.
@@ -754,6 +837,7 @@ class MessageInputState extends State<MessageInput> {
                         child: TextField(
                           controller: _controller,
                           focusNode: _focusNode,
+                          inputFormatters: const [ShortcodeEmojiFormatter()],
                           keyboardType: TextInputType.multiline,
                           textInputAction: TextInputAction.newline,
                           minLines: 1,
@@ -780,6 +864,7 @@ class MessageInputState extends State<MessageInput> {
                     ),
                   ),
                   const SizedBox(width: 4),
+                  if (showEmojiButton) _buildEmojiButton(),
                   ?widget.leadingAction,
                   _ComposerTool(
                     key: const ValueKey('composer-send'),
@@ -793,6 +878,51 @@ class MessageInputState extends State<MessageInput> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmojiButton() {
+    return TapRegion(
+      groupId: _emojiTapGroup,
+      child: CompositedTransformTarget(
+        link: _emojiLink,
+        child: OverlayPortal(
+          controller: _emojiPortal,
+          overlayChildBuilder: (context) {
+            final screen = MediaQuery.sizeOf(context);
+            final width = (screen.width - 24).clamp(260.0, 360.0);
+            final height = (screen.height - 140).clamp(220.0, 420.0);
+            return Positioned(
+              left: 0,
+              top: 0,
+              child: CompositedTransformFollower(
+                link: _emojiLink,
+                targetAnchor: Alignment.topRight,
+                followerAnchor: Alignment.bottomRight,
+                offset: const Offset(0, -10),
+                child: TapRegion(
+                  groupId: _emojiTapGroup,
+                  onTapOutside: (_) => _closeEmojiPicker(),
+                  child: EmojiPicker(
+                    width: width,
+                    height: height,
+                    onPicked: _onEmojiPicked,
+                    onClose: _closeEmojiPicker,
+                  ),
+                ),
+              ),
+            );
+          },
+          child: _ComposerTool(
+            key: const ValueKey('composer-emoji'),
+            icon: _emojiPortal.isShowing
+                ? Icons.emoji_emotions_rounded
+                : Icons.emoji_emotions_outlined,
+            tooltip: 'Emoji',
+            onTap: _toggleEmojiPicker,
+          ),
         ),
       ),
     );

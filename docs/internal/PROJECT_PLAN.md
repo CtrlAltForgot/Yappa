@@ -2579,6 +2579,23 @@ Added 2026-12-09 (`server/src/moderation.js`, no schema change):
   used); otherwise Enter sends. Accounts that cannot use a command are not
   shown it. New commands need an entry in `slashAssistFor` and
   `parseSlashCommand`; a test checks that every completion parses.
+- Emojis in the message box (2026-12-15, client only, no server change):
+  an emoji button next to Send opens `EmojiPicker` (`emoji_picker.dart`),
+  a searchable, grouped grid with a Recently Used row kept in the local
+  preference `yappa_recent_emojis` (per computer, like other picker state).
+  Shift-click keeps it open. Typed shortcodes use the same names as GitHub
+  and Discord (`:sob:` -> 😭): `ShortcodeEmojiFormatter` turns a known code
+  as its closing colon is typed, `:` plus two characters opens emoji
+  suggestions in `SlashCommandPanel` (Enter or Tab takes one), and
+  `replaceShortcodes` turns any left over (pasted text) when sending or
+  editing. A colon only opens a code at a word start, so `10:30` and links
+  are left alone. The emoji list `emoji_data.dart` is generated from
+  GitHub's MIT gemoji list by `client/tool/generate_emoji_data.py`, capped
+  at Unicode 14.0 so Windows 10 and older Linux emoji fonts draw every
+  entry. The button is hidden below 280 px (narrowest voice chat panel);
+  shortcodes still work there. The reaction dialog now shows the same
+  picker under its six quick reactions. Messages still carry plain Unicode,
+  so encrypted channels and older clients see the same emoji.
 - `POST /api/admin/members/:userId/kick` (owner only) deletes the member's
   sessions, disconnects their sockets and sets `users.kicked_at` (schema 8),
   which hides them from the member list until their next sign-in clears it.

@@ -9,6 +9,13 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New: emojis in the message box. Press the smiley next to Send to open
+  an emoji menu: search by name, jump between groups, and find the ones
+  you used lately at the top. Hold Shift while clicking to pick several.
+  You can also type an emoji's name between colons, like :sob: for 😭 or
+  :fire: for 🔥, and it turns into the emoji as you type the last colon.
+  Start typing :so and Yappa suggests matching emojis; press Enter or Tab
+  to take one. Add reaction now opens the full emoji menu too.
 - New: you can now highlight message text with the mouse and copy it with
   Ctrl+C. Right-click a message for Copy Text (or Copy Selection when you
   have part of it highlighted) and Quote. Quote, also on the button that
