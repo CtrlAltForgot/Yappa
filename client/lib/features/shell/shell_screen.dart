@@ -74,6 +74,7 @@ class _ShellScreenState extends State<ShellScreen> {
       context: context,
       controller: widget.appState.presenceNotifications,
       anchor: anchor,
+      onProfileSettings: () => _showUserSettingsDialog(context),
     );
   }
 
@@ -1351,30 +1352,49 @@ class _TopFrameBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 16),
-          InkWell(
-            onTap: onOpenUserSettings,
-            mouseCursor: SystemMouseCursors.click,
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: NewChatColors.hover,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _FrameBarAvatar(
-                    member: appState.currentUserMemberForSelectedServer,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(appState.currentDisplayName),
-                ],
+          Builder(
+            builder: (buttonContext) => InkWell(
+              key: const ValueKey('frame-bar-user'),
+              onTap: () {
+                final box = buttonContext.findRenderObject() as RenderBox?;
+                if (box == null) return;
+                showPresenceStatusMenu(
+                  context: buttonContext,
+                  controller: appState.presenceNotifications,
+                  anchor: box.localToGlobal(Offset.zero) & box.size,
+                  onProfileSettings: onOpenUserSettings,
+                );
+              },
+              mouseCursor: SystemMouseCursors.click,
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: NewChatColors.hover,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AvatarWithPresence(
+                      presence:
+                          appState.presenceNotifications.shownStatus.wireName,
+                      dotSize: 10,
+                      ringColor: NewChatColors.hover,
+                      avatar: _FrameBarAvatar(
+                        member: appState.currentUserMemberForSelectedServer,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(appState.currentDisplayName),
+                  ],
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 10),
-          PresenceStatusButton(controller: appState.presenceNotifications),
           const SizedBox(width: 10),
           _iconAction(
             tooltip: 'Settings',

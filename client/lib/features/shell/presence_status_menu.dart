@@ -104,17 +104,63 @@ class PresenceDot extends StatelessWidget {
   }
 }
 
-/// Opens the status menu under [anchor] (global coordinates), using
-/// [context]'s overlay, and applies the pick.
+/// A profile picture with this member's status dot over its bottom-right
+/// corner, like Discord.
+class AvatarWithPresence extends StatelessWidget {
+  final Widget avatar;
+  final String presence;
+  final double dotSize;
+
+  /// Ring around the dot, matching what is behind the avatar.
+  final Color? ringColor;
+
+  const AvatarWithPresence({
+    super.key,
+    required this.avatar,
+    required this.presence,
+    this.dotSize = 11,
+    this.ringColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final overhang = dotSize * 0.3;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        avatar,
+        Positioned(
+          right: -overhang,
+          bottom: -overhang,
+          child: PresenceDot(
+            key: ValueKey('avatar-presence-$presence'),
+            presence: presence,
+            size: dotSize,
+            borderColor: ringColor ?? NewChatColors.chrome,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProfileSettingsChoice {
+  const _ProfileSettingsChoice();
+}
+
+/// Opens the profile menu under [anchor] (global coordinates), using
+/// [context]'s overlay: Online, Away, Do Not Disturb and Invisible, a
+/// divider, then Profile Settings.
 Future<void> showPresenceStatusMenu({
   required BuildContext context,
   required PresenceNotificationsController controller,
   required Rect anchor,
+  VoidCallback? onProfileSettings,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   if (overlay == null) return;
   final origin = overlay.globalToLocal(anchor.bottomLeft + const Offset(0, 6));
-  final selected = await showMenu<PresenceStatus>(
+  final selected = await showMenu<Object>(
     context: context,
     color: NewChatColors.panel,
     position: RelativeRect.fromRect(
@@ -123,7 +169,7 @@ Future<void> showPresenceStatusMenu({
     ),
     items: [
       for (final status in PresenceStatus.values)
-        PopupMenuItem<PresenceStatus>(
+        PopupMenuItem<Object>(
           key: ValueKey('presence-status-${status.wireName}'),
           value: status,
           child: _StatusMenuRow(
@@ -131,9 +177,30 @@ Future<void> showPresenceStatusMenu({
             selected: status == controller.status,
           ),
         ),
+      if (onProfileSettings != null) ...[
+        const PopupMenuDivider(),
+        PopupMenuItem<Object>(
+          key: const ValueKey('profile-settings-item'),
+          value: const _ProfileSettingsChoice(),
+          child: const Row(
+            children: [
+              Icon(Icons.manage_accounts_rounded, size: 18),
+              SizedBox(width: 12),
+              Text(
+                'Profile Settings',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ],
     ],
   );
-  if (selected == null) return;
+  if (selected is _ProfileSettingsChoice) {
+    onProfileSettings?.call();
+    return;
+  }
+  if (selected is! PresenceStatus) return;
   final failed = await controller.setStatus(selected);
   if (failed.isNotEmpty && context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -141,84 +208,6 @@ Future<void> showPresenceStatusMenu({
         content: Text(
           'Could not reach ${failed.join(', ')}. Your status there '
           'updates when you change it again.',
-        ),
-      ),
-    );
-  }
-}
-
-/// The status picker: shows this member's status and opens a menu of
-/// Online, Away, Do Not Disturb and Invisible.
-///
-/// In the window's title bar, which sits outside the app's navigator,
-/// [onOpenMenu] opens the menu from the main screen instead.
-class PresenceStatusButton extends StatelessWidget {
-  final PresenceNotificationsController controller;
-  final Future<void> Function(Rect anchor)? onOpenMenu;
-  final bool compact;
-
-  const PresenceStatusButton({
-    super.key,
-    required this.controller,
-    this.onOpenMenu,
-    this.compact = false,
-  });
-
-  void _open(BuildContext context) {
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final anchor = box.localToGlobal(Offset.zero) & box.size;
-    final open = onOpenMenu;
-    if (open != null) {
-      open(anchor);
-    } else {
-      showPresenceStatusMenu(
-        context: context,
-        controller: controller,
-        anchor: anchor,
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final shown = controller.shownStatus;
-    final label = controller.isAutoAway ? 'Away (idle)' : shown.label;
-    final fill = NewChatColors.hover;
-    return Tooltip(
-      message: 'Set your status',
-      child: InkWell(
-        key: const ValueKey('presence-status-button'),
-        onTap: () => _open(context),
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(compact ? 10 : 14),
-        child: Container(
-          height: compact ? 30 : 42,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12),
-          decoration: BoxDecoration(
-            color: fill,
-            borderRadius: BorderRadius.circular(compact ? 10 : 14),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PresenceDot.status(shown, size: 12, borderColor: fill),
-              const SizedBox(width: 7),
-              Text(
-                label,
-                style: TextStyle(
-                  color: NewChatColors.textMuted,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
-                ),
-              ),
-              Icon(
-                Icons.arrow_drop_down_rounded,
-                size: 18,
-                color: NewChatColors.textMuted,
-              ),
-            ],
-          ),
         ),
       ),
     );
