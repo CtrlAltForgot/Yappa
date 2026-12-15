@@ -6,6 +6,11 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Opening App Settings, User Settings or Server Admin for the first time no
+  longer hitches: the client warms every bundled font (and, on Linux, the
+  desktop fallback-font lookups that came with each) in idle time 2 s after
+  starting. First-open build time of the opening frame fell from 133–189 ms
+  to 7–19 ms in a Linux profile build.
 - Call joins show the real reason when the media connection fails (HTTP
   status, refused token, or audio unable to get through) instead of a bare
   "LiveKit [ConnectException]", retry once after 2 s when the voice server

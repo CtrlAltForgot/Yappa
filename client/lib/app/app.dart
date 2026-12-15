@@ -14,6 +14,7 @@ import '../features/updates/app_update_controller.dart';
 import '../shared/network_asset_scope.dart';
 import 'ambient_background.dart';
 import 'app_state.dart';
+import 'font_warmup.dart';
 import 'theme.dart';
 import 'window_title_bar.dart';
 
@@ -47,6 +48,11 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
       isBusy: () => _appState?.voiceTransportJoined ?? false,
     );
     unawaited(_updates.start().catchError((_) {}));
+    // Load the bundled fonts in the background so the settings pages that
+    // show all of them open without a hitch.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => FontWarmup.start(base: buildYappaTheme().textTheme.bodyMedium),
+    );
   }
 
   @override
