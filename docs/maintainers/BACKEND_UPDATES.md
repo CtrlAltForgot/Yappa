@@ -50,6 +50,13 @@ to `data/host-timezone` through the same rename, for the server calendar's
 "server's local time" default. A server updated by an older helper gets the
 file from the refreshed helper's next run, within a minute.
 
+Each run (helper version 5, 2026-12-15) then calls
+`src/voice-worker/setup.sh --auto`, which sets up or rebuilds the GPU voice
+cloning worker for custom TTS voices when the machine can run it and
+something changed, and otherwise returns at once (details in
+[TTS.md](../internal/TTS.md#the-cloning-engine)). It never fails the run;
+its output goes to `backend-updater/voice-worker.log`.
+
 ## Safeguards added after the first Unraid run (2026-12-09)
 
 The first real run on Unraid rolled back and then left the server unreachable:

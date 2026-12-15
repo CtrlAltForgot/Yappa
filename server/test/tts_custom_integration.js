@@ -87,7 +87,7 @@ async function checkReference() {
 function startWorker() {
   const state = {
     token: 'secret-token', available: true, warm: true, known: new Set(),
-    requests: [], activity: [], failNext: false, busyNext: false,
+    requests: [], activity: [], failNext: false, busyNext: false, loading: false, loadTicks: 0, reason: 'GPU is busy', freeMiB: null,
   };
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -100,16 +100,23 @@ function startWorker() {
       };
       if (req.headers.authorization !== `Bearer ${state.token}`) return send(401, { error: 'Unauthorized' });
       if (req.method === 'GET' && req.url === '/status') {
+        // A loading model: busy for a few status checks, then warm.
+        if (state.loading && state.loadTicks > 0) {
+          state.loadTicks -= 1;
+          if (state.loadTicks === 0) { state.loading = false; state.warm = true; }
+        }
         return send(200, {
-          available: state.available, warm: state.warm, busy: false,
-          model: 'Chatterbox Multilingual V3', reason: state.available ? null : 'GPU is busy',
+          available: state.available && !state.loading, warm: state.warm, busy: state.loading,
+          model: 'Chatterbox Multilingual V3', reason: state.available && !state.loading ? null : state.reason,
+          ...(state.freeMiB == null ? {} : { freeMiB: state.freeMiB }),
         });
       }
       const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
       if (req.url === '/activity') {
         assert.match(body.guildId, /^\d{17,22}$/);
         state.activity.push(body.active);
-        if (body.active) state.warm = true;
+        if (body.active && !state.warm && state.loadTicks > 0) state.loading = true;
+        else if (body.active) state.warm = true;
         return send(200, { ok: true });
       }
       if (req.url === '/synthesize') {
@@ -252,7 +259,7 @@ async function checkFlow(worker) {
     await settle();
     // Off by default: nothing can be added or chosen, and only managers see the engine.
     let r = await call('ajax', 'GET', '/api/tts');
-    assert.deepEqual(r.body.tts.custom, { enabled: false, active: false, engineReady: true, perMemberLimit: 3, voices: [] });
+    assert.deepEqual(r.body.tts.custom, { enabled: false, active: false, engineReady: true, engineConfigured: true, engineReason: null, perMemberLimit: 3, voices: [] });
     assert.equal(r.body.tts.me.customVoiceId, null);
     r = await call('owner', 'GET', '/api/tts');
     assert.deepEqual(r.body.tts.custom.engine, { configured: true, available: true, warm: true, model: 'Chatterbox Multilingual V3', reason: null });
@@ -322,37 +329,82 @@ async function checkFlow(worker) {
     assert.deepEqual(piper, []);
     assert.deepEqual(emitted.filter((e) => e.event === 'tts:speak').map((e) => e.id).sort(), [`s-${users.ajax.id}`, `s-${users.other.id}`].sort());
 
-    // Busy, failing or still loading: the built-in voice reads that clip instead.
+    // A worker that is busy for a moment is waited for, not skipped.
+    runtime.clonePollMs = 5;
+    runtime.cloneWarmBusyWaitMs = 60;
     worker.state.busyNext = true;
+    worker.state.requests.length = 0;
     await call('ajax', 'POST', '/api/tts/speak', { text: 'one' });
     await settle();
-    assert.deepEqual(piper, ['one']);
+    assert.deepEqual(piper, []);
+    assert.equal(worker.state.requests.length, 2);
+    // A failure: the built-in voice reads that clip, and the sender is told why.
+    emitted.length = 0;
     worker.state.failNext = true;
     await call('ajax', 'POST', '/api/tts/speak', { text: 'two' });
     await settle();
-    assert.deepEqual(piper, ['one', 'two']);
+    assert.deepEqual(piper, ['two']);
+    const notices = emitted.filter((e) => e.event === 'tts:notice');
+    assert.equal(notices.length, 1);
+    assert.match(notices[0].payload.message, /custom voice could not read your message .*answered 500.*built-in voice did/);
+    runtime.fallbackNoticeAt.clear();
+    // A cold engine is told to load, and the message waits for it instead
+    // of being read by the built-in voice.
     worker.state.warm = false;
+    worker.state.loadTicks = 3;
     cloneEngine.statusAt = 0;
     worker.state.requests.length = 0;
     worker.state.activity.length = 0;
     await call('ajax', 'POST', '/api/tts/speak', { text: 'three' });
     await settle();
-    assert.deepEqual(piper, ['one', 'two', 'three']);
-    assert.deepEqual(worker.state.requests, []);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    // It was told to load, and the next message uses it.
+    assert.deepEqual(piper, ['two']);
     assert.deepEqual(worker.state.activity, [true]);
+    assert.deepEqual(worker.state.requests.map((q) => q.text), ['three']);
+    // One that takes longer than the wait: the built-in voice reads it.
+    runtime.cloneWaitMs = 40;
+    worker.state.warm = false;
+    worker.state.loadTicks = 1000;
+    cloneEngine.statusAt = 0;
+    emitted.length = 0;
     await call('ajax', 'POST', '/api/tts/speak', { text: 'four' });
     await settle();
-    assert.equal(worker.state.requests.length, 1);
-    assert.equal(piper.length, 3);
+    assert.deepEqual(piper, ['two', 'four']);
+    assert.match(emitted.find((e) => e.event === 'tts:notice').payload.message, /still loading its model/);
+    runtime.fallbackNoticeAt.clear();
+    worker.state.loading = false;
+    worker.state.loadTicks = 0;
+    worker.state.warm = true;
+    runtime.cloneWaitMs = 2000;
+    // Not enough GPU memory to load: no wait, and the numbers are shown.
+    worker.state.warm = false;
     worker.state.available = false;
+    worker.state.reason = 'GPU memory is low';
+    worker.state.freeMiB = 3100;
     cloneEngine.statusAt = 0;
+    emitted.length = 0;
+    const started = Date.now();
     await call('ajax', 'POST', '/api/tts/speak', { text: 'five' });
     await settle();
+    assert.ok(Date.now() - started < 1000);
     assert.equal(piper.at(-1), 'five');
+    assert.match(emitted.find((e) => e.event === 'tts:notice').payload.message, /GPU memory is low \(3100 MB free; loading the model needs about 5000 MB\)/);
+    r = await call('ajax', 'GET', '/api/tts');
+    assert.equal(r.body.tts.custom.engineReason, 'GPU memory is low (3100 MB free; loading the model needs about 5000 MB)');
+    // Told at most once a minute.
+    emitted.length = 0;
+    await call('ajax', 'POST', '/api/tts/speak', { text: 'six' });
+    await settle();
+    assert.equal(emitted.filter((e) => e.event === 'tts:notice').length, 0);
+    runtime.fallbackNoticeAt.clear();
     worker.state.available = true;
+    worker.state.warm = true;
+    worker.state.reason = 'GPU is busy';
+    worker.state.freeMiB = null;
     cloneEngine.statusAt = 0;
+    worker.state.requests.length = 0;
+    await call('ajax', 'POST', '/api/tts/speak', { text: 'seven' });
+    await settle();
+    assert.equal(worker.state.requests.length, 1);
 
     // Someone else's messages keep the built-in voice.
     await call('other', 'POST', '/api/tts/speak', { text: 'plain' });

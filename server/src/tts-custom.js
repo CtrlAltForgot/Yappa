@@ -463,6 +463,9 @@ class CustomVoices {
       enabled: settings.enabled,
       active: this.active(ttsSettings),
       engineReady: this.clone.configured && status.available,
+      // Everyone may see why their custom voice is not being used.
+      engineConfigured: this.clone.configured,
+      engineReason: this.clone.configured ? (status.available ? null : status.reason) : 'Not set up',
       perMemberLimit: settings.perMemberLimit,
       voices: settings.enabled || manager ? this.list(user.id, manager) : [],
       ...(manager

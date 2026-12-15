@@ -160,11 +160,23 @@ card in `TtsAdminSection`.
   TTS. Managers see every voice, can share or delete any, and are not held
   to the per-member limit (default 3, 1 to 10; 200 voices per server).
 - A member's messages are read in their custom voice by the cloning
-  engine. Their built-in choice stays beside it as the fallback, and is
-  used for any clip the engine cannot make at once: when it is busy, not
-  connected, failed, or has not loaded its model yet. A cold engine is
-  told to load and the clip is read by the built-in voice rather than
-  waited for.
+  engine. Their built-in choice stays beside it as the fallback.
+- Since 2026-12-15 a message waits for the engine instead of falling back
+  at once: a cold engine is told to load and the message is held until the
+  model is in memory, a busy one is asked again, and a loaded engine that
+  reports the GPU as busy is waited for up to 8 seconds. The whole wait is
+  capped at 30 seconds (`YAPPA_TTS_CLONE_WAIT_MS`, 0 to 120000). An engine
+  that cannot load at all (not set up, unreachable, not enough free GPU
+  memory) is not waited for. Before, every clip the engine could not make
+  at that instant (including the first message after it went idle) was
+  read in the built-in voice, so picking a custom voice in the Voices tab
+  often looked like it did nothing.
+- When the built-in voice reads a message instead, the sender gets a
+  `tts:notice` saying why (at most once a minute), shown on the composer's
+  TTS button. `GET /api/tts` gives every member `custom.engineConfigured`
+  and `custom.engineReason` (managers still get the full `engine` block),
+  and the Voices tab shows that reason, including free GPU memory when
+  that is the cause.
 
 ### Reference clips
 
@@ -198,23 +210,48 @@ kept, and are read by the built-in voice.
 
 `src/voice-worker/` is Synopti's worker (`server.py`, `voice_cache.py`,
 `activity.py`, `speech_settings.py`) with one change: the address it
-listens on comes from `VOICE_BIND`. `setup.sh` there, run once as root in
+listens on comes from `VOICE_BIND`. `setup.sh` there, run as root in
 the server folder, builds the image `yappa-voice-worker:local` (on top of
 Synopti's worker image when that is on the machine, so nothing large is
 downloaded), writes `docker-compose.override.yml` with a `yappa-voice`
 service (NVIDIA runtime, read-only root, no capabilities, no published
 port), creates `voice-worker-token.txt`, sets the two `.env` lines and
 restarts the backend. Docker Compose reads the override file by itself and
-the updater does not touch it, so Server Updates keep working; the worker
-image is rebuilt only by running `setup.sh` again. `setup.sh --remove`
-undoes it. The model files are not downloaded by Yappa: `--models DIR`
-names a folder holding `v3` and `v3-pkuseg` (default: Synopti's
+the updater does not touch it, so Server Updates keep working. `setup.sh
+--remove` undoes it. The model files are not downloaded by Yappa: `--models
+DIR`, or `YAPPA_VOICE_MODELS=DIR` in `.env`, names a folder holding `v3`
+and `v3-pkuseg` (default: Synopti's
 `/mnt/cache/appdata/synoptibot-v3-models`).
+
+Since 2026-12-15 nobody has to run it by hand. `setup.sh --auto` runs at
+the end of `start-yappa.sh` (new installs) and, through
+`backend-updater.sh` (helper version 5), once a minute on servers with
+Server Updates. It sets the worker up when Docker has the NVIDIA runtime
+and the model folder exists, rebuilds the image and recreates the
+container when an update changed the worker's files (a fingerprint of
+them, the model folder and the base image is kept in
+`voice-worker-state.txt` beside `.env`), and otherwise exits at once.
+Machines without a GPU or the models are recorded as `skipped` with the
+reason and looked at again once an hour; a failed build is retried once an
+hour too. It never replaces an override file it did not write, and after
+`setup.sh --remove` it stays out until `setup.sh` is run by hand again.
+Its output goes to `backend-updater/voice-worker.log`. The helper scripts
+are refreshed after a successful update, so a server on helper version 4
+picks this up in the first minute after updating to the release that
+carries it. Checked by `server/test/voice_worker_setup.js` with a stand-in
+Docker.
 
 Synopti's own worker cannot be shared as it is: it listens on the host's
 loopback address, which the backend container cannot reach. Both workers
 can run on the same GPU; each loads the model (about 5 GB of VRAM) only
 while it is in use.
+
+Each worker loads its model only with at least 5000 MB of free GPU memory
+and keeps it for 30 minutes after its last use (`IDLE_SECONDS`). On a GPU
+that cannot hold two copies, Yappa's worker cannot load while the Synopti
+bot's worker has its model loaded; the Voices tab and the sender's notice
+then say "GPU memory is low (N MB free; loading the model needs about 5000
+MB)". Stopping the Synopti bot (or its worker) frees that memory.
 
 ### Importing Synopti's voices
 

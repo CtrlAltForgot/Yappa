@@ -31,7 +31,7 @@ umask 022
 export LC_ALL=C
 export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-HELPER_VERSION=4
+HELPER_VERSION=5
 REPOSITORY="${YAPPA_UPDATE_REPOSITORY:-CtrlAltForgot/Yappa}"
 GITHUB_API="${YAPPA_UPDATE_GITHUB_API:-https://api.github.com}"
 CODELOAD="${YAPPA_UPDATE_CODELOAD:-https://codeload.github.com}"
@@ -428,6 +428,24 @@ cmd_run() {
     run_update
   else
     write_status
+  fi
+  ensure_voice_worker || true
+}
+
+# Custom TTS voices need a GPU worker container beside the backend. Its
+# setup script, run in --auto mode, sets it up when this machine has an
+# NVIDIA GPU in Docker and the model files, rebuilds it when an update
+# changed it, and otherwise returns at once; it never fails the run.
+ensure_voice_worker() {
+  local setup="$DEPLOY_DIR/src/voice-worker/setup.sh"
+  [[ -f "$setup" && ! -L "$setup" ]] || return 0
+  grep -q -- '--auto' "$setup" 2>/dev/null || return 0
+  YAPPA_DEPLOY_DIR="$DEPLOY_DIR" bash "$setup" --auto >> "$HELPER_DIR/voice-worker.log" 2>&1 || true
+  # Keep the log small.
+  if [[ -f "$HELPER_DIR/voice-worker.log" ]] \
+    && (( $(stat -c %s "$HELPER_DIR/voice-worker.log") > 1048576 )); then
+    tail -c 262144 "$HELPER_DIR/voice-worker.log" > "$HELPER_DIR/voice-worker.log.new" \
+      && mv -f -- "$HELPER_DIR/voice-worker.log.new" "$HELPER_DIR/voice-worker.log"
   fi
 }
 
