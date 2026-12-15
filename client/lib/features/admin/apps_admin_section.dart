@@ -200,7 +200,7 @@ class _AppSwitchRow extends StatelessWidget {
                       alpha: value ? 0.42 : 0.0,
                     ),
                     NewChatColors.accent.withValues(alpha: value ? 0.16 : 0.0),
-                    Colors.white.withValues(alpha: value ? 0.0 : 0.05),
+                    NewChatColors.veil(value ? 0.0 : 0.05),
                   ],
                   stops: const [0.0, 0.6, 1.0],
                 ),

@@ -541,7 +541,9 @@ class _ServerDjViewState extends State<ServerDjView> {
       child: OutlinedButton.icon(
         key: ValueKey(key),
         style: OutlinedButton.styleFrom(
-          foregroundColor: active ? Colors.white : NewChatColors.textMuted,
+          foregroundColor: active
+              ? NewChatColors.foreground
+              : NewChatColors.textMuted,
           backgroundColor: active ? color.withValues(alpha: 0.28) : null,
           side: BorderSide(color: active ? color : NewChatColors.outline),
           padding: const EdgeInsets.symmetric(horizontal: 12),

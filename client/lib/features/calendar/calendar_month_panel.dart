@@ -234,10 +234,10 @@ class CalendarMonthPanel extends StatelessWidget {
               '${calendarMonthNames[month.month - 1]} ${month.year}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
-                color: Colors.white,
+                color: NewChatColors.foreground,
               ),
             ),
           ),
@@ -281,7 +281,7 @@ class CalendarMonthPanel extends StatelessWidget {
   Widget _buildError() {
     return Container(
       width: double.infinity,
-      color: const Color(0xFF241217),
+      color: NewChatColors.accentTint,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: Row(
         children: [
@@ -393,7 +393,7 @@ class _DayCell extends StatelessWidget {
     final numberColor = isToday
         ? Colors.white
         : inMonth
-        ? Colors.white
+        ? NewChatColors.foreground
         : NewChatColors.textMuted.withValues(alpha: 0.55);
 
     return Padding(
@@ -547,8 +547,8 @@ class _DayPanel extends StatelessWidget {
       formatCalendarDay(day),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        color: Colors.white,
+      style: TextStyle(
+        color: NewChatColors.foreground,
         fontSize: 16,
         fontWeight: FontWeight.w800,
       ),
@@ -663,8 +663,8 @@ class _EventCard extends StatelessWidget {
             children: [
               Text(
                 event.title,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: NewChatColors.foreground,
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                 ),

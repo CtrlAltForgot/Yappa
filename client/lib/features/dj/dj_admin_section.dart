@@ -145,7 +145,10 @@ class _DjAdminSectionState extends State<DjAdminSection> {
     padding: const EdgeInsets.only(top: 18, bottom: 8),
     child: Text(
       text,
-      style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+      style: TextStyle(
+        fontWeight: FontWeight.w800,
+        color: NewChatColors.foreground,
+      ),
     ),
   );
 

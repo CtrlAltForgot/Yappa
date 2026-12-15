@@ -1575,8 +1575,8 @@ class _ChatAreaState extends State<ChatArea> {
                         Expanded(
                           child: Text(
                             'Drop files anywhere in this chat to attach them',
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: NewChatColors.foreground,
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
                             ),
@@ -1805,11 +1805,11 @@ class _VoiceChatHeader extends StatelessWidget {
             color: NewChatColors.textMuted,
           ),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Text(
               'Chat',
               style: TextStyle(
-                color: Colors.white,
+                color: NewChatColors.foreground,
                 fontWeight: FontWeight.w800,
                 fontSize: 15,
               ),
@@ -1855,9 +1855,9 @@ class _ScrollToLatestButton extends StatelessWidget {
                   ),
                 ],
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.keyboard_arrow_down_rounded,
-                color: Colors.white,
+                color: NewChatColors.foreground,
                 size: 28,
               ),
             ),

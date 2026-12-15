@@ -836,7 +836,7 @@ class SettingsOptionTile extends StatelessWidget {
     final foreground = !enabled
         ? NewChatColors.textMuted.withValues(alpha: 0.55)
         : selected
-        ? Colors.white
+        ? NewChatColors.foreground
         : NewChatColors.textMuted;
     return Semantics(
       button: true,
@@ -879,7 +879,9 @@ class SettingsOptionTile extends StatelessWidget {
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14,
-                          color: enabled ? Colors.white : foreground,
+                          color: enabled
+                              ? NewChatColors.foreground
+                              : foreground,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -1111,7 +1113,9 @@ class _MicStatusChip extends StatelessWidget {
             style: TextStyle(
               fontWeight: FontWeight.w800,
               fontSize: 12,
-              color: talking ? Colors.white : NewChatColors.textMuted,
+              color: talking
+                  ? NewChatColors.foreground
+                  : NewChatColors.textMuted,
             ),
           ),
         ],
@@ -1151,7 +1155,7 @@ class SettingsStatusPill extends StatelessWidget {
         style: TextStyle(
           fontWeight: FontWeight.w700,
           fontSize: 12,
-          color: active ? Colors.white : NewChatColors.textMuted,
+          color: active ? NewChatColors.foreground : NewChatColors.textMuted,
         ),
       ),
     );
@@ -1405,7 +1409,7 @@ class _MicLevelPainter extends CustomPainter {
           Rect.fromLTWH(peakX - 1, top - 2, 2, barHeight + 4),
           const Radius.circular(1),
         ),
-        Paint()..color = Colors.white.withValues(alpha: 0.7),
+        Paint()..color = NewChatColors.veil(0.7),
       );
     }
 

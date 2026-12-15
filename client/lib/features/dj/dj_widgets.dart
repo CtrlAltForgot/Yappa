@@ -236,7 +236,9 @@ class DjVolumeControl extends StatelessWidget {
           onPressed: () => controller.setListeningEnabled(!listening),
           icon: Icon(
             icon,
-            color: listening ? Colors.white : NewChatColors.textMuted,
+            color: listening
+                ? NewChatColors.foreground
+                : NewChatColors.textMuted,
           ),
         ),
         if (fill)
@@ -407,7 +409,9 @@ class DjVotePill extends StatelessWidget {
                 Text(
                   label,
                   style: TextStyle(
-                    color: active ? Colors.white : NewChatColors.textMuted,
+                    color: active
+                        ? NewChatColors.foreground
+                        : NewChatColors.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     fontFeatures: const [FontFeature.tabularFigures()],

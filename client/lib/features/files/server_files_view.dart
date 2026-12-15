@@ -410,12 +410,12 @@ class _ServerFilesViewState extends State<ServerFilesView> {
                     ),
                   ),
                   alignment: Alignment.center,
-                  child: const Text(
+                  child: Text(
                     'Drop files to upload them here',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: NewChatColors.foreground,
                     ),
                   ),
                 ),
@@ -451,7 +451,7 @@ class _ServerFilesViewState extends State<ServerFilesView> {
                     child: Text(
                       'Files',
                       style: trail.isEmpty
-                          ? crumbStyle.copyWith(color: Colors.white)
+                          ? crumbStyle.copyWith(color: NewChatColors.foreground)
                           : crumbStyle,
                     ),
                   ),
@@ -467,7 +467,9 @@ class _ServerFilesViewState extends State<ServerFilesView> {
                       child: Text(
                         trail[index].name,
                         style: index == trail.length - 1
-                            ? crumbStyle.copyWith(color: Colors.white)
+                            ? crumbStyle.copyWith(
+                                color: NewChatColors.foreground,
+                              )
                             : crumbStyle,
                       ),
                     ),
@@ -521,7 +523,7 @@ class _ServerFilesViewState extends State<ServerFilesView> {
   Widget _buildError(String error) {
     return Container(
       width: double.infinity,
-      color: const Color(0xFF241217),
+      color: NewChatColors.accentTint,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: Row(
         children: [
@@ -658,9 +660,9 @@ class _ServerFilesViewState extends State<ServerFilesView> {
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: NewChatColors.foreground,
                     ),
                   ),
                   if (detail.isNotEmpty)

@@ -144,14 +144,18 @@ class _AmbientBackgroundState extends State<AmbientBackground>
       child: CustomPaint(
         painter: AmbientBackgroundPainter(
           base: NewChatColors.background,
+          // On white the dark shade turns muddy, so light mode glows in
+          // the brighter middle shade.
           accent: AmbientBackgroundPainter.shade(
-            NewChatColors.accent,
-            NewChatColors.accentGlow,
+            NewChatColors.isLight
+                ? NewChatColors.accentSoft
+                : NewChatColors.accent,
+            NewChatColors.accentLight,
             widget.glow,
           ),
           accentSoft: AmbientBackgroundPainter.shade(
             NewChatColors.accentSoft,
-            NewChatColors.accentGlow,
+            NewChatColors.accentLight,
             widget.glow,
           ),
           strength: AmbientBackgroundPainter.strengthFor(widget.glow),

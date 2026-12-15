@@ -516,8 +516,8 @@ class _CalendarEventEditorState extends State<CalendarEventEditor> {
         children: [
           Text(
             editing ? 'Edit event' : 'New event',
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: NewChatColors.foreground,
               fontSize: 20,
               fontWeight: FontWeight.w800,
             ),

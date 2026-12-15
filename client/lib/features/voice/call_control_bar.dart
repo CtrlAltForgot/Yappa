@@ -191,7 +191,7 @@ class _CallRoundButtonState extends State<_CallRoundButton> {
     final tint = widget.tint;
     final fill = tint != null
         ? tint.withValues(alpha: _hovering ? 0.26 : 0.18)
-        : (_hovering ? const Color(0x24FFFFFF) : const Color(0x12FFFFFF));
+        : NewChatColors.veil(_hovering ? 0.14 : 0.07);
     return Tooltip(
       message: widget.tooltip,
       child: MouseRegion(
@@ -209,7 +209,11 @@ class _CallRoundButtonState extends State<_CallRoundButton> {
               width: 48,
               height: 48,
               decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-              child: Icon(widget.icon, size: 22, color: tint ?? Colors.white),
+              child: Icon(
+                widget.icon,
+                size: 22,
+                color: tint ?? NewChatColors.foreground,
+              ),
             ),
           ),
         ),

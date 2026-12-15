@@ -76,6 +76,27 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  YappaThemeMode _builtMode = YappaAppearance.themeMode;
+
+  /// Many widgets read [NewChatColors] directly rather than through the
+  /// theme, and some are const, so a new theme alone would leave them in the
+  /// old colors. When dark or light mode changes, every widget is rebuilt
+  /// once after the frame. Open dialogs and their state stay as they are.
+  void _refreshAllOnModeChange(BuildContext context) {
+    if (_builtMode == YappaAppearance.themeMode) return;
+    _builtMode = YappaAppearance.themeMode;
+    final root = context as Element;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!root.mounted) return;
+      void rebuild(Element element) {
+        element.markNeedsBuild();
+        element.visitChildren(rebuild);
+      }
+
+      root.visitChildren(rebuild);
+    });
+  }
+
   /// Puts Yappa's title bar above a screen that has nothing else on top.
   static Widget _withTitleBar(BuildContext context, Widget? child) {
     return _withBackdrop(
@@ -138,6 +159,7 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
         return AnimatedBuilder(
           animation: Listenable.merge([appState, YappaAppearance.notifier]),
           builder: (context, _) {
+            _refreshAllOnModeChange(context);
             return MaterialApp(
               title: 'Yappa',
               debugShowCheckedModeBanner: false,

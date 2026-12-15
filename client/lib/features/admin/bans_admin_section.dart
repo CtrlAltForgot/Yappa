@@ -134,8 +134,8 @@ class _BansAdminSectionState extends State<BansAdminSection> {
                           ban.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: NewChatColors.foreground,
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
