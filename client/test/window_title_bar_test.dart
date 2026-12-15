@@ -150,6 +150,56 @@ void main() {
     await tester.pump(kDoubleTapTimeout);
   });
 
+  testWidgets('a tooltip in the bar opens instead of breaking the bar', (
+    tester,
+  ) async {
+    // The bar sits above the Navigator, so only WindowOverlay gives its
+    // controls somewhere to float. Without it this tooltip threw, and release
+    // builds painted a grey error box across the title bar.
+    useRunner();
+    await tester.runAsync(WindowChrome.start);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => WindowOverlay(
+          child: Column(
+            children: [
+              const WindowTitleBar(
+                title: 'The Hangout',
+                leading: Center(
+                  child: Tooltip(
+                    message: 'Set your status',
+                    child: SizedBox(
+                      key: ValueKey('status'),
+                      width: 80,
+                      height: 30,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(child: child!),
+            ],
+          ),
+        ),
+        home: const Scaffold(body: Text('content')),
+      ),
+    );
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byKey(const ValueKey('status'))));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ErrorWidget), findsNothing);
+    expect(find.text('Set your status'), findsOneWidget);
+    expect(find.text('The Hangout'), findsOneWidget);
+    expect(find.byKey(const ValueKey('window-close')), findsOneWidget);
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('dragging the bar moves the window', (tester) async {
     useRunner();
     await tester.runAsync(WindowChrome.start);
