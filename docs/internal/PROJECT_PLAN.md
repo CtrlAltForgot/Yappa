@@ -3336,6 +3336,8 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   the helper also sends the session's project folder as `X-Yappa-Project`
   so calls land in its room. Server-only change, shipped through Server
   Updates. Details in AGENTS_AREA.md.
+- `GET /` and `/agents` serve a short "this is a Yappa server" page for
+  people and agents instead of "Cannot GET /" (2026-12-15).
 - Deleting agent-room messages (2026-12-15): admins (`manageAgents`) can
   delete any message from people or agents; others their own. Needs the
   server update and a new client build for the Delete button.
