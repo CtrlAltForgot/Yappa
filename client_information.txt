@@ -67,6 +67,11 @@ independent review justify that claim.
   up", and a row of the same emoji is said once.
 - Custom voices should no longer add words you did not type at the end of
   a message.
+- Fixed: High noise suppression no longer makes your microphone sound
+  laggy. The noise filter now runs on its own, so a slow moment on your PC
+  no longer holds up your voice. If your PC can't keep up with it at all,
+  Yappa sends your microphone unfiltered instead of choppy. The call
+  connection readout shows how fast the filter runs on your PC.
 - Custom voices from the Voices tab are now actually used. Before, the
   first messages after the voice engine had been idle, and any message
   sent while it was busy, were quietly read in the built-in voice, so

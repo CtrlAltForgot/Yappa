@@ -11,6 +11,10 @@ class YappaNoiseSuppressionStatus {
     required this.processedFrames,
     required this.bypassedFrames,
     required this.failedFrames,
+    this.lateFrames = 0,
+    this.overloaded = false,
+    this.modelAverageUs = 0,
+    this.modelMaxUs = 0,
   });
 
   /// The plugin has no suppressor (other platforms, or an older build).
@@ -34,6 +38,10 @@ class YappaNoiseSuppressionStatus {
       processedFrames: number('processedFrames'),
       bypassedFrames: number('bypassedFrames'),
       failedFrames: number('failedFrames'),
+      lateFrames: number('lateFrames'),
+      overloaded: map['overloaded'] == true,
+      modelAverageUs: number('modelAverageUs'),
+      modelMaxUs: number('modelMaxUs'),
     );
   }
 
@@ -57,6 +65,19 @@ class YappaNoiseSuppressionStatus {
 
   /// Frames the model failed on; it stays off after the first.
   final int failedFrames;
+
+  /// Frames the model was not finished with in time; each one was sent as
+  /// 10 ms of silence. Since the app started.
+  final int lateFrames;
+
+  /// The model could not keep up on this machine and was set aside until it
+  /// is switched on again; the microphone is sent uncleaned.
+  final bool overloaded;
+
+  /// How long the model took per 10 ms frame since the previous status read,
+  /// on average and at most, in microseconds.
+  final int modelAverageUs;
+  final int modelMaxUs;
 }
 
 /// Yappa's ML microphone noise suppressor (DeepFilterNet3), which runs inside

@@ -68,6 +68,52 @@ void main() {
     expect(YappaNoiseSuppressionStatus.unavailable.enabled, isFalse);
   });
 
+  test('native status carries the model timing and late frames', () {
+    final status = YappaNoiseSuppressionStatus.fromMap(<Object?, Object?>{
+      'available': true,
+      'enabled': true,
+      'delayMs': 60,
+      'lateFrames': 3,
+      'overloaded': false,
+      'modelAverageUs': 640,
+      'modelMaxUs': 3700,
+    });
+    expect(status.lateFrames, 3);
+    expect(status.overloaded, isFalse);
+    expect(status.modelAverageUs, 640);
+    expect(status.modelMaxUs, 3700);
+    expect(
+      describeNoiseSuppression(status),
+      'Noise suppression (High): 0.6 ms average, 3.7 ms slowest per 10 ms of '
+      'audio, 3 late frames',
+    );
+  });
+
+  test(
+    'the readout says when the model could not keep up, or says nothing',
+    () {
+      expect(
+        describeNoiseSuppression(YappaNoiseSuppressionStatus.unavailable),
+        isNull,
+      );
+      final overloaded = YappaNoiseSuppressionStatus.fromMap(<Object?, Object?>{
+        'available': true,
+        'enabled': true,
+        'overloaded': true,
+        'lateFrames': 40,
+      });
+      expect(
+        describeNoiseSuppression(overloaded),
+        contains('could not keep up'),
+      );
+      final idle = YappaNoiseSuppressionStatus.fromMap(<Object?, Object?>{
+        'available': true,
+        'enabled': true,
+      });
+      expect(describeNoiseSuppression(idle), contains('waiting'));
+    },
+  );
+
   test('High says so when the model is missing on this device', () {
     expect(
       noiseSuppressionModeDescription(

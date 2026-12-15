@@ -5,8 +5,15 @@ import 'package:flutter/services.dart';
 
 import '../../app/theme.dart';
 import '../../data/call_connection_stats.dart';
+import '../../data/noise_suppression_controller.dart';
 
 typedef CallConnectionSampler = Future<List<CallConnectionLine>> Function();
+
+/// Reads the noise suppressor's line for the readout, null when it is off.
+typedef NoiseSuppressionSampler = Future<String?> Function();
+
+Future<String?> _sampleNoiseSuppression() async =>
+    describeNoiseSuppression(await YappaNoiseSuppressionController.refresh());
 
 /// Opens the call's connection readout. It samples every two seconds while
 /// it is open and not at all once closed.
@@ -26,12 +33,14 @@ class CallConnectionDialog extends StatefulWidget {
   final CallConnectionSampler sample;
   final String Function(String peerId) nameFor;
   final Duration every;
+  final NoiseSuppressionSampler sampleNoiseSuppression;
 
   const CallConnectionDialog({
     super.key,
     required this.sample,
     required this.nameFor,
     this.every = const Duration(seconds: 2),
+    this.sampleNoiseSuppression = _sampleNoiseSuppression,
   });
 
   @override
@@ -41,6 +50,7 @@ class CallConnectionDialog extends StatefulWidget {
 class _CallConnectionDialogState extends State<CallConnectionDialog> {
   Timer? _timer;
   List<CallConnectionLine>? _lines;
+  String? _noiseLine;
   bool _sampling = false;
   bool _copied = false;
 
@@ -62,7 +72,16 @@ class _CallConnectionDialogState extends State<CallConnectionDialog> {
     _sampling = true;
     try {
       final lines = await widget.sample();
-      if (mounted) setState(() => _lines = lines);
+      String? noiseLine;
+      try {
+        noiseLine = await widget.sampleNoiseSuppression();
+      } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _lines = lines;
+          _noiseLine = noiseLine;
+        });
+      }
     } catch (_) {
     } finally {
       _sampling = false;
@@ -72,8 +91,10 @@ class _CallConnectionDialogState extends State<CallConnectionDialog> {
   Future<void> _copy() async {
     final lines = _lines;
     if (lines == null) return;
+    final noiseLine = _noiseLine;
+    final text = describeCallConnection(lines, widget.nameFor);
     await Clipboard.setData(
-      ClipboardData(text: describeCallConnection(lines, widget.nameFor)),
+      ClipboardData(text: noiseLine == null ? text : '$text\n$noiseLine'),
     );
     if (!mounted) return;
     setState(() => _copied = true);
@@ -140,6 +161,18 @@ class _CallConnectionDialogState extends State<CallConnectionDialog> {
                                   : '${widget.nameFor(line.peerId!)}, to you',
                               rates: line.rates,
                               sending: line.peerId == null,
+                            ),
+                          if (_noiseLine != null)
+                            Padding(
+                              key: const ValueKey('call-connection-noise'),
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                _noiseLine!,
+                                style: TextStyle(
+                                  color: NewChatColors.textMuted,
+                                  fontSize: 12.5,
+                                ),
+                              ),
                             ),
                         ],
                       ),
