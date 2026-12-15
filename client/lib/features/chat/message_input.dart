@@ -8,9 +8,11 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../../app/theme.dart';
 import '../../data/encrypted_attachment_failure.dart';
+import '../../data/window_chrome.dart';
 import '../../models/channel_model.dart';
 import '../../models/message_model.dart';
 import '../../shared/network_asset_scope.dart';
+import '../../shared/window_activity.dart';
 import 'emoji_catalog.dart';
 import 'emoji_picker.dart';
 import 'slash_command_panel.dart';
@@ -116,6 +118,48 @@ class MessageInputState extends State<MessageInput> {
     _controller = TextEditingController();
     _controller.addListener(_refreshSlashAssist);
     _focusNode = FocusNode();
+    _windowFocused = _windowHasFocus;
+    WindowChrome.state.addListener(_onWindowFocusChanged);
+    WindowActivity.inFront.addListener(_onWindowFocusChanged);
+  }
+
+  /// Whether Yappa's window was focused when last checked.
+  late bool _windowFocused;
+
+  /// Yappa's own title bar knows whether the window is focused; without it
+  /// the app lifecycle says the same thing.
+  static bool get _windowHasFocus =>
+      WindowChrome.state.value?.active ?? WindowActivity.inFront.value;
+
+  void _onWindowFocusChanged() {
+    final focused = _windowHasFocus;
+    final cameBack = focused && !_windowFocused;
+    _windowFocused = focused;
+    if (!cameBack) return;
+    // After the frame, so Flutter has first put back whatever had focus
+    // when the window was left.
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) => _focusOnReturn());
+    binding.ensureVisualUpdate();
+  }
+
+  /// Puts the typing cursor back in the message box when the person tabs
+  /// back into Yappa, so they can type without clicking it first. Leaves
+  /// focus alone when another text box has it or a dialog is open.
+  void _focusOnReturn() {
+    if (!mounted || _focusNode.hasFocus) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    final current = FocusManager.instance.primaryFocus;
+    final currentContext = current?.context;
+    if (currentContext != null &&
+        currentContext.mounted &&
+        (currentContext.widget is EditableText ||
+            currentContext.findAncestorStateOfType<EditableTextState>() !=
+                null)) {
+      return;
+    }
+    _focusNode.requestFocus();
   }
 
   void _refreshSlashAssist() {
@@ -275,6 +319,8 @@ class MessageInputState extends State<MessageInput> {
 
   @override
   void dispose() {
+    WindowChrome.state.removeListener(_onWindowFocusChanged);
+    WindowActivity.inFront.removeListener(_onWindowFocusChanged);
     _controller.removeListener(_refreshSlashAssist);
     _controller.dispose();
     _focusNode.dispose();
