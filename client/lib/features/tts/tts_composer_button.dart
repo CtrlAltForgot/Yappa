@@ -312,7 +312,14 @@ class _TtsOptionsDialogState extends State<TtsOptionsDialog> {
                       ),
                     ],
                   ],
-                  _heading('On this device'),
+                  _heading('Hearing other people\'s TTS'),
+                  Text(
+                    'How loud TTS plays on this device. To change one '
+                    'person, right-click them in the call: their volume '
+                    'there applies to their TTS too.',
+                    key: const ValueKey('tts-volume-help'),
+                    style: muted,
+                  ),
                   Row(
                     children: [
                       const Icon(Icons.volume_up_rounded, size: 18),

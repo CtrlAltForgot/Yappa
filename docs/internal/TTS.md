@@ -34,14 +34,20 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
    channel; past that the request gets `429 tts_queue_full`.
 3. One chunk at a time (for the whole server) goes to Piper. The WAV comes
    back in memory, is checked for a sane length, and is encoded to a 64 kbps
-   mono MP3 by FFmpeg (the WAV is used as is when FFmpeg is missing). The
+   mono MP3 by FFmpeg (the WAV is used as is when FFmpeg is missing). Since
+   2026-12-15 FFmpeg also normalizes every clip, Piper's and cloned ones
+   alike, to -16 LUFS with a -1.5 dBTP ceiling (`loudnorm`), because voices
+   came out at very different levels; a clip it cannot measure (pure
+   silence) is encoded without it. The
    clip is kept in memory for three minutes under a random key.
 4. `tts:speak {id, sequence, channelId, userId, audioKey, mime, durationMs,
    last}` goes to every socket in that voice channel. A chunk is skipped
    without synthesis when nobody is left in the channel.
 5. Each device downloads `GET /api/tts/audio/:audioKey` and plays the clips
    in the order they arrived with its own `audioplayers` player, at its own
-   TTS volume. Nothing joins the call and nothing is mixed into the call's
+   TTS volume (default 100% since 2026-12-15, was 85%) times the volume
+   this person set for the speaker by right-clicking them in the call,
+   capped at the player's full volume. Nothing joins the call and nothing is mixed into the call's
    media. `TtsController.onPlayingChanged` reports when speech starts and
    stops on the device, which is the hook for lowering DJ music meanwhile.
 
@@ -56,6 +62,12 @@ voice channel and sends `tts:stop`, which empties each device's queue.
   are not read. A lone `?` is read as "what?".
 - Chat shorthand is spoken out ("brb", "idk", "ngl", ...), typed faces
   become words (":)" is "smiley face"), `<3` is "heart".
+- Emoji are said by their GitHub/Discord shortcode with underscores as
+  spaces (😭 is "sob", 😂 is "joy"), or by their description when the
+  shortcode is not plain words (👍 is "thumbs up", 🇯🇵 is "flag of
+  Japan"). Skin tones are ignored and a run of the same emoji is said once.
+  The table is `server/src/tts-emoji.js`, generated from gemoji by
+  `server/tool/generate_tts_emoji.py` (2026-12-15).
 - Numbers from 10,000 up are shortened ("1.3 Million"); IPv4 addresses are
   read digit by digit.
 - The owner's length limit (default 1,000 characters) cuts the rest off.
@@ -171,6 +183,13 @@ card in `TtsAdminSection`.
   at that instant (including the first message after it went idle) was
   read in the built-in voice, so picking a custom voice in the Voices tab
   often looked like it did nothing.
+- Cloned voices sometimes ran on past the text with made-up words. Since
+  2026-12-15 the backend ends the text with a full stop when it has no end
+  punctuation, asks the worker for steadier sampling (`speechSettings`
+  temperature 0.6, top_p 0.9, both within what the worker accepts), and
+  cuts a cloned clip that runs past about 0.55 s per word plus 1.2 s
+  (at least 2.5 s) with an 80 ms fade (`tts-text.js` `trimWav`). Not yet
+  checked against the real model.
 - When the built-in voice reads a message instead, the sender gets a
   `tts:notice` saying why (at most once a minute), shown on the composer's
   TTS button. `GET /api/tts` gives every member `custom.engineConfigured`

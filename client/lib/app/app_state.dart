@@ -125,6 +125,8 @@ class AppState extends ChangeNotifier {
     api: _api,
     currentVoiceChannelId: () => currentVoiceChannelIdForSelectedServer,
     onPlayingChanged: (playing) => dj.setSpeechPlaying('tts', playing),
+    // A person's volume (right-click them in a call) applies to their TTS.
+    personVolume: voiceMemberVolumeFor,
   )..addListener(_handleTtsChanged);
   bool _voicesVisible = false;
 

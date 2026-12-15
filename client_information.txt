@@ -57,6 +57,16 @@ independent review justify that claim.
   an agent wrote it: hover over the message and press the trash button,
   or right-click it. Everyone can delete their own messages the same way.
   Replies to a deleted message stay.
+- TTS is easier to hear. Every TTS message now plays at the same
+  loudness, whichever voice reads it, instead of mostly quiet with the odd
+  loud one. TTS volume starts at 100%, and the TTS button next to the
+  message box now explains it under "Hearing other people's TTS". To make
+  one person louder or quieter, right-click them in the call: the volume
+  you set for them there applies to their TTS too.
+- Emoji are read by name: 😭 is "sob", 😂 is "joy" and 👍 is "thumbs
+  up", and a row of the same emoji is said once.
+- Custom voices should no longer add words you did not type at the end of
+  a message.
 - Custom voices from the Voices tab are now actually used. Before, the
   first messages after the voice engine had been idle, and any message
   sent while it was busy, were quietly read in the built-in voice, so

@@ -108,6 +108,7 @@ RUNTIME_FILES=(
   "src/tts-piper.js"
   "src/tts-piper-worker.py"
   "src/tts-text.js"
+  "src/tts-emoji.js"
   "src/tts-clone.js"
   "src/tts-custom.js"
   "src/voice-worker/Dockerfile"

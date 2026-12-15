@@ -226,13 +226,27 @@ class PiperEngine {
  * the DJ app), so listeners on slower connections hear speech sooner.
  * Returns null when FFmpeg is missing or fails; the WAV is sent instead.
  */
-function encodeMp3(wav, { timeoutMs = 15000 } = {}) {
+// EBU R128 loudness normalization to -16 LUFS (the usual level for spoken
+// audio), with a -1.5 dBTP ceiling so loud clips are not clipped. A short
+// silence pad keeps loudnorm from cutting the last syllable.
+const LOUDNESS_FILTER = 'apad=pad_dur=0.15,loudnorm=I=-16:TP=-1.5:LRA=11';
+
+async function encodeMp3(wav, { timeoutMs = 15000 } = {}) {
+  // Every clip at the same loudness, whichever voice made it: Piper voices
+  // and cloned voices come out at very different levels. A clip loudnorm
+  // cannot measure (pure silence) is encoded as it is.
+  return await runMp3Encoder(wav, ['-af', LOUDNESS_FILTER, '-ar', '24000'], timeoutMs)
+    ?? await runMp3Encoder(wav, [], timeoutMs);
+}
+
+function runMp3Encoder(wav, filters, timeoutMs) {
   return new Promise((resolve) => {
     let child;
     try {
       child = spawn(process.env.YAPPA_TTS_FFMPEG || 'ffmpeg', [
         '-nostdin', '-v', 'error', '-f', 'wav', '-i', 'pipe:0',
-        '-vn', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'mp3', 'pipe:1',
+        '-vn', ...filters,
+        '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'mp3', 'pipe:1',
       ], { stdio: ['pipe', 'pipe', 'ignore'] });
     } catch {
       resolve(null);

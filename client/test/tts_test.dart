@@ -117,6 +117,8 @@ void main() {
     late List<String> requests;
     late List<Map<String, dynamic>> bodies;
     late List<String> played;
+    late List<double> volumes;
+    late Map<String, double> personVolumes;
     late List<bool> playingChanges;
     late TtsController tts;
     String? voiceChannel;
@@ -141,6 +143,8 @@ void main() {
       requests = [];
       bodies = [];
       played = [];
+      volumes = [];
+      personVolumes = {};
       playingChanges = [];
       voiceChannel = '7';
       gate = null;
@@ -190,11 +194,13 @@ void main() {
         api: api,
         currentVoiceChannelId: () => voiceChannel,
         onPlayingChanged: playingChanges.add,
+        personVolume: (userId) => personVolumes[userId] ?? 1.0,
       );
       tts.debugCacheDir = dir;
       tts.debugPlayer = (file, clip, volume) async {
         expect(file.existsSync(), isTrue);
         played.add(clip.audioKey);
+        volumes.add(volume);
         await gate?.future;
       };
       tts.attach(serverId: 's1', baseUrl: _base, token: 't');
@@ -204,6 +210,24 @@ void main() {
     tearDown(() async {
       tts.dispose();
       await dir.delete(recursive: true);
+    });
+
+    test('plays at full volume by default, scaled per person', () async {
+      tts.handleSpeak(_clip('clip-one-1'));
+      await settle(until: () => played.length == 1 && !tts.playing);
+      expect(tts.volume, 1.0);
+      expect(volumes.last, 1.0);
+      // The volume set for a person in the call applies to their TTS.
+      personVolumes['2'] = 0.5;
+      await tts.setVolume(0.8);
+      tts.handleSpeak(_clip('clip-two-2'));
+      await settle(until: () => played.length == 2 && !tts.playing);
+      expect(volumes.last, closeTo(0.8 * 0.8 * 0.5, 1e-9));
+      // Turning someone up cannot go past the player's full volume.
+      personVolumes['2'] = 1.5;
+      await tts.setVolume(1.0);
+      expect(tts.volumeForSpeaker('2'), 1.0);
+      expect(tts.volumeForSpeaker('3'), 1.0);
     });
 
     test('loads what the server offers', () {

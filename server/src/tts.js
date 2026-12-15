@@ -504,8 +504,10 @@ class TtsRuntime {
     for (let attempt = 0; ; attempt += 1) {
       if (quick) await this.awaitCloneReady(deadline);
       try {
-        const wav = await this.clone.synthesize({ text: words, voiceId: custom.id, referencePath: custom.referencePath });
-        return this.finishClip(wav, words);
+        const said = text.endSentence(words);
+        const wav = await this.clone.synthesize({ text: said, voiceId: custom.id, referencePath: custom.referencePath });
+        // Cloned voices sometimes run on past the text with made-up words.
+        return this.finishClip(text.trimWav(wav, text.clonedSpeechLimitSeconds(said)), words);
       } catch (error) {
         if (!quick || error?.clone !== 'busy' || attempt >= 3 || Date.now() >= deadline) throw error;
         await sleep(this.clonePollMs);
