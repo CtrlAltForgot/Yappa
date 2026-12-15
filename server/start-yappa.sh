@@ -249,6 +249,52 @@ mv -f livekit.yaml.new livekit.yaml
 chmod 640 livekit.yaml
 
 echo "Wrote livekit.yaml from .env."
+# Prints the IANA time zone of this host (for example America/Chicago), or
+# nothing if it cannot be told. The backend runs in a UTC container, so the
+# server calendar learns the host's zone from the file this feeds.
+host_time_zone() {
+  local zone="" target="" file="" root=/usr/share/zoneinfo
+  if command -v timedatectl >/dev/null 2>&1; then
+    zone="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+  fi
+  if [[ -z "$zone" && -L /etc/localtime ]]; then
+    target="$(readlink -f /etc/localtime 2>/dev/null || true)"
+    [[ "$target" == */zoneinfo/* ]] && zone="${target#*/zoneinfo/}"
+    zone="${zone#posix/}"
+    zone="${zone#right/}"
+  fi
+  if [[ -z "$zone" && -f /etc/timezone ]]; then
+    zone="$(head -n 1 /etc/timezone 2>/dev/null | tr -d '[:space:]' || true)"
+  fi
+  # Unraid keeps the zone picked in Settings > Date and Time here.
+  if [[ -z "$zone" && -f /boot/config/ident.cfg ]]; then
+    zone="$(sed -n 's/^timeZone="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
+      /boot/config/ident.cfg 2>/dev/null | head -n 1 || true)"
+  fi
+  # Last resort: /etc/localtime is a copy of one of the zone files.
+  if [[ -z "$zone" && -f /etc/localtime && -d "$root" ]]; then
+    while IFS= read -r file; do
+      if cmp -s -- "$file" /etc/localtime; then
+        zone="${file#"$root"/}"
+        break
+      fi
+    done < <(find "$root" -type f ! -path "$root/posix/*" ! -path "$root/right/*" \
+      -path "$root/*/*" 2>/dev/null | LC_ALL=C sort)
+  fi
+  [[ "$zone" == "Etc/UTC" || "$zone" == "Etc/Universal" || "$zone" == "Universal" || "$zone" == "Zulu" ]] && zone="UTC"
+  if (( ${#zone} <= 64 )) && [[ "$zone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; then
+    printf '%s\n' "$zone"
+  fi
+}
+
+# The server calendar follows the host's time zone unless the owner picks one.
+HOST_TIME_ZONE="$(host_time_zone || true)"
+if [[ -n "$HOST_TIME_ZONE" ]]; then
+  printf '%s\n' "$HOST_TIME_ZONE" > data/host-timezone.new
+  chmod 644 data/host-timezone.new
+  mv -fT data/host-timezone.new data/host-timezone
+  echo "Server calendar host time zone: $HOST_TIME_ZONE"
+fi
 docker compose up -d --build
 echo
 echo "Yappa server stack is starting."

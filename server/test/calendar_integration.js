@@ -10,7 +10,9 @@ const nacl = require('tweetnacl');
 const WebSocket = require('ws');
 
 const {
+  configureHostTimeZone,
   formatWall,
+  hostTimeZone,
   isValidTimeZone,
   listTimeZones,
   readSettings,
@@ -23,6 +25,11 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yappa-calendar-test-'));
 const dbPath = path.join(testDir, 'test.db');
 const password = 'strong-passphrase';
+// The server under test runs on a host in Berlin, as the host-side scripts
+// would record it next to the database.
+const hostZoneFile = path.join(testDir, 'host-timezone');
+fs.writeFileSync(hostZoneFile, 'Europe/Berlin\n');
+configureHostTimeZone({ file: hostZoneFile });
 
 function utc(wall, timeZone) {
   return new Date(wallToUtcMs(wall, timeZone)).toISOString();
@@ -119,7 +126,8 @@ function checkMigrationFromSchema6() {
     );
     const settings = readSettings(db);
     assert.equal(settings.enabled, false);
-    assert.equal(settings.timezone, 'UTC');
+    assert.equal(settings.timezoneMode, 'host');
+    assert.equal(settings.timezone, 'Europe/Berlin');
     assert.deepEqual(settings.viewRoles, ['owner', 'member']);
     assert.deepEqual(settings.editRoles, ['owner']);
   } finally {
@@ -167,6 +175,78 @@ function checkMigrationFromSchema10() {
     );
   } finally {
     db.close();
+  }
+}
+
+// A schema 20 database gains the time zone mode. A calendar left on the old
+// UTC default follows the host from now on; a zone the owner picked stays.
+function checkMigrationFromSchema20() {
+  for (const [stored, mode, effective] of [
+    ['UTC', 'host', 'Europe/Berlin'],
+    ['America/Chicago', 'custom', 'America/Chicago'],
+  ]) {
+    const migrationPath = path.join(testDir, `schema20-${mode}.db`);
+    const defaults = {
+      serverName: 'Migration test',
+      serverDescription: 'Schema 20 fixture',
+    };
+    let db = createDb(migrationPath, defaults);
+    readSettings(db);
+    db.exec(`
+      ALTER TABLE calendar_settings DROP COLUMN timezone_mode;
+      DELETE FROM schema_migrations WHERE version >= 21;
+      INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+      VALUES (20, '2026-12-14T00:00:00.000Z');
+    `);
+    db.prepare('UPDATE calendar_settings SET timezone = ?, enabled = 1').run(
+      stored,
+    );
+    db.close();
+
+    db = createDb(migrationPath, defaults);
+    try {
+      assert.equal(
+        db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get()
+          .value,
+        CURRENT_SCHEMA_VERSION,
+      );
+      const settings = readSettings(db);
+      assert.equal(settings.enabled, true);
+      assert.equal(settings.timezoneMode, mode, stored);
+      assert.equal(settings.customTimezone, stored);
+      assert.equal(settings.timezone, effective);
+      assert.equal(settings.hostTimezone, 'Europe/Berlin');
+    } finally {
+      db.close();
+    }
+  }
+}
+
+// The host zone comes from the scripts' file, then the environment, and is
+// re-read after the cache expires so a host that moves is followed.
+function checkHostTimeZone() {
+  const file = path.join(testDir, 'host-timezone-check');
+  const savedHost = process.env.YAPPA_HOST_TIMEZONE;
+  try {
+    fs.writeFileSync(file, 'Asia/Tokyo\n');
+    configureHostTimeZone({ file });
+    assert.equal(hostTimeZone({ now: 1_000_000 }), 'Asia/Tokyo');
+    fs.writeFileSync(file, 'America/Denver\n');
+    assert.equal(hostTimeZone({ now: 1_010_000 }), 'Asia/Tokyo');
+    assert.equal(hostTimeZone({ now: 1_100_000 }), 'America/Denver');
+    // An operator's YAPPA_HOST_TIMEZONE wins over the detected zone.
+    process.env.YAPPA_HOST_TIMEZONE = 'Australia/Sydney';
+    assert.equal(hostTimeZone({ now: 1_200_000 }), 'Australia/Sydney');
+    // An invalid override and junk in the file are both ignored.
+    process.env.YAPPA_HOST_TIMEZONE = 'Not/AZone';
+    assert.equal(hostTimeZone({ now: 1_300_000 }), 'America/Denver');
+    fs.writeFileSync(file, '../../etc/passwd\n');
+    assert.ok(isValidTimeZone(hostTimeZone({ now: 1_400_000 })));
+    assert.notEqual(hostTimeZone({ now: 1_500_000 }), '../../etc/passwd');
+  } finally {
+    if (savedHost === undefined) delete process.env.YAPPA_HOST_TIMEZONE;
+    else process.env.YAPPA_HOST_TIMEZONE = savedHost;
+    configureHostTimeZone({ file: hostZoneFile });
   }
 }
 
@@ -471,6 +551,8 @@ async function run() {
   checkTimeZoneMath();
   checkMigrationFromSchema6();
   checkMigrationFromSchema10();
+  checkMigrationFromSchema20();
+  checkHostTimeZone();
   await waitForServer();
 
   const owner = identity('calowner');
@@ -499,7 +581,9 @@ async function run() {
   delete ownerView.json.calendar.today;
   assert.deepEqual(ownerView.json.calendar, {
     enabled: false,
-    timezone: 'UTC',
+    timezone: 'Europe/Berlin',
+    timezoneMode: 'host',
+    hostTimezone: 'Europe/Berlin',
     viewRoles: ['owner', 'member'],
     editRoles: ['owner'],
     availableRoles: ['owner', 'member'],
@@ -532,6 +616,7 @@ async function run() {
   for (const bad of [
     { timezone: 'Mars/Olympus_Mons' },
     { timezone: 5 },
+    { timezoneMode: 'local' },
     { enabled: 'yes' },
     { viewRoles: ['owner', 'moderator'] },
     { editRoles: 'member' },
@@ -547,6 +632,8 @@ async function run() {
   assert.equal(enabled.status, 200);
   assert.equal(enabled.json.calendar.enabled, true);
   assert.equal(enabled.json.calendar.timezone, 'America/Chicago');
+  assert.equal(enabled.json.calendar.timezoneMode, 'custom');
+  assert.equal(enabled.json.calendar.hostTimezone, 'Europe/Berlin');
   assert.equal(enabled.json.calendar.canEdit, true);
 
   // By default members can look but not change anything.
@@ -704,6 +791,25 @@ async function run() {
   const movedNight = moved.json.events.find((item) => item.id === event.id);
   assert.equal(movedNight.startsAt, '2026-12-14T01:00:00.000Z');
   assert.equal(movedNight.startLocal, '2026-12-13T20:00');
+
+  // Following the server's host again reads the same instant in Berlin, and
+  // the chosen zone is kept for when the owner switches back.
+  const followHost = await call(owner, 'PATCH', '/api/calendar/settings', {
+    timezoneMode: 'host',
+  });
+  assert.equal(followHost.status, 200);
+  assert.equal(followHost.json.calendar.timezoneMode, 'host');
+  assert.equal(followHost.json.calendar.timezone, 'Europe/Berlin');
+  const berlin = await call(owner, 'GET', range);
+  assert.equal(berlin.json.timezone, 'Europe/Berlin');
+  assert.equal(
+    berlin.json.events.find((item) => item.id === event.id).startLocal,
+    '2026-12-14T02:00',
+  );
+  const backToChosen = await call(owner, 'PATCH', '/api/calendar/settings', {
+    timezoneMode: 'custom',
+  });
+  assert.equal(backToChosen.json.calendar.timezone, 'America/New_York');
 
   // Hiding the calendar from members removes their edit access too and
   // looks exactly like a calendar that is switched off.

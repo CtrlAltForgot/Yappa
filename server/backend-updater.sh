@@ -31,7 +31,7 @@ umask 022
 export LC_ALL=C
 export PATH="${PATH:+$PATH:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-HELPER_VERSION=3
+HELPER_VERSION=4
 REPOSITORY="${YAPPA_UPDATE_REPOSITORY:-CtrlAltForgot/Yappa}"
 GITHUB_API="${YAPPA_UPDATE_GITHUB_API:-https://api.github.com}"
 CODELOAD="${YAPPA_UPDATE_CODELOAD:-https://codeload.github.com}"
@@ -157,6 +157,59 @@ write_status() {
   else
     rm -f -- "$tmp"
   fi
+}
+
+# Prints the IANA time zone of this host (for example America/Chicago), or
+# nothing if it cannot be told. The backend runs in a UTC container, so the
+# server calendar learns the host's zone from the file this feeds.
+host_time_zone() {
+  local zone="" target="" file="" root=/usr/share/zoneinfo
+  if command -v timedatectl >/dev/null 2>&1; then
+    zone="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+  fi
+  if [[ -z "$zone" && -L /etc/localtime ]]; then
+    target="$(readlink -f /etc/localtime 2>/dev/null || true)"
+    [[ "$target" == */zoneinfo/* ]] && zone="${target#*/zoneinfo/}"
+    zone="${zone#posix/}"
+    zone="${zone#right/}"
+  fi
+  if [[ -z "$zone" && -f /etc/timezone ]]; then
+    zone="$(head -n 1 /etc/timezone 2>/dev/null | tr -d '[:space:]' || true)"
+  fi
+  # Unraid keeps the zone picked in Settings > Date and Time here.
+  if [[ -z "$zone" && -f /boot/config/ident.cfg ]]; then
+    zone="$(sed -n 's/^timeZone="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' \
+      /boot/config/ident.cfg 2>/dev/null | head -n 1 || true)"
+  fi
+  # Last resort: /etc/localtime is a copy of one of the zone files.
+  if [[ -z "$zone" && -f /etc/localtime && -d "$root" ]]; then
+    while IFS= read -r file; do
+      if cmp -s -- "$file" /etc/localtime; then
+        zone="${file#"$root"/}"
+        break
+      fi
+    done < <(find "$root" -type f ! -path "$root/posix/*" ! -path "$root/right/*" \
+      -path "$root/*/*" 2>/dev/null | LC_ALL=C sort)
+  fi
+  [[ "$zone" == "Etc/UTC" || "$zone" == "Etc/Universal" || "$zone" == "Universal" || "$zone" == "Zulu" ]] && zone="UTC"
+  if (( ${#zone} <= 64 )) && [[ "$zone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; then
+    printf '%s\n' "$zone"
+  fi
+}
+
+# Keeps data/host-timezone current (the backend follows it for the server
+# calendar). Written through a rename from the root-owned helper folder, like
+# the status file, so nothing the container controls is written through.
+write_host_time_zone() {
+  local zone tmp
+  [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || return 0
+  zone="$(host_time_zone)"
+  [[ -n "$zone" ]] || return 0
+  tmp="$(mktemp "$HELPER_DIR/.host-timezone.XXXXXXXX")" || return 0
+  printf '%s\n' "$zone" > "$tmp"
+  chmod 644 "$tmp"
+  mv -fT "${MV_NO_COPY[@]}" -- "$tmp" "$DATA_DIR/host-timezone" 2>/dev/null \
+    || rm -f -- "$tmp"
 }
 
 # The automated tests run the helper against a stand-in deployment without
@@ -370,6 +423,7 @@ cmd_run() {
   # Another run is still updating; it keeps the status current itself.
   flock -n 9 || exit 0
   load_previous_status
+  write_host_time_zone || true
   if take_request; then
     run_update
   else

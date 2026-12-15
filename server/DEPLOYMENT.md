@@ -195,6 +195,16 @@ cron every minute, resolves and verifies the newest release itself and runs
 `update-in-place.sh`. See
 [docs/maintainers/BACKEND_UPDATES.md](../docs/maintainers/BACKEND_UPDATES.md).
 
+### Host time zone
+
+The server calendar follows the host machine's time zone unless the owner
+picks one. The backend container itself runs in UTC, so `start-yappa.sh`,
+`update-in-place.sh` and every run of the backend updater write the host's
+IANA zone (for example `America/Chicago`) to `data/host-timezone`. On Unraid
+it comes from **Settings > Date and Time**. To override what is detected, set
+`YAPPA_HOST_TIMEZONE` in `.env` (it wins over the file), or simply pick a
+zone in **Server Admin > Calendar**.
+
 ## Data-preserving uninstall
 
 Uninstall requires two new absolute destinations and preserves server state by
