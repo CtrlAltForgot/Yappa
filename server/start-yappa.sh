@@ -252,6 +252,23 @@ if [[ -n "${LIVEKIT_UDP_PORT:-}" ]]; then
   fi
   LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: ${LIVEKIT_UDP_PORT}"
   LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT}"
+  # LiveKit opens the single port once for every address on every
+  # interface, without skipping repeats. Unraid's shim-br0 (host access to
+  # custom networks) carries the same address as br0, so the second bind
+  # fails with "address already in use" and LiveKit restarts forever
+  # (2026-12-15). Keep LiveKit on the one interface holding the LAN address;
+  # LIVEKIT_RTC_INTERFACE in .env overrides the choice.
+  if [[ -z "${LIVEKIT_RTC_INTERFACE:-}" ]] && command -v ip >/dev/null 2>&1; then
+    LIVEKIT_RTC_INTERFACE="$(ip -o -4 addr show 2>/dev/null |
+      awk -v want="$LAN_ADDRESS" '{ split($4, a, "/"); if (a[1] == want) { sub(/@.*/, "", $2); print $2; exit } }')"
+  fi
+  if [[ -n "${LIVEKIT_RTC_INTERFACE:-}" ]]; then
+    if ! [[ "$LIVEKIT_RTC_INTERFACE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+      echo "LIVEKIT_RTC_INTERFACE must be a network interface name."
+      exit 1
+    fi
+    LIVEKIT_MEDIA_UDP_CONFIG+=$'\n  interfaces:\n    includes:\n      - '"${LIVEKIT_RTC_INTERFACE}"
+  fi
 else
   LIVEKIT_MEDIA_UDP_CONFIG="  port_range_start: ${LIVEKIT_UDP_PORT_RANGE_START:-50000}
   port_range_end: ${LIVEKIT_UDP_PORT_RANGE_END:-50100}"

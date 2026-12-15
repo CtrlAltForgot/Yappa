@@ -11,7 +11,7 @@ independent review justify that claim.
 
 - Joining a call now says why it failed instead of showing only
   "LiveKit [ConnectException]", and tries once more by itself when the
-  voice server did not answer (for example while it restarts). Failed
+  voice server did not answer (for example after a network blink). Failed
   joins are also written to the error log below.
 - The call connection readout now shows "Listeners lost" for your
   microphone: the worst packet loss among the people hearing you. When

@@ -874,9 +874,13 @@ are described in BACKEND_UPDATES.md.
   `yappa-livekit` was found restart-looping every minute on
   `listen udp <LAN IP>:7885: bind: address already in use`, so every call
   join failed with an empty `ConnectException` (Caddy answered LiveKit's
-  token check with no body). `start-yappa.sh` now refuses a media port equal
-  to `LIVEKIT_TURN_UDP_PORT`; what held the port on Unraid is being
-  confirmed.
+  token check with no body). Cause: with `udp_port` LiveKit binds the port
+  once per address on every interface without skipping repeats, and
+  Unraid's `shim-br0` (host access to custom networks) carries `br0`'s
+  address, so LiveKit's second bind hit its first. `start-yappa.sh` now
+  writes `rtc.interfaces.includes` with the interface that holds the LAN
+  address (override: `LIVEKIT_RTC_INTERFACE`), and refuses a media port
+  equal to `LIVEKIT_TURN_UDP_PORT`.
 - LiveKit binds to `0.0.0.0` and advertises the private LAN address for LAN use.
 - The Unraid deployment has working public TLS certificates for its internal
   IP-derived API and LiveKit transport names. Direct LAN HTTP/WS listeners

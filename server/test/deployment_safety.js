@@ -337,6 +337,9 @@ assert.match(startup, /\$\{LIVEKIT_MEDIA_UDP_CONFIG\}\n  use_external_ip/);
 // The relay and the single media port may not share a UDP port: LiveKit
 // would restart forever on "address already in use".
 assert.match(startup, /LIVEKIT_UDP_PORT and LIVEKIT_TURN_UDP_PORT are both/);
+// The single port is opened once per interface address; Unraid's shim-br0
+// repeats br0's address, so LiveKit is kept to the LAN interface.
+assert.match(startup, /interfaces:\\n    includes:\\n      - '"\$\{LIVEKIT_RTC_INTERFACE\}"/);
 assert.match(
   startup,
   /UDP \$\{LIVEKIT_TURN_UDP_PORT:-443\} -> \$\{LIVEKIT_TURN_UDP_PORT:-443\} \(voice fallback\)/,

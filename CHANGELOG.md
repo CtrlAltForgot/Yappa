@@ -13,9 +13,12 @@ a complete semantic-versioning policy.
 - The connection readout's microphone line adds "Listeners lost": the
   fraction lost LiveKit reports to the sender, which is the larger of the
   upload loss and the worst listener's loss.
-- `start-yappa.sh` refuses `LIVEKIT_UDP_PORT` equal to
-  `LIVEKIT_TURN_UDP_PORT`. The two clash and LiveKit restarts forever,
-  which made every call join fail on the owner's server on 2026-12-15.
+- Fixed LiveKit restarting forever with one media UDP port
+  (`LIVEKIT_UDP_PORT`) on hosts where two interfaces share an address
+  (Unraid's `shim-br0` repeats `br0`), which made every call join fail on
+  the owner's server on 2026-12-15. `start-yappa.sh` now keeps LiveKit on
+  the interface holding the LAN address (`LIVEKIT_RTC_INTERFACE` to
+  override) and refuses a media port equal to `LIVEKIT_TURN_UDP_PORT`.
 - Calls have a connection readout (gauge button in the call controls):
   per direction it shows the ICE route (direct UDP, TCP fallback or TURN
   relay), ping, packet loss, concealed ("patched") audio, jitter, jitter
