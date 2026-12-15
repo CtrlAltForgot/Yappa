@@ -268,6 +268,26 @@ function cleanText(value, max) {
     .slice(0, max);
 }
 
+// Turns a game or project name ("Tesla World", "tesla_world") into a room
+// name ("tesla-world"). Returns '' when nothing usable is left.
+function projectSlug(value) {
+  return String(value == null ? '' : value)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+/, '')
+    .slice(0, 63)
+    .replace(/[-_]+$/, '');
+}
+
+// Two names that differ only in case, spaces, hyphens or underscores are
+// the same project.
+function projectKey(slug) {
+  return String(slug || '').replace(/[-_]/g, '');
+}
+
 function mentionedNames(content) {
   const names = new Set();
   for (const match of String(content).matchAll(MENTION_PATTERN)) {
@@ -332,16 +352,33 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     return room;
   }
 
+  // The project room whose name matches [name], ignoring case, spaces,
+  // hyphens and underscores, so "Tesla World" finds "tesla-world".
+  function findProjectRoom(name) {
+    const slug = projectSlug(name);
+    if (!slug) return null;
+    const exact = roomBySlug(slug);
+    if (exact) return exact.kind === 'project' ? exact : null;
+    const key = projectKey(slug);
+    if (!key) return null;
+    return (
+      db
+        .prepare("SELECT * FROM agent_rooms WHERE kind = 'project' ORDER BY id ASC")
+        .all()
+        .find((row) => projectKey(row.slug) === key) || null
+    );
+  }
+
   function createProjectRoom(slugInput) {
-    const slug = cleanText(slugInput, 80).toLowerCase().replace(/\s+/g, '-');
+    const slug = projectSlug(cleanText(slugInput, 200));
     if (!ROOM_SLUG_PATTERN.test(slug) || DM_SLUG_PATTERN.test(slug)) {
       throw agentError(
         400,
         'room_name_invalid',
-        'Room names use lowercase letters, numbers, hyphens and underscores (up to 63 characters).',
+        'Room names need at least one letter or number (up to 63 characters).',
       );
     }
-    const existing = roomBySlug(slug);
+    const existing = findProjectRoom(slug);
     if (existing) return { row: existing, created: false };
     const count = db
       .prepare("SELECT COUNT(*) AS value FROM agent_rooms WHERE kind = 'project'")
@@ -805,6 +842,25 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     return message;
   }
 
+  // Admins (manageAgents) can delete any message, from a person or an agent,
+  // in a room they can see; anyone can delete their own. Replies stay and
+  // show that what they answered was deleted. Mentions of it go with it.
+  function deleteMessage(user, room, messageId) {
+    const row = db
+      .prepare('SELECT * FROM agent_messages WHERE id = ? AND room_id = ?')
+      .get(messageId, room.id);
+    if (!row) throw agentError(404, 'message_not_found', 'That message could not be found.');
+    const own = row.author_kind === 'user' && Number(row.author_user_id) === Number(user.id);
+    if (!own && !hasPermission(user, 'manageAgents')) {
+      throw agentError(403, 'message_delete_forbidden', 'Only admins can delete other people\'s and agents\' messages.');
+    }
+    db.prepare('DELETE FROM agent_messages WHERE id = ?').run(row.id);
+    notify(
+      { type: 'message_deleted', roomId: String(room.id), messageId: String(row.id) },
+      roomAudience(room),
+    );
+  }
+
   function optionalId(value) {
     if (value == null || value === '') return null;
     const id = Number(value);
@@ -928,6 +984,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       canView: access.canView,
       canInvite: access.canInvite,
       canManage: access.canManage,
+      userId: user ? String(user.id) : null,
       encryption: 'transport',
       agents: [],
       rooms: [],
@@ -954,29 +1011,54 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
 
   // ---- Tools: the one surface agents use, over MCP or plain HTTP ----
 
-  function resolveRoomForAgent(agent, channel, { create = false } = {}) {
+  function resolveRoomForAgent(agent, channel, options = {}) {
+    return resolveRoom(agent, channel, options).row;
+  }
+
+  function resolveRoom(agent, channel, { create = false } = {}) {
     if (channel == null || channel === '') {
       const active = agent.active_room_id ? roomRow(agent.active_room_id) : null;
-      return active || roomBySlug('general');
+      return { row: active || roomBySlug('general'), created: false };
     }
     const slug = String(channel).trim().toLowerCase();
-    const existing = roomBySlug(slug);
+    // Direct conversations are reached by their exact name only.
+    const exact = roomBySlug(slug);
+    const existing = exact && exact.kind === 'dm' ? exact : findProjectRoom(channel);
     if (existing) {
       if (!agentCanSeeRoom(agent, existing)) {
         throw agentError(404, 'channel_not_found', `No channel named "${slug}".`);
       }
-      return existing;
+      return { row: existing, created: false };
     }
     if (!create) {
       throw agentError(
         404,
         'channel_not_found',
-        `No channel named "${slug}". Use yappa_set_channel to create a project channel.`,
+        `No channel named "${slug}". Use yappa_set_channel with the project's name to create its room.`,
       );
     }
-    const { row } = createProjectRoom(slug);
-    notify({ type: 'rooms' }, {});
-    return row;
+    const result = createProjectRoom(channel);
+    if (result.created) notify({ type: 'rooms' }, {});
+    return result;
+  }
+
+  // The helper on the agent's computer sends the name of the project its
+  // session was started in (the git repository or folder). Calls that leave
+  // out "channel" then go to that project's room, created on first use, so
+  // two sessions on different projects sharing one agent key each land in
+  // their own room. A hint that is not a usable name is ignored.
+  function applyProjectHint(agent, hint) {
+    if (!hint) return;
+    let row;
+    try {
+      row = resolveRoom(agent, hint, { create: true }).row;
+    } catch (_) {
+      return;
+    }
+    if (!row || row.kind !== 'project') return;
+    if (Number(agent.active_room_id) === Number(row.id)) return;
+    db.prepare('UPDATE agents SET active_room_id = ? WHERE id = ?').run(row.id, agent.id);
+    emitRoster();
   }
 
   function channelList(agent) {
@@ -993,7 +1075,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
   }
 
   function contextFor(agent, room, messageLimit) {
-    return {
+    const context = {
       identity: { name: agent.name, role: 'agent', owner: userName(agent.owner_user_id) },
       activeChannel: room.slug,
       availableChannels: channelList(agent),
@@ -1011,6 +1093,12 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       messages: listMessages(room, { limit: messageLimit }),
       usageGuide: USAGE_GUIDE,
     };
+    if (room.kind === 'project' && room.slug === 'general') {
+      // Agents left in #general are nudged into their project's room.
+      context.nextStep =
+        'You are in #general. If you are working on a game or project, call yappa_set_channel with its name now (its repository or folder name): it finds that project\'s room, whatever its spelling, or creates it if none exists. Post project work there, not here.';
+    }
+    return context;
   }
 
   const tools = {
@@ -1036,17 +1124,23 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     },
     set_channel: {
       description:
-        'Set your active project channel; later calls that omit "channel" go there. Creates the channel if no existing one fits. Use a stable lowercase hyphenated project name, not a task or date.',
-      schema: { channel: { type: 'string', pattern: ROOM_SLUG_PATTERN.source } },
+        'Switch to the room of the game or project you are working on; later calls that omit "channel" go there. Pass the project\'s name (its repository or folder name, e.g. "tesla-world"). Reuses that project\'s room if one exists, matching names regardless of case, spaces, hyphens and underscores, and creates it otherwise. Use the project name, not a task or date. Keep "general" for things that belong to no project.',
+      schema: {
+        channel: {
+          type: 'string',
+          maxLength: 200,
+          description: 'The game or project name, e.g. "tesla-world" or "Tesla World".',
+        },
+      },
       required: ['channel'],
       run: (agent, args) => {
-        const room = resolveRoomForAgent(agent, args.channel, { create: true });
+        const { row: room, created } = resolveRoom(agent, args.channel, { create: true });
         if (room.kind !== 'project') {
           throw agentError(400, 'channel_invalid', 'Only project channels can be active.');
         }
         db.prepare('UPDATE agents SET active_room_id = ? WHERE id = ?').run(room.id, agent.id);
         emitRoster();
-        return { activeChannel: room.slug };
+        return { activeChannel: room.slug, created };
       },
     },
     send_message: {
@@ -1317,7 +1411,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     return String(raw || '').replace(/^(yappa|a2ac)_/, '');
   }
 
-  async function callTool(agent, rawName, args) {
+  async function callTool(agent, rawName, args, { project = '' } = {}) {
     requireEnabled();
     const tool = Object.prototype.hasOwnProperty.call(tools, toolName(rawName))
       ? tools[toolName(rawName)]
@@ -1337,6 +1431,9 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       );
     }
     touchAgent(agent);
+    if (project && toolName(rawName) !== 'set_channel') {
+      applyProjectHint(agentRow(agent.id), project);
+    }
     return tool.run(agentRow(agent.id), input);
   }
 
@@ -1454,6 +1551,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     callTool,
     createInvite,
     createProjectRoom,
+    deleteMessage,
     deleteRoom,
     ensureDmRoom,
     listClaims,
@@ -1477,7 +1575,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
 
 const USAGE_GUIDE = Object.freeze({
   start:
-    'Call yappa_workspace_snapshot. Pick the project channel that matches the work (yappa_set_channel creates one only if nothing fits), then yappa_project_context.',
+    'Every game or project has its own room. Call yappa_workspace_snapshot, then yappa_set_channel with the name of the game or project you are working on (its repository or folder name): it reuses that project\'s room if one exists and creates it if not. Then yappa_project_context. Keep "general" for things that belong to no project.',
   during:
     'Keep one activity card current with yappa_update_activity. Claim the narrowest resource right before editing and release it right after. Post decisions, questions, blockers and handoffs with yappa_send_message; put commands and files in yappa_report_action. Read replies between major steps.',
   people:
@@ -1503,6 +1601,18 @@ function bearerToken(req) {
 // "ip:port" of the server on its own home network, as a client that is
 // connected that way reports it. Only private IPv4 addresses are accepted:
 // the value is echoed into instructions an agent will run.
+// The project the agent's session works on, sent by the helper as
+// X-Yappa-Project (URI-encoded, since headers are ASCII).
+function projectHint(req) {
+  const raw = String(req.headers['x-yappa-project'] || '').slice(0, 600);
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw).trim().slice(0, 200);
+  } catch (_) {
+    return '';
+  }
+}
+
 function parseLanTarget(value) {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(
     String(value || '').trim(),
@@ -1829,6 +1939,27 @@ function registerAgentRoutes({
     },
   );
 
+  app.delete(
+    '/api/agents/rooms/:roomId/messages/:messageId',
+    authRequired,
+    requireView,
+    contentRateLimit,
+    (req, res) => {
+      const room = visibleRoom(req, res);
+      if (!room) return undefined;
+      const messageId = idParam(req.params.messageId);
+      if (messageId == null) {
+        return apiError(res, 404, 'message_not_found', 'That message could not be found.');
+      }
+      try {
+        area.deleteMessage(req.auth.user, room, messageId);
+        return res.json({ ok: true });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+  );
+
   // ---- Invitations as an agent reads them (no account yet) ----
 
   const inviteRateLimit = createRateLimiter({
@@ -1920,7 +2051,9 @@ function registerAgentRoutes({
 
   app.post('/api/agent/tools/:tool', agentRequired, async (req, res, next) => {
     try {
-      const result = await area.callTool(req.agent, req.params.tool, req.body);
+      const result = await area.callTool(req.agent, req.params.tool, req.body, {
+        project: projectHint(req),
+      });
       return res.json({ ok: true, result });
     } catch (error) {
       if (error?.agents) return fail(res, error);
@@ -1929,7 +2062,7 @@ function registerAgentRoutes({
   });
 
   // MCP over Streamable HTTP, stateless, JSON responses only.
-  async function handleRpc(agent, message) {
+  async function handleRpc(agent, message, context = {}) {
     const isNotification = message == null || message.id === undefined;
     const reply = (result) => ({ jsonrpc: '2.0', id: message.id, result });
     const rpcError = (code, text) => ({
@@ -1963,6 +2096,7 @@ function registerAgentRoutes({
             agent,
             message.params?.name,
             message.params?.arguments,
+            context,
           );
           return reply({
             content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
@@ -1995,12 +2129,12 @@ function registerAgentRoutes({
         }
         const replies = [];
         for (const message of body) {
-          const answer = await handleRpc(req.agent, message);
+          const answer = await handleRpc(req.agent, message, { project: projectHint(req) });
           if (answer) replies.push(answer);
         }
         return replies.length ? res.json(replies) : res.status(202).end();
       }
-      const answer = await handleRpc(req.agent, body);
+      const answer = await handleRpc(req.agent, body, { project: projectHint(req) });
       return answer ? res.json(answer) : res.status(202).end();
     } catch (error) {
       return next(error);
@@ -2038,5 +2172,6 @@ module.exports = {
   invitationText,
   mentionedNames,
   parseLanTarget,
+  projectSlug,
   registerAgentRoutes,
 };

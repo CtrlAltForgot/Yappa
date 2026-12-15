@@ -25,7 +25,7 @@ import https from 'node:https';
 import tls from 'node:tls';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -407,11 +407,71 @@ async function call(options) {
   }
 }
 
+// The game or project a session started in works on: the git repository's
+// folder name, else the working folder when it is a project folder inside
+// the home folder. The Yappa server puts calls without a "channel" in that
+// project's room and creates the room on first use. YAPPA_PROJECT sets it by
+// hand; YAPPA_PROJECT=- turns it off. Returns '' when there is no project,
+// for example when an app starts this helper in the home folder or its own
+// install folder.
+const NOT_PROJECTS = new Set([
+  'desktop', 'documents', 'downloads', 'pictures', 'music', 'videos', 'movies',
+  'public', 'templates', 'onedrive', 'appdata', 'library', 'applications',
+  'projects', 'repos', 'src', 'code', 'dev', 'git', 'github', 'work', 'tmp',
+]);
+
+export function detectProject({ cwd = process.cwd(), env = process.env, home = homedir(), git = gitTopLevel } = {}) {
+  const forced = String(env.YAPPA_PROJECT || '').trim();
+  if (forced === '-') return '';
+  if (forced) return forced.slice(0, 200);
+  const top = git(cwd);
+  const folder = top || resolve(cwd);
+  const inside = relative(resolve(home), folder);
+  if (!inside || inside.startsWith('..') || inside === folder) return '';
+  const parts = inside.split(sep).filter(Boolean);
+  // Hidden folders (~/.config, ~/.local) and app folders are not projects.
+  if (parts.some((part) => part.startsWith('.') || part.toLowerCase() === 'appdata')) return '';
+  const name = basename(folder);
+  if (!top && NOT_PROJECTS.has(name.toLowerCase())) return '';
+  return name.slice(0, 200);
+}
+
+function gitTopLevel(cwd) {
+  try {
+    const result = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const top = result.status === 0 ? String(result.stdout || '').trim() : '';
+    return top ? resolve(top) : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+// After a successful yappa_set_channel the session follows that room, so
+// later calls without "channel" stay where the agent moved.
+export function channelFromSetChannelReply(request, reply) {
+  const name = String(request?.params?.name || '').replace(/^(yappa|a2ac)_/, '');
+  if (request?.method !== 'tools/call' || name !== 'set_channel') return '';
+  if (!reply?.result || reply.result.isError) return '';
+  try {
+    const text = reply.result.content?.[0]?.text;
+    return String(JSON.parse(text).activeChannel || '');
+  } catch (_) {
+    return '';
+  }
+}
+
 // Stdio MCP server: every line from the client is passed to the Yappa
 // server's own MCP endpoint and the answer is written back. Nothing else is
 // written to standard output, and nothing happens between requests.
 async function mcp(options, { input = process.stdin, output = process.stdout } = {}) {
   const lines = createInterface({ input, crlfDelay: Infinity });
+  let project = detectProject();
   const pending = new Set();
   const failure = (message, text) => {
     const ids = (Array.isArray(message) ? message : [message])
@@ -440,6 +500,7 @@ async function mcp(options, { input = process.stdin, output = process.stdout } =
           authorization: `Bearer ${config.token}`,
           'content-type': 'application/json',
           accept: 'application/json, text/event-stream',
+          ...(project ? { 'x-yappa-project': encodeURIComponent(project) } : {}),
         },
         body: line,
       });
@@ -455,6 +516,13 @@ async function mcp(options, { input = process.stdin, output = process.stdout } =
       if (response.status === 401) {
         failure(message, 'Yappa refused this agent\'s key. The agent may have been removed; ask for a new invitation.');
         return;
+      }
+      for (const request of Array.isArray(message) ? message : [message]) {
+        const reply = (Array.isArray(parsed) ? parsed : [parsed]).find(
+          (entry) => entry && request && entry.id === request.id,
+        );
+        const moved = channelFromSetChannelReply(request, reply);
+        if (moved) project = moved;
       }
       output.write(`${JSON.stringify(parsed)}\n`);
     } catch (error) {
