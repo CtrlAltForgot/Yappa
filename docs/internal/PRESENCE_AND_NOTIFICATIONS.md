@@ -1,6 +1,6 @@
 # Status, automatic Away and desktop notifications
 
-Added 2026-12-15 (backend schema 21). Code: `server/src/presence-notifications.js`,
+Added 2026-12-15 (backend schema 22). Code: `server/src/presence-notifications.js`,
 `client/lib/data/presence_notifications_controller.dart`,
 `client/lib/data/idle_monitor.dart`, `client/lib/data/desktop_notifications.dart`,
 `client/lib/models/notification_preferences.dart`. Tests:

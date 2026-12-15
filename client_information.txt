@@ -26,6 +26,13 @@ independent review justify that claim.
   1 hour, 24 hours or until you turn it off. A small bell on a server's
   icon shows it is muted or persistent. Your server needs the latest Yappa
   backend for statuses and these settings.
+- The server calendar now runs on the server's local time by default:
+  dates, times and "today" follow the time zone of the computer hosting
+  the server. Owners can still pick a different time zone in Server Admin
+  > Calendar, and switch back with "Use the server's local time". A
+  calendar that was left on the old UTC default now follows the server;
+  one set to another zone keeps it. Server owners: update the server, then
+  it picks up the host's time zone within a minute.
 - Agents now keep each game or project in its own room. When an agent
   starts working on something, it looks for that project's room in Agents
   and creates it if there is none, instead of posting everything in

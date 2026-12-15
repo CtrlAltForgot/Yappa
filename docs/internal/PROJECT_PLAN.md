@@ -648,7 +648,7 @@ The following are normally local device state:
 
 A member's chosen status (Online, Away, Do Not Disturb, Invisible) and their
 server/channel mute and persistent-notification settings are shared state
-since schema 21 (2026-12-15): stored per member on each server and pushed to
+since schema 22 (2026-12-15): stored per member on each server and pushed to
 all of their devices with `me:preferences`. Whether desktop notifications
 are on and whether automatic Away is on stay local device state. Details:
 `docs/internal/PRESENCE_AND_NOTIFICATIONS.md`.
@@ -2633,6 +2633,26 @@ First slice implemented on 2026-12-09 (backend schema 7, client UI):
   calendar's own clock and the server converts them, so the client needs no
   time-zone database. A wall time that occurs twice resolves to its first
   occurrence; one that never occurs moves forward by the gap.
+- Time zone (schema 21, 2026-12-15): the calendar follows the time zone of
+  the machine hosting the server unless the owner picks one
+  (`calendar_settings.timezone_mode` = `host` or `custom`; the picked zone
+  stays in `timezone` so switching back restores it). The backend container
+  runs in UTC, so the host's zone comes from `YAPPA_HOST_TIMEZONE` in `.env`
+  when an operator sets it, else `data/host-timezone`, a one-line
+  file written by `start-yappa.sh`, `update-in-place.sh` and every
+  once-a-minute run of `backend-updater.sh` (timedatectl, the
+  `/etc/localtime` link, `/etc/timezone`, Unraid's `/boot/config/ident.cfg`,
+  then matching `/etc/localtime` against the zone files). Fallbacks:
+  `TZ`, the process zone, `UTC`. The backend re-reads
+  it every 30 s and sends `calendar:changed` when a host-following calendar's
+  zone changes. Managers see `timezoneMode` and `hostTimezone` in
+  `GET /api/calendar`; `PATCH /api/calendar/settings` takes
+  `timezoneMode` (`host`/`custom`), and a `timezone` implies `custom`. The
+  schema 20→21 migration treats a stored `UTC` (the old default) as never
+  chosen, so it follows the host; any other stored zone stays custom.
+  Existing servers get the file once the updated backend-updater helper (or
+  a manual `update-in-place.sh`) has run on the host; until then they keep
+  the process zone, which is UTC in Docker.
 - Realtime: `calendar:changed` carries no content. Event changes are sent only
   to sockets whose account can currently view the calendar; settings changes
   are sent to everyone because they grant or remove access. Clients refetch.
@@ -3250,7 +3270,7 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
 
 ## Status and Notifications
 
-Added 2026-12-15 (backend schema 21, `server/src/presence-notifications.js`;
+Added 2026-12-15 (backend schema 22, `server/src/presence-notifications.js`;
 details in `docs/internal/PRESENCE_AND_NOTIFICATIONS.md`). Members pick
 Online, Away, Do Not Disturb or Invisible; Online turns into Away after 20
 minutes without input or after the PC sleeps (Windows GetLastInputInfo,
@@ -3261,7 +3281,7 @@ Servers and channels can be muted, or set to persistent notifications that
 come through even in Do Not Disturb, for 1 hour, 24 hours or forever.
 - Server bundle: `src/presence-notifications.js` is listed in
   `.github/scripts/build-server-bundle.sh`, so it arrives through the update
-  button and new installs. Install manifest `databaseSchemaVersion` is 21.
+  button and new installs. Install manifest `databaseSchemaVersion` is 22.
 - Not yet deployed to Unraid or tried on real Linux/Windows desktops as of
-  2026-12-15; until a server has schema 21, picking a status or muting
+  2026-12-15; until a server has schema 22, picking a status or muting
   reports that the server needs an update, and others see no Away/DND.

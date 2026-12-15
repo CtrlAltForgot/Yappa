@@ -5,6 +5,14 @@
 // server database. Timed events are stored as UTC instants; all-day events are
 // stored as calendar dates. The server does every time-zone conversion so the
 // desktop client needs no time-zone database.
+//
+// Unless the owner picks a zone, the calendar follows the time zone of the
+// machine that hosts the server. The backend runs in a container whose own
+// clock zone is UTC, so the host's zone comes from YAPPA_HOST_TIMEZONE (an
+// operator override), then a one-line file that the host-side scripts
+// (start-yappa.sh, update-in-place.sh and the backend-updater helper, which
+// refreshes it every minute) write into the data folder, then TZ, then the
+// process's own zone.
 
 const { accessRole, hasPermission } = require('./roles');
 
@@ -54,6 +62,62 @@ function isValidTimeZone(value) {
   } catch {
     return false;
   }
+}
+
+const HOST_TIME_ZONE_CACHE_MS = 30 * 1000;
+const hostTimeZoneState = { file: null, value: null, readAt: 0 };
+
+// Where the host-side scripts leave the host's time zone. Set once at start.
+function configureHostTimeZone({ file } = {}) {
+  hostTimeZoneState.file = file || null;
+  hostTimeZoneState.value = null;
+  hostTimeZoneState.readAt = 0;
+}
+
+function readHostTimeZoneFile(file) {
+  if (!file) return null;
+  const fs = require('fs');
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 256) return null;
+    const value = fs.readFileSync(file, 'utf8').split(/\r?\n/, 1)[0].trim();
+    return isValidTimeZone(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function environmentTimeZone(value) {
+  const zone = String(value || '').trim().replace(/^:/, '');
+  return isValidTimeZone(zone) ? zone : null;
+}
+
+// The IANA time zone of the machine hosting this server. Never throws.
+function hostTimeZone({ now = Date.now() } = {}) {
+  if (
+    hostTimeZoneState.value &&
+    now - hostTimeZoneState.readAt < HOST_TIME_ZONE_CACHE_MS
+  ) {
+    return hostTimeZoneState.value;
+  }
+  let processZone = null;
+  try {
+    processZone = environmentTimeZone(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+  } catch {
+    processZone = null;
+  }
+  // YAPPA_HOST_TIMEZONE in .env is an operator's override of the detection.
+  const value =
+    environmentTimeZone(process.env.YAPPA_HOST_TIMEZONE) ||
+    readHostTimeZoneFile(hostTimeZoneState.file) ||
+    environmentTimeZone(process.env.TZ) ||
+    processZone ||
+    'UTC';
+  hostTimeZoneState.value = value;
+  hostTimeZoneState.readAt = now;
+  return value;
 }
 
 function listTimeZones() {
@@ -266,6 +330,23 @@ function createCalendarTables(db) {
       "ALTER TABLE calendar_events ADD COLUMN color TEXT NOT NULL DEFAULT ''",
     );
   }
+
+  // Schema 21: the calendar follows the host's time zone unless the owner
+  // chose one. A calendar still on the old 'UTC' default never had a zone
+  // picked, so it follows the host; any other stored zone was a choice and
+  // stays. Checked by structure like the colour column.
+  const settingsColumns = db
+    .prepare('PRAGMA table_info(calendar_settings)')
+    .all()
+    .map((column) => column.name);
+  if (!settingsColumns.includes('timezone_mode')) {
+    db.exec(
+      "ALTER TABLE calendar_settings ADD COLUMN timezone_mode TEXT NOT NULL DEFAULT 'host'",
+    );
+    db.exec(
+      "UPDATE calendar_settings SET timezone_mode = CASE WHEN timezone = 'UTC' THEN 'host' ELSE 'custom' END",
+    );
+  }
 }
 
 // Bytes held by calendar attachments, counted against the server's file
@@ -292,9 +373,16 @@ function readSettings(db) {
   const editRoles = parseRoles(row.edit_roles_json, DEFAULT_EDIT_ROLES).filter(
     (role) => viewRoles.includes(role),
   );
+  const customTimezone = isValidTimeZone(row.timezone) ? row.timezone : 'UTC';
+  const timezoneMode = row.timezone_mode === 'custom' ? 'custom' : 'host';
+  const hostTimezone = hostTimeZone();
   return {
     enabled: Number(row.enabled) === 1,
-    timezone: isValidTimeZone(row.timezone) ? row.timezone : 'UTC',
+    // The zone every date and time on the calendar is read in.
+    timezone: timezoneMode === 'custom' ? customTimezone : hostTimezone,
+    timezoneMode,
+    customTimezone,
+    hostTimezone,
     viewRoles,
     editRoles,
     updatedAt: row.updated_at,
@@ -323,6 +411,8 @@ function describeCalendarFor(user, settings) {
     return {
       enabled: settings.enabled,
       timezone: settings.timezone,
+      timezoneMode: settings.timezoneMode,
+      hostTimezone: settings.hostTimezone,
       today,
       viewRoles: settings.viewRoles,
       editRoles: settings.editRoles,
@@ -364,7 +454,19 @@ function applySettingsPatch(db, body) {
         'Choose a time zone from the list.',
       );
     }
-    next.timezone = body.timezone;
+    // Picking a zone means the calendar stops following the host.
+    next.customTimezone = body.timezone;
+    next.timezoneMode = 'custom';
+  }
+  if (body?.timezoneMode !== undefined) {
+    if (body.timezoneMode !== 'host' && body.timezoneMode !== 'custom') {
+      throw calendarError(
+        400,
+        'invalid_calendar_timezone_mode',
+        "Choose the server's time zone or a specific one.",
+      );
+    }
+    next.timezoneMode = body.timezoneMode;
   }
   if (body?.viewRoles !== undefined) {
     const roles = normalizeRoles(body.viewRoles, {
@@ -399,12 +501,13 @@ function applySettingsPatch(db, body) {
 
   db.prepare(`
     UPDATE calendar_settings
-    SET enabled = ?, timezone = ?, view_roles_json = ?, edit_roles_json = ?,
-        updated_at = ?
+    SET enabled = ?, timezone = ?, timezone_mode = ?, view_roles_json = ?,
+        edit_roles_json = ?, updated_at = ?
     WHERE id = 1
   `).run(
     next.enabled ? 1 : 0,
-    next.timezone,
+    next.customTimezone,
+    next.timezoneMode,
     JSON.stringify(next.viewRoles),
     JSON.stringify(next.editRoles),
     new Date().toISOString(),
@@ -878,9 +981,31 @@ function registerCalendarRoutes({
   apiError,
   notifyCalendarChanged,
   attachments,
+  hostTimeZoneFile,
 }) {
   const fs = require('fs');
   const path = require('path');
+
+  configureHostTimeZone({ file: hostTimeZoneFile });
+  // A calendar that follows the host moves with it; tell clients when the
+  // host's zone changes so they refetch dates and times.
+  {
+    let lastHostZone = hostTimeZone();
+    const watch = setInterval(() => {
+      try {
+        const zone = hostTimeZone();
+        if (zone === lastHostZone) return;
+        lastHostZone = zone;
+        const settings = readSettings(db);
+        if (settings.enabled && settings.timezoneMode === 'host') {
+          notifyCalendarChanged({ everyone: true });
+        }
+      } catch {
+        // Checked again on the next tick.
+      }
+    }, HOST_TIME_ZONE_CACHE_MS);
+    watch.unref?.();
+  }
 
   function removeStoredFiles(relativePaths) {
     if (!attachments) return;
@@ -1229,6 +1354,8 @@ module.exports = {
   CALENDAR_ROLES,
   MAX_EVENT_ATTACHMENTS,
   calendarAttachmentBytes,
+  configureHostTimeZone,
+  hostTimeZone,
   takeOrphanedAttachments,
   MAX_QUERY_RANGE_DAYS,
   accessFor,

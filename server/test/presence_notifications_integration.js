@@ -46,7 +46,7 @@ function checkParsing() {
 function checkMigration() {
   const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
   const migrationPath = path.join(testDir, 'migration.db');
-  const defaults = { serverName: 'Migration test', serverDescription: '20 to 21' };
+  const defaults = { serverName: 'Migration test', serverDescription: '21 to 22' };
   let db = createDb(migrationPath, defaults);
   db.prepare(
     `INSERT INTO users (username, username_normalized, password_hash, created_at, display_name)
@@ -55,15 +55,15 @@ function checkMigration() {
   db.exec(`
     ALTER TABLE users DROP COLUMN presence_status;
     DROP TABLE notification_preferences;
-    DELETE FROM schema_migrations WHERE version >= 21;
+    DELETE FROM schema_migrations WHERE version >= 22;
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
-    VALUES (20, '2026-12-14T00:00:00.000Z');
+    VALUES (21, '2026-12-14T00:00:00.000Z');
   `);
   db.close();
 
   db = createDb(migrationPath, defaults);
   try {
-    assert.ok(CURRENT_SCHEMA_VERSION >= 21);
+    assert.ok(CURRENT_SCHEMA_VERSION >= 22);
     assert.equal(
       db.prepare('SELECT MAX(version) AS value FROM schema_migrations').get().value,
       CURRENT_SCHEMA_VERSION,

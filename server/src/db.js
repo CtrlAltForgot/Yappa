@@ -18,7 +18,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 21;
+const CURRENT_SCHEMA_VERSION = 22;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -406,12 +406,14 @@ function createBaseTables(db) {
   // Schema 18: text to speech for voice channels (tts.js); schema 19 adds
   // its custom voice tables (tts-custom.js).
   createTtsTables(db);
+  // Schema 21 adds calendar_settings.timezone_mode inside
+  // createCalendarTables (the calendar follows the host time zone by default).
   // Schema 20: the Agents area (agents.js): agent accounts, invitations,
   // rooms, messages, tasks and claims. Kept apart from users and channels.
   createAgentTables(db);
   // Watch app (watch.js): new tables only, so no schema number of its own.
   createWatchTables(db);
-  // Schema 21: member notification settings (presence-notifications.js).
+  // Schema 22: member notification settings (presence-notifications.js).
   createPresenceNotificationTables(db);
 }
 
@@ -890,7 +892,7 @@ function createDb(dbPath, defaults) {
           'ALTER TABLE channels ADD COLUMN enhanced_encryption INTEGER NOT NULL DEFAULT 0 CHECK (enhanced_encryption IN (0, 1))',
         );
       }
-      // Schema 21: chosen member status. Also checked by structure.
+      // Schema 22: chosen member status. Also checked by structure.
       migratePresenceColumns(db, hasColumn);
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);

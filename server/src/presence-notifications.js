@@ -2,7 +2,7 @@
 
 // Member status (Online, Away, Do Not Disturb, Invisible) and per-member
 // notification settings (mute and persistent notifications for the whole
-// server or one channel). Schema 21.
+// server or one channel). Schema 22.
 //
 // The chosen status is stored on the user so every device of theirs shows
 // the same one. "Away because idle" is not stored: each connected device

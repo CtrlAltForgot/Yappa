@@ -45,6 +45,11 @@ The helper writes a heartbeat to the status file every minute, which is how
 the backend knows it is installed. Without a heartbeat in the last five
 minutes the button is disabled and the client shows the setup command.
 
+Each run (helper version 4, 2026-12-15) also writes the host's IANA time zone
+to `data/host-timezone` through the same rename, for the server calendar's
+"server's local time" default. A server updated by an older helper gets the
+file from the refreshed helper's next run, within a minute.
+
 ## Safeguards added after the first Unraid run (2026-12-09)
 
 The first real run on Unraid rolled back and then left the server unreachable:
