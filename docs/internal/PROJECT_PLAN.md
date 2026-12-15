@@ -3150,6 +3150,21 @@ preference `yappa_theme_mode`); new code must use
 `NewChatColors.foreground` and `veil()` instead of hard-coded white so both
 modes work.
 
+## Message Copy and Quote
+
+Since 2026-12-15 message text is selectable (`SelectionArea` around each
+message body in `client/lib/features/chat/message_list.dart`; Ctrl+C copies).
+The message tile opens its right-click menu from a `Listener`, not
+`onSecondaryTapDown`, because the selectable text wins secondary taps in the
+gesture arena. The menu offers Copy Selection (the highlight captured at
+pointer-down, before a right-click elsewhere collapses it), Copy Text, Quote,
+Edit and Delete; SelectionArea's own toolbar is replaced by an empty builder
+(a null builder crashes in Flutter 3.44). Quote writes the message as "> "
+lines into the composer (`MessageInputState.insertQuote`), and the message
+body renders runs of lines starting with ">" as a quote block. Quotes are
+plain message text: no backend, schema or protocol change, and they work the
+same in encrypted channels. Quotes carry no author or link to the original.
+
 ## Release Principle
 
 Repository code, deployed backend behavior, database schema, and client

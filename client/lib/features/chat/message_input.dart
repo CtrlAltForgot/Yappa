@@ -219,6 +219,29 @@ class MessageInputState extends State<MessageInput> {
     await _uploadFiles(files);
   }
 
+  /// Puts [quote] (already written as "> " lines) on its own lines at the
+  /// cursor, leaves the cursor on a fresh line under it, and focuses the box.
+  void insertQuote(String quote) {
+    if (!mounted || quote.trim().isEmpty) return;
+    final value = _controller.value;
+    final text = value.text;
+    final selection = value.selection;
+    // Never replaces highlighted text (an edit starts fully highlighted).
+    final at = selection.isValid ? selection.end : text.length;
+    final before = text.substring(0, at);
+    final after = text.substring(at);
+    final lead = before.isEmpty || before.endsWith('\n') ? '' : '\n';
+    final inserted = '$lead$quote\n';
+    final trail = after.isEmpty || after.startsWith('\n') ? '' : '\n';
+    _controller.value = TextEditingValue(
+      text: '$before$inserted$trail$after',
+      selection: TextSelection.collapsed(
+        offset: before.length + inserted.length,
+      ),
+    );
+    _focusNode.requestFocus();
+  }
+
   /// Shows why something dropped on the chat could not be attached.
   void showAttachError(String message) {
     if (!mounted) return;
