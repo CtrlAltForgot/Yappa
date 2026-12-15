@@ -295,8 +295,9 @@ void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
     recent_late_ = 0;
   }
   // Frames from before this run that the model thread skipped never count.
-  const int64_t done = std::max(cleaned_.load(std::memory_order_acquire),
-                                run_start_.load(std::memory_order_relaxed) - 1);
+  // (std::max) in parentheses: windows.h defines a max macro.
+  const int64_t done = (std::max)(cleaned_.load(std::memory_order_acquire),
+                                  run_start_.load(std::memory_order_relaxed) - 1);
   if (frame - done >= kSlots - kCushionFrames - 1) {
     // So far behind that the slot about to be written may still be in use.
     GiveWay();
