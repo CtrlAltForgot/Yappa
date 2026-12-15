@@ -166,10 +166,19 @@ class SlashSuggestion {
   /// The whole message box text after this choice is taken.
   final String completion;
 
+  /// Where the cursor goes after this choice; the end of [completion] when
+  /// null.
+  final int? cursor;
+
+  /// An emoji shown before the label, for emoji suggestions.
+  final String? leading;
+
   const SlashSuggestion({
     required this.label,
     required this.detail,
     required this.completion,
+    this.cursor,
+    this.leading,
   });
 }
 
@@ -244,7 +253,8 @@ SlashAssist? slashAssistFor(
   final finished = ['/clear', ...words].join(' ');
 
   final typingMember =
-      !memberDone && (partial.startsWith('@') || (amountDone && partial.isEmpty));
+      !memberDone &&
+      (partial.startsWith('@') || (amountDone && partial.isEmpty));
   final typingAmount = !amountDone && !partial.startsWith('@');
 
   final suggestions = <SlashSuggestion>[];

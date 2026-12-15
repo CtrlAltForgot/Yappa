@@ -100,6 +100,13 @@ class _SuggestionRow extends StatelessWidget {
           ),
           child: Row(
             children: [
+              if (suggestion.leading != null) ...[
+                Text(
+                  suggestion.leading!,
+                  style: yappaEmojiTextStyle(20, height: 1),
+                ),
+                const SizedBox(width: 10),
+              ],
               Text(
                 suggestion.label,
                 style: const TextStyle(

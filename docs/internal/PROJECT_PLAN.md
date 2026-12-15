@@ -2579,6 +2579,23 @@ Added 2026-12-09 (`server/src/moderation.js`, no schema change):
   used); otherwise Enter sends. Accounts that cannot use a command are not
   shown it. New commands need an entry in `slashAssistFor` and
   `parseSlashCommand`; a test checks that every completion parses.
+- Emojis in the message box (2026-12-15, client only, no server change):
+  an emoji button next to Send opens `EmojiPicker` (`emoji_picker.dart`),
+  a searchable, grouped grid with a Recently Used row kept in the local
+  preference `yappa_recent_emojis` (per computer, like other picker state).
+  Shift-click keeps it open. Typed shortcodes use the same names as GitHub
+  and Discord (`:sob:` -> 😭): `ShortcodeEmojiFormatter` turns a known code
+  as its closing colon is typed, `:` plus two characters opens emoji
+  suggestions in `SlashCommandPanel` (Enter or Tab takes one), and
+  `replaceShortcodes` turns any left over (pasted text) when sending or
+  editing. A colon only opens a code at a word start, so `10:30` and links
+  are left alone. The emoji list `emoji_data.dart` is generated from
+  GitHub's MIT gemoji list by `client/tool/generate_emoji_data.py`, capped
+  at Unicode 14.0 so Windows 10 and older Linux emoji fonts draw every
+  entry. The button is hidden below 280 px (narrowest voice chat panel);
+  shortcodes still work there. The reaction dialog now shows the same
+  picker under its six quick reactions. Messages still carry plain Unicode,
+  so encrypted channels and older clients see the same emoji.
 - `POST /api/admin/members/:userId/kick` (owner only) deletes the member's
   sessions, disconnects their sockets and sets `users.kicked_at` (schema 8),
   which hides them from the member list until their next sign-in clears it.
@@ -3118,6 +3135,34 @@ seconds to appear. Client only; no backend or schema change.
   rewrites per `MlsLocalDevice.mutate`, a `chmod` process per rewrite on
   Linux, and an OS-vault write for the receive cursor.
 - Not measured against the deployed server or with two real clients.
+
+## Settings Open Latency
+
+Added 2026-12-15 after the owner saw a lag spike opening any of the three
+settings menus. Client only; no backend or schema change.
+
+- Cause (measured in a Linux profile build under Xvfb, with the VM timeline):
+  almost all of the opening frame was text layout of the font samples. App
+  Settings > Appearance, User Settings > Fonts and Server Admin > Branding
+  each draw every bundled font. The first time the engine meets a font
+  family it looks up the style's whole family list, and on Linux Flutter's
+  default text styles (Typography "Helsinki") carry six desktop fallback
+  fonts (Ubuntu, Adwaita Sans, Cantarell, DejaVu Sans, Liberation Sans,
+  Arial). That lookup cost about 9 to 10 ms per bundled font and per new
+  weight of the interface font. Loading a font file itself is under 1 ms.
+  Windows' default styles carry no fallback list, so it is cheaper there.
+- Fix: `FontWarmup` (`client/lib/app/font_warmup.dart`), started 2 s after
+  the first frame from `YappaApp`, lays out and draws a sample of every
+  bundled font (regular, bold, and the server-name sizes) and the interface
+  font in weights 400 to 900, merged into the theme's `bodyMedium` so the
+  lookups match the settings pages'. One style per idle task with 30 ms
+  between them; about 1.3 s in total on the sandbox, once per launch.
+- Opening frame's build time on first open, before → after: App Settings
+  (Appearance) 133 → 19 ms, Server Admin (Branding) 189 → 12 ms, User
+  Settings (Fonts) 150 → 7 ms, User Settings (Profile) 41 → 6 ms. Later
+  opens were already 3 to 12 ms. Raster time (software GL in the sandbox)
+  did not change measurably; not measured on a real graphics card or on
+  Windows.
 
 ## Idle Cost
 
