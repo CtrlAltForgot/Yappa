@@ -121,6 +121,7 @@ function startWorker() {
       }
       if (req.url === '/synthesize') {
         state.requests.push({ text: body.text, voiceId: body.voiceId, hasReference: Boolean(body.reference) });
+        assert.deepEqual(body.speechSettings, { temperature: 0.6, top_p: 0.9 });
         assert.match(body.voiceId, /^[a-f0-9-]{36}$/);
         assert.ok(body.text.length >= 1 && body.text.length <= 450);
         if (state.busyNext) { state.busyNext = false; return send(429, { error: 'Worker busy' }); }
@@ -325,7 +326,7 @@ async function checkFlow(worker) {
     r = await call('ajax', 'POST', '/api/tts/speak', { text: 'hello from my own voice' });
     assert.equal(r.body.spoken, true);
     await settle();
-    assert.deepEqual(worker.state.requests, [{ text: 'ajax says: hello from my own voice', voiceId, hasReference: false }]);
+    assert.deepEqual(worker.state.requests, [{ text: 'ajax says: hello from my own voice.', voiceId, hasReference: false }]);
     assert.deepEqual(piper, []);
     assert.deepEqual(emitted.filter((e) => e.event === 'tts:speak').map((e) => e.id).sort(), [`s-${users.ajax.id}`, `s-${users.other.id}`].sort());
 
@@ -359,7 +360,7 @@ async function checkFlow(worker) {
     await settle();
     assert.deepEqual(piper, ['two']);
     assert.deepEqual(worker.state.activity, [true]);
-    assert.deepEqual(worker.state.requests.map((q) => q.text), ['three']);
+    assert.deepEqual(worker.state.requests.map((q) => q.text), ['three.']);
     // One that takes longer than the wait: the built-in voice reads it.
     runtime.cloneWaitMs = 40;
     worker.state.warm = false;

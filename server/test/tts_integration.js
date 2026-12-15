@@ -90,6 +90,32 @@ function checkText() {
   assert.equal(text.wavDurationSeconds(Buffer.from('not audio at all, not even close to a wave file')), null);
   assert.equal(text.speechDurationLimitSeconds('hi'), 8);
   assert.ok(text.speechDurationLimitSeconds(long) > 90);
+
+  // Emoji are said by their shortcode; skin tones and repeats are dropped.
+  assert.equal(text.speechText('lol 😭😭😭'), 'lol sob');
+  assert.equal(text.speechText('😂'), 'joy');
+  assert.equal(text.speechText('👍🏽 ok'), 'thumbs up ok');
+  assert.equal(text.speechText('I ❤️ you ❤'), 'I heart you heart');
+  assert.equal(text.speechText('🇯🇵'), 'flag of Japan');
+  assert.equal(text.speechText('😭 then 😭'), 'sob then sob');
+  assert.equal(text.speechText('a 👨‍👩‍👧 b'), 'a family man woman girl b');
+
+  // Cloned voices: a full stop at the end, and run-on audio cut off.
+  assert.equal(text.endSentence('hello there'), 'hello there.');
+  assert.equal(text.endSentence('really?'), 'really?');
+  assert.equal(text.endSentence('he said "go!"'), 'he said "go!"');
+  assert.equal(text.clonedSpeechLimitSeconds('hi.'), 2.5);
+  assert.ok(text.clonedSpeechLimitSeconds(long) > 60);
+  const noisy = wav(6);
+  for (let i = 44; i < noisy.length; i += 2) noisy.writeInt16LE(10000, i);
+  const cut = text.trimWav(noisy, 2.5);
+  assert.equal(text.wavDurationSeconds(cut), 2.5);
+  assert.equal(cut.readUInt32LE(40), 2.5 * 8000 * 2);
+  assert.equal(cut.readUInt32LE(4), cut.length - 8);
+  assert.equal(cut.readInt16LE(cut.length - 2), 0);
+  assert.equal(cut.readInt16LE(100), 10000);
+  assert.equal(text.trimWav(wav(1), 2.5).length, wav(1).length);
+  assert.equal(text.trimWav(Buffer.from('nope'), 1).toString(), 'nope');
 }
 
 // A stand-in for the Python worker that speaks the same stdio protocol.
@@ -134,8 +160,28 @@ rl.on('line', (line) => {
     else process.env.YAPPA_TTS_PYTHON = before;
   }
 
+  let checkedLoudness = false;
   const mp3 = await encodeMp3(wav(1));
   if (mp3) assert.ok(mp3.length > 100 && mp3.length < wav(1).length);
+  if (mp3) {
+    // Quiet and loud clips come out at the same loudness.
+    const loudness = async (amplitude) => {
+      const tone = wav(2, 24000);
+      for (let i = 0; i < 48000; i += 1) tone.writeInt16LE(Math.round(Math.sin(i / 8) * 32767 * amplitude), 44 + i * 2);
+      const encoded = await encodeMp3(tone);
+      const result = require('child_process').spawnSync(process.env.YAPPA_TTS_FFMPEG || 'ffmpeg',
+        ['-hide_banner', '-nostdin', '-f', 'mp3', '-i', 'pipe:0', '-af', 'ebur128', '-f', 'null', '-'], { input: encoded });
+      const found = String(result.stderr).match(/I:\s+(-?[\d.]+) LUFS\s*\n\s*Threshold/);
+      return found ? Number(found[1]) : null;
+    };
+    const quiet = await loudness(0.02);
+    const loud = await loudness(0.9);
+    if (quiet != null && loud != null) {
+      assert.ok(Math.abs(quiet + 16) < 2, `quiet clip at ${quiet} LUFS`);
+      checkedLoudness = true;
+      assert.ok(Math.abs(loud + 16) < 2, `loud clip at ${loud} LUFS`);
+    }
+  }
   const beforeFfmpeg = process.env.YAPPA_TTS_FFMPEG;
   process.env.YAPPA_TTS_FFMPEG = '/nonexistent/ffmpeg';
   assert.equal(await encodeMp3(wav(1)), null);

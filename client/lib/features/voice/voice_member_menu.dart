@@ -249,7 +249,7 @@ class _VolumeSliderEntryState extends State<_VolumeSliderEntry> {
               ],
             ),
             Text(
-              'Only changes what you hear',
+              'Only changes what you hear, TTS included',
               style: TextStyle(fontSize: 11, color: NewChatColors.textMuted),
             ),
           ],

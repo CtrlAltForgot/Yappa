@@ -26,6 +26,10 @@ const REFERENCE_MAX_INPUT_SECONDS = 300;
 const ACTIVITY_THRESHOLD = 10 ** (-45 / 20);
 const QUIET_THRESHOLD = 10 ** (-50 / 20);
 const STATUS_TTL_MS = 15 * 1000;
+// Steadier sampling than Chatterbox's defaults (temperature 0.8, top_p 1),
+// which sometimes make up words that were not in the text. Both are within
+// what the worker accepts for V3 (speech_settings.py).
+const SPEECH_SETTINGS = Object.freeze({ temperature: 0.6, top_p: 0.9 });
 const SYNTH_TIMEOUT_MS = 50 * 1000;
 const MAX_CLONE_CHARS = 450;
 // The worker keys "who is using me" by a Discord-style numeric id.
@@ -273,10 +277,10 @@ class CloneEngine {
     if (!this.configured) throw cloneError('unconfigured', 'No voice cloning engine is set up.');
     const words = String(text || '').slice(0, MAX_CLONE_CHARS);
     if (!words) throw cloneError('failed', 'Nothing to say.');
-    let response = await this.post({ text: words, voiceId });
+    let response = await this.post({ text: words, voiceId, speechSettings: SPEECH_SETTINGS });
     if (response.status === 409) {
       const reference = (await fs.promises.readFile(referencePath)).toString('base64');
-      response = await this.post({ text: words, voiceId, reference });
+      response = await this.post({ text: words, voiceId, reference, speechSettings: SPEECH_SETTINGS });
     }
     if (response.status === 429 || response.status === 503) {
       this.statusAt = 0;

@@ -5,6 +5,41 @@
 // same way: links, code blocks and commands are not read out, chat shorthand
 // and typed faces are spoken as words, and long messages are cut into chunks.
 
+const EMOJI_WORDS = require('./tts-emoji');
+
+const LONGEST_EMOJI = Math.max(...[...EMOJI_WORDS.keys()].map((key) => key.length));
+
+/**
+ * Says emoji as words, by their shortcode (😭 is "sob"). Skin tones and
+ * variation selectors are ignored, and a run of the same emoji is said once.
+ */
+function verbalizeEmoji(text) {
+  const plain = text.replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, '');
+  let out = '';
+  let last = null;
+  for (let i = 0; i < plain.length;) {
+    let matched = null;
+    for (let length = Math.min(LONGEST_EMOJI, plain.length - i); length > 0; length -= 1) {
+      const said = EMOJI_WORDS.get(plain.slice(i, i + length));
+      if (said) {
+        matched = { said, key: plain.slice(i, i + length) };
+        break;
+      }
+    }
+    if (matched) {
+      if (matched.key !== last) out += ` ${matched.said} `;
+      last = matched.key;
+      i += matched.key.length;
+      continue;
+    }
+    const char = String.fromCodePoint(plain.codePointAt(i));
+    if (!/\s/.test(char)) last = null;
+    out += char;
+    i += char.length;
+  }
+  return out;
+}
+
 const CHAT_EXPANSIONS = new Map([
   ['afaik', 'as far as I know'], ['afk', 'away from keyboard'], ['asap', 'as soon as possible'], ['asf', 'as fuck'],
   ['bff', 'best friends forever'], ['brb', 'be right back'], ['btw', 'by the way'], ['bc', 'because'], ['cuz', 'because'],
@@ -97,6 +132,7 @@ function speechText(raw, { hasImage = false, maxChars = 1000 } = {}) {
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  text = verbalizeEmoji(text).replace(/\s+/g, ' ').trim();
   if (hasImage && !imageAnnounced) text = `${text}${text ? ' ' : ''}sent an image`;
   if (!text || /^[/!.$]/.test(text) || /^\?[a-z][\w-]*(?:\s|$)/i.test(text)) return '';
   if (text === '?') text = 'what?';
@@ -161,7 +197,75 @@ function speechDurationLimitSeconds(text) {
   return Math.max(8, 3 + words.length * 0.8, 3 + longest * 0.28);
 }
 
+/**
+ * How long a cloned voice may take to say `text`. Chatterbox sometimes keeps
+ * talking after the text ends and makes up words; a natural reading is about
+ * three words a second, so anything well past that is cut off.
+ */
+function clonedSpeechLimitSeconds(text) {
+  const value = String(text).trim();
+  const words = value.split(/\s+/).filter(Boolean).length;
+  return Math.max(2.5, 1.2 + words * 0.55, 1.2 + value.length * 0.075);
+}
+
+/**
+ * Makes cloned voices end where the text ends: without a full stop the
+ * model tends to run on.
+ */
+function endSentence(text) {
+  const value = String(text).trim();
+  return /[.!?…]["')\]]*$/.test(value) ? value : `${value}.`;
+}
+
+/**
+ * Cuts a 16-bit PCM WAV to at most `maxSeconds`, fading out the last 80 ms
+ * so the cut does not click. Returns the WAV as it is when it is shorter or
+ * not a format this understands.
+ */
+function trimWav(audio, maxSeconds) {
+  if (!Buffer.isBuffer(audio) || audio.toString('ascii', 0, 4) !== 'RIFF') return audio;
+  let format = null;
+  for (let offset = 12; offset + 8 <= audio.length;) {
+    const size = audio.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    const chunk = audio.toString('ascii', offset, offset + 4);
+    if (chunk === 'fmt ' && size >= 16 && start + 16 <= audio.length) {
+      format = {
+        pcm: audio.readUInt16LE(start) === 1,
+        channels: audio.readUInt16LE(start + 2),
+        rate: audio.readUInt32LE(start + 4),
+        bits: audio.readUInt16LE(start + 14),
+      };
+    }
+    if (chunk === 'data') {
+      if (!format || !format.pcm || format.bits !== 16 || !format.rate || !format.channels) return audio;
+      const frame = format.channels * 2;
+      const dataBytes = size === 0 || start + size > audio.length ? audio.length - start : size;
+      const keep = Math.floor((maxSeconds * format.rate)) * frame;
+      if (dataBytes <= keep) return audio;
+      const out = Buffer.from(audio.subarray(0, start + keep));
+      out.writeUInt32LE(keep, offset + 4);
+      out.writeUInt32LE(out.length - 8, 4);
+      const fadeFrames = Math.min(Math.floor(format.rate * 0.08), keep / frame);
+      for (let i = 0; i < fadeFrames; i += 1) {
+        const gain = i / fadeFrames;
+        const at = start + keep - (i + 1) * frame;
+        for (let c = 0; c < format.channels; c += 1) {
+          const pos = at + c * 2;
+          out.writeInt16LE(Math.round(out.readInt16LE(pos) * gain), pos);
+        }
+      }
+      return out;
+    }
+    offset = start + size + (size & 1);
+  }
+  return audio;
+}
+
 module.exports = {
+  clonedSpeechLimitSeconds,
+  endSentence,
+  trimWav,
   speechText,
   splitSpeech,
   speakerPrefix,
@@ -169,4 +273,5 @@ module.exports = {
   abbreviateLargeNumbers,
   wavDurationSeconds,
   speechDurationLimitSeconds,
+  verbalizeEmoji,
 };

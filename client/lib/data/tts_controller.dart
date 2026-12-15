@@ -35,6 +35,10 @@ class TtsController extends ChangeNotifier {
   /// lower itself meanwhile.
   final void Function(bool playing)? onPlayingChanged;
 
+  /// How loud a person is for this device (the volume set by right-clicking
+  /// them in a call, up to 1.5), which also scales their TTS.
+  final double Function(String userId)? personVolume;
+
   /// Replaces the audio player in tests.
   @visibleForTesting
   TtsClipPlayer? debugPlayer;
@@ -43,13 +47,15 @@ class TtsController extends ChangeNotifier {
     required ApiClient api,
     required this.currentVoiceChannelId,
     this.onPlayingChanged,
+    this.personVolume,
   }) : _api = api;
 
   String? _serverId;
   String? _baseUrl;
   String? _token;
   ServerTts _info = ServerTts.unavailable;
-  double _volume = 0.85;
+  double _volume = 1.0;
+  String _currentSpeaker = '';
   bool _deafened = false;
   bool _prefsLoaded = false;
   String? _notice;
@@ -93,7 +99,7 @@ class TtsController extends ChangeNotifier {
   Future<void> loadPreferences() async {
     if (_prefsLoaded) return;
     final prefs = await SharedPreferences.getInstance();
-    _volume = (prefs.getDouble(_volumeKey) ?? 0.85).clamp(0.0, 1.0);
+    _volume = (prefs.getDouble(_volumeKey) ?? 1.0).clamp(0.0, 1.0);
     _deafened = prefs.getBool(_deafenedKey) ?? false;
     _prefsLoaded = true;
   }
@@ -101,7 +107,7 @@ class TtsController extends ChangeNotifier {
   Future<void> setVolume(double value) async {
     _volume = value.clamp(0.0, 1.0);
     notifyListeners();
-    await _player?.setVolume(_playerVolume);
+    await _player?.setVolume(volumeForSpeaker(_currentSpeaker));
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_volumeKey, _volume);
   }
@@ -117,6 +123,13 @@ class TtsController extends ChangeNotifier {
 
   // A squared curve feels more even than a linear one.
   double get _playerVolume => _volume * _volume;
+
+  /// The player volume for a clip [userId] spoke: this device's TTS volume
+  /// times that person's own volume, at most the player's full volume.
+  double volumeForSpeaker(String userId) {
+    final person = userId.isEmpty ? 1.0 : (personVolume?.call(userId) ?? 1.0);
+    return (_playerVolume * person.clamp(0.0, 1.5)).clamp(0.0, 1.0).toDouble();
+  }
 
   // ---- Server binding ----
 
@@ -530,7 +543,9 @@ class TtsController extends ChangeNotifier {
 
   Future<void> _play(File file, TtsClip clip) async {
     final custom = debugPlayer;
-    if (custom != null) return custom(file, clip, _playerVolume);
+    _currentSpeaker = clip.userId;
+    final volume = volumeForSpeaker(clip.userId);
+    if (custom != null) return custom(file, clip, volume);
     final player = _player ??= _createPlayer('yappa-tts');
     final done = Completer<void>();
     _playback = done;
@@ -540,7 +555,7 @@ class TtsController extends ChangeNotifier {
     try {
       const step = Duration(seconds: 10);
       await player.stop().timeout(step);
-      await player.setVolume(_playerVolume).timeout(step);
+      await player.setVolume(volume).timeout(step);
       await player
           .play(DeviceFileSource(file.path, mimeType: clip.mime))
           .timeout(step);
