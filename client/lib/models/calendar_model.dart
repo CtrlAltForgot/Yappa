@@ -1,7 +1,17 @@
 /// What this account may know about and do with a server's calendar.
 class ServerCalendar {
   final bool enabled;
+
+  /// The zone every date and time on this calendar is read in.
   final String timezone;
+
+  /// `host` when the calendar follows the time zone of the machine that
+  /// hosts the server, `custom` when the owner picked one. Only managers
+  /// learn it, and servers from before 2026-12-15 do not send it.
+  final String? timezoneMode;
+
+  /// The server host's time zone, for managers.
+  final String? hostTimezone;
   final List<String> viewRoles;
   final List<String> editRoles;
   final List<String> availableRoles;
@@ -15,6 +25,8 @@ class ServerCalendar {
   const ServerCalendar({
     required this.enabled,
     required this.timezone,
+    this.timezoneMode,
+    this.hostTimezone,
     this.today,
     required this.viewRoles,
     required this.editRoles,
@@ -37,14 +49,20 @@ class ServerCalendar {
     canEdit: false,
   );
 
+  bool get followsHostTimezone => timezoneMode == 'host';
+
   factory ServerCalendar.fromJson(Map<String, dynamic> json) {
     List<String> roles(Object? value) => value is List
         ? value.map((role) => role.toString()).toList(growable: false)
         : const <String>[];
     final timezone = (json['timezone'] ?? '').toString();
+    final mode = json['timezoneMode'];
+    final host = (json['hostTimezone'] ?? '').toString();
     return ServerCalendar(
       enabled: json['enabled'] == true,
       timezone: timezone.isEmpty ? 'UTC' : timezone,
+      timezoneMode: mode == 'host' || mode == 'custom' ? mode as String : null,
+      hostTimezone: host.isEmpty ? null : host,
       viewRoles: roles(json['viewRoles']),
       editRoles: roles(json['editRoles']),
       availableRoles: roles(json['availableRoles']),
@@ -100,8 +118,7 @@ class CalendarDay implements Comparable<CalendarDay> {
 
   int get daysInMonth => DateTime.utc(year, month + 1, 0).day;
 
-  int daysUntil(CalendarDay other) =>
-      other._utc.difference(_utc).inDays;
+  int daysUntil(CalendarDay other) => other._utc.difference(_utc).inDays;
 
   String toIso() =>
       '${year.toString().padLeft(4, '0')}-'
@@ -310,7 +327,9 @@ class CalendarEvent {
       title: (json['title'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       location: (json['location'] ?? '').toString(),
-      color: CalendarEventColor.argbOf(color) == null ? '' : color.toLowerCase(),
+      color: CalendarEventColor.argbOf(color) == null
+          ? ''
+          : color.toLowerCase(),
       attachments: attachments is List
           ? attachments
                 .whereType<Map>()

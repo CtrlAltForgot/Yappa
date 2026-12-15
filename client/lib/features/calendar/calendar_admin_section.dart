@@ -78,7 +78,9 @@ class _CalendarAdminSectionState extends State<CalendarAdminSection> {
       builder: (_) =>
           _TimezonePickerDialog(zones: zones, current: calendar.timezone),
     );
-    if (picked != null && picked != calendar.timezone) {
+    // Picking a zone, even the host's own, stops following the host.
+    if (picked != null &&
+        (calendar.followsHostTimezone || picked != calendar.timezone)) {
       await _apply({'timezone': picked});
     }
   }
@@ -182,25 +184,75 @@ class _CalendarAdminSectionState extends State<CalendarAdminSection> {
           const SizedBox(height: 16),
           _card(
             title: 'Time zone',
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: Text(
-                    calendar.timezone.replaceAll('_', ' '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+                if (calendar.timezoneMode != null) ...[
+                  Row(
+                    children: [
+                      Switch(
+                        key: const ValueKey('calendar-follow-host-timezone'),
+                        value: calendar.followsHostTimezone,
+                        onChanged: _saving
+                            ? null
+                            : (value) => unawaited(
+                                _apply({
+                                  'timezoneMode': value ? 'host' : 'custom',
+                                }),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Use the server\'s local time',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              calendar.hostTimezone == null
+                                  ? 'Follows the clock of the computer hosting this server.'
+                                  : 'The server is in ${calendar.hostTimezone!.replaceAll('_', ' ')}.',
+                              style: TextStyle(
+                                color: NewChatColors.textMuted,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 12),
-                OutlinedButton(
-                  onPressed: _saving
-                      ? null
-                      : () => unawaited(_chooseTimezone(calendar)),
-                  child: const Text('Change'),
+                  const SizedBox(height: 12),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        calendar.timezone.replaceAll('_', ' '),
+                        key: const ValueKey('calendar-timezone-label'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton(
+                      onPressed: _saving
+                          ? null
+                          : () => unawaited(_chooseTimezone(calendar)),
+                      child: Text(
+                        calendar.followsHostTimezone
+                            ? 'Pick another'
+                            : 'Change',
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

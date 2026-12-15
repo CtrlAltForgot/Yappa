@@ -239,6 +239,15 @@ history transfer to other devices. It is added by a column check outside the
 version gate. Every existing channel reads `0`, so nothing changes until the
 owner switches it on for a channel. Not deployed to Unraid as of 2026-12-09.
 
+Schema 21 adds `calendar_settings.timezone_mode` (`TEXT NOT NULL DEFAULT
+'host'`): whether the server calendar follows the host machine's time zone
+(`host`) or the zone stored in `timezone` (`custom`). It is added by a column
+check outside the version gate. A row still holding the old default `UTC` is
+set to `host`; any other stored zone was picked by the owner and is set to
+`custom`, so its calendar does not change. Timed events are stored as UTC
+instants, so following the host only changes how their wall-clock times are
+shown. Not deployed to Unraid as of 2026-12-15.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

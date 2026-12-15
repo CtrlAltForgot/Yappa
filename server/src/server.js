@@ -8229,6 +8229,8 @@ registerCalendarRoutes({
   requireDurableStorage,
   apiError,
   notifyCalendarChanged,
+  // Written by the host-side scripts; see calendar.js.
+  hostTimeZoneFile: path.join(path.dirname(path.resolve(DB_PATH)), 'host-timezone'),
   attachments: {
     root: calendarAttachmentsRoot,
     dataRoot: DATA_ROOT,
