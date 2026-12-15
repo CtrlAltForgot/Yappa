@@ -282,6 +282,7 @@ install_local_bundle() {
     install-yappa.sh \
     firewall-yappa.sh \
     start-yappa.sh \
+    livekit-config.sh \
     setup-domain.sh \
     backup-yappa.sh \
     restore-yappa-backup.sh \

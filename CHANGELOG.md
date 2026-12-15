@@ -19,6 +19,11 @@ a complete semantic-versioning policy.
   the owner's server on 2026-12-15. `start-yappa.sh` now keeps LiveKit on
   the interface holding the LAN address (`LIVEKIT_RTC_INTERFACE` to
   override) and refuses a media port equal to `LIVEKIT_TURN_UDP_PORT`.
+- Server Updates now also rebuild `livekit.yaml` from `.env` (new
+  `server/livekit-config.sh`, shared with `start-yappa.sh`), restart LiveKit
+  if it changed, and put the previous file back if LiveKit does not stay up.
+  LiveKit configuration fixes reach existing servers this way, starting with
+  the second update after this helper is installed.
 - Calls have a connection readout (gauge button in the call controls):
   per direction it shows the ICE route (direct UDP, TCP fallback or TURN
   relay), ping, packet loss, concealed ("patched") audio, jitter, jitter

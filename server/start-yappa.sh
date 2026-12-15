@@ -234,66 +234,18 @@ if [[ "$YAPPA_SITE_ADDRESS" != http://* && "$LIVEKIT_SITE_ADDRESS" != http://* ]
   fi
 fi
 
-# One UDP port for all calls (LIVEKIT_UDP_PORT) suits routers that cannot
-# forward a port range; otherwise LiveKit uses the range. LiveKit ignores the
-# single port while a range is also set, so only one is written.
+# LiveKit's configuration comes only from .env (livekit-config.sh, which the
+# backend updater also runs so fixes there reach existing servers).
 if [[ -n "${LIVEKIT_UDP_PORT:-}" ]]; then
-  if ! [[ "$LIVEKIT_UDP_PORT" =~ ^[0-9]+$ ]] || ((10#$LIVEKIT_UDP_PORT < 1 || 10#$LIVEKIT_UDP_PORT > 65535)); then
-    echo "LIVEKIT_UDP_PORT must be a single port number."
-    exit 1
-  fi
-  # LiveKit's relay and the media port cannot share a UDP port: whichever
-  # binds second fails and LiveKit restarts forever, so every call join
-  # fails (seen on Unraid 2026-12-15 as a bare ConnectException).
-  if [[ "${LIVEKIT_TURN_UDP_PORT:-443}" =~ ^[0-9]+$ ]] && ((10#$LIVEKIT_UDP_PORT == 10#${LIVEKIT_TURN_UDP_PORT:-443})); then
-    echo "LIVEKIT_UDP_PORT and LIVEKIT_TURN_UDP_PORT are both ${LIVEKIT_UDP_PORT}; they must differ."
-    echo "Set LIVEKIT_TURN_UDP_PORT=3478 (and forward UDP 3478) or remove it to use 443."
-    exit 1
-  fi
-  LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: ${LIVEKIT_UDP_PORT}"
   LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT}"
-  # LiveKit opens the single port once for every address on every
-  # interface, without skipping repeats. Unraid's shim-br0 (host access to
-  # custom networks) carries the same address as br0, so the second bind
-  # fails with "address already in use" and LiveKit restarts forever
-  # (2026-12-15). Keep LiveKit on the one interface holding the LAN address;
-  # LIVEKIT_RTC_INTERFACE in .env overrides the choice.
-  if [[ -z "${LIVEKIT_RTC_INTERFACE:-}" ]] && command -v ip >/dev/null 2>&1; then
-    LIVEKIT_RTC_INTERFACE="$(ip -o -4 addr show 2>/dev/null |
-      awk -v want="$LAN_ADDRESS" '{ split($4, a, "/"); if (a[1] == want) { sub(/@.*/, "", $2); print $2; exit } }')"
-  fi
-  if [[ -n "${LIVEKIT_RTC_INTERFACE:-}" ]]; then
-    if ! [[ "$LIVEKIT_RTC_INTERFACE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-      echo "LIVEKIT_RTC_INTERFACE must be a network interface name."
-      exit 1
-    fi
-    LIVEKIT_MEDIA_UDP_CONFIG+=$'\n  interfaces:\n    includes:\n      - '"${LIVEKIT_RTC_INTERFACE}"
-  fi
 else
-  LIVEKIT_MEDIA_UDP_CONFIG="  port_range_start: ${LIVEKIT_UDP_PORT_RANGE_START:-50000}
-  port_range_end: ${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
   LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT_RANGE_START:-50000}-${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
 fi
-
-cat > livekit.yaml <<EOF2
-port: ${LIVEKIT_SIGNAL_PORT:-7880}
-bind_addresses:
-  - 0.0.0.0
-log_level: info
-
-rtc:
-  node_ip: ${LIVEKIT_PUBLIC_HOST:-127.0.0.1}
-  tcp_port: ${LIVEKIT_TCP_PORT:-7881}
-${LIVEKIT_MEDIA_UDP_CONFIG}
-  use_external_ip: ${LIVEKIT_USE_EXTERNAL_IP:-false}
-
-turn:
-  enabled: true
-  udp_port: ${LIVEKIT_TURN_UDP_PORT:-443}
-
-keys:
-  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
-EOF2
+if ! bash "$ROOT_DIR/livekit-config.sh" .env "$LAN_ADDRESS" > livekit.yaml.new; then
+  rm -f livekit.yaml.new
+  exit 1
+fi
+mv -f livekit.yaml.new livekit.yaml
 chmod 640 livekit.yaml
 
 echo "Wrote livekit.yaml from .env."

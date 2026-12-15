@@ -330,16 +330,65 @@ assert.match(
   startup,
   /Router port forwarding \(external -> internal\):/,
 );
-assert.match(startup, /turn:\s*\n\s+enabled: true\s*\n\s+udp_port:/);
-// A single media UDP port replaces the range; LiveKit ignores it otherwise.
-assert.match(startup, /LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: \$\{LIVEKIT_UDP_PORT\}"/);
-assert.match(startup, /\$\{LIVEKIT_MEDIA_UDP_CONFIG\}\n  use_external_ip/);
-// The relay and the single media port may not share a UDP port: LiveKit
-// would restart forever on "address already in use".
-assert.match(startup, /LIVEKIT_UDP_PORT and LIVEKIT_TURN_UDP_PORT are both/);
-// The single port is opened once per interface address; Unraid's shim-br0
-// repeats br0's address, so LiveKit is kept to the LAN interface.
-assert.match(startup, /interfaces:\\n    includes:\\n      - '"\$\{LIVEKIT_RTC_INTERFACE\}"/);
+// livekit.yaml comes only from .env through livekit-config.sh, which the
+// backend updater also runs, so a fix there reaches existing servers.
+assert.match(startup, /bash "\$ROOT_DIR\/livekit-config\.sh" \.env "\$LAN_ADDRESS" > livekit\.yaml\.new/);
+{
+  const { spawnSync } = require('child_process');
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yappa-livekit-config-'));
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  // Unraid: shim-br0 repeats br0's address.
+  fs.writeFileSync(
+    path.join(bin, 'ip'),
+    '#!/bin/sh\nprintf "%s\\n" "2: br0    inet 192.168.1.254/24 brd 192.168.1.255 scope global br0" "9: shim-br0    inet 192.168.1.254/24 scope global shim-br0"\n',
+    { mode: 0o755 },
+  );
+  const base = [
+    'LIVEKIT_PUBLIC_HOST=203.0.113.9',
+    'LIVEKIT_API_KEY=lk_test',
+    'LIVEKIT_API_SECRET=secret123',
+  ];
+  const render = (lines) => {
+    const envFile = path.join(dir, '.env');
+    fs.writeFileSync(envFile, `${lines.join('\n')}\n`);
+    return spawnSync(
+      'bash',
+      [path.join(serverRoot, 'livekit-config.sh'), envFile, '192.168.1.254'],
+      { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' },
+    );
+  };
+  let result = render(base);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /turn:\s*\n\s+enabled: true\s*\n\s+udp_port: 443/);
+  assert.match(result.stdout, /port_range_start: 50000\n  port_range_end: 50100\n  use_external_ip: false/);
+  assert.match(result.stdout, /keys:\n  lk_test: secret123\n$/);
+  // One media port replaces the range, and LiveKit is kept on the interface
+  // holding the LAN address so it never binds the port twice.
+  result = render([...base, 'LIVEKIT_UDP_PORT=7885']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    result.stdout,
+    /  udp_port: 7885\n  interfaces:\n    includes:\n      - br0\n  use_external_ip/,
+  );
+  assert.doesNotMatch(result.stdout, /port_range|shim-br0/);
+  result = render([...base, 'LIVEKIT_UDP_PORT=7885', 'LIVEKIT_RTC_INTERFACE=eth1']);
+  assert.match(result.stdout, /      - eth1\n/);
+  // The relay and the media port may not share a UDP port.
+  result = render([...base, 'LIVEKIT_UDP_PORT=7885', 'LIVEKIT_TURN_UDP_PORT=7885']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /LIVEKIT_UDP_PORT and LIVEKIT_TURN_UDP_PORT are both 7885/);
+  // .env is data, never code, and nothing unchecked reaches the YAML.
+  result = render([...base, 'LIVEKIT_UDP_PORT=$(touch pwned)']);
+  assert.notEqual(result.status, 0);
+  result = render([...base, 'LIVEKIT_RTC_INTERFACE=br0\n  evil: 1', 'LIVEKIT_UDP_PORT=7885']);
+  assert.doesNotMatch(result.stdout || '', /evil/);
+  result = render(['LIVEKIT_PUBLIC_HOST=example.com', 'LIVEKIT_API_KEY=a', 'LIVEKIT_API_SECRET=b']);
+  assert.notEqual(result.status, 0);
+  assert.ok(!fs.existsSync(path.join(process.cwd(), 'pwned')));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
 assert.match(
   startup,
   /UDP \$\{LIVEKIT_TURN_UDP_PORT:-443\} -> \$\{LIVEKIT_TURN_UDP_PORT:-443\} \(voice fallback\)/,

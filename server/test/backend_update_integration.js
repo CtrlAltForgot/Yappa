@@ -207,7 +207,7 @@ function makeSourceTarball(file, commit, marker, schema = 13) {
     path.join(server, 'install-manifest.json'),
     `{\n  "release": {\n    "databaseSchemaVersion": ${schema},\n    "x": 1\n  }\n}\n`,
   );
-  for (const name of ['backend-updater.sh', 'update-in-place.sh']) {
+  for (const name of ['backend-updater.sh', 'update-in-place.sh', 'livekit-config.sh']) {
     fs.copyFileSync(path.join(serverRoot, name), path.join(server, name));
   }
   fs.appendFileSync(path.join(server, 'backend-updater.sh'), `# ${marker}\n`);
@@ -469,6 +469,98 @@ function checkHostHelper() {
   assert.equal(status.installedTag, null);
 }
 
+// The update rebuilds livekit.yaml from .env with the release's generator,
+// so a LiveKit configuration fix reaches servers that only press the update
+// button. A LiveKit that does not stay up gets its previous file back.
+function checkLiveKitRefresh() {
+  const env = setUpHost();
+  const COMMIT_E = 'e'.repeat(40);
+  makeSourceTarball(path.join(env.fixtures, `source-${COMMIT_E}.tar.gz`), COMMIT_E, 'release-e');
+  fs.writeFileSync(
+    path.join(env.deploy, '.env'),
+    [
+      'LIVEKIT_PUBLIC_HOST=203.0.113.9',
+      'LIVEKIT_API_KEY=lk_test',
+      'LIVEKIT_API_SECRET=secret123',
+      'LIVEKIT_UDP_PORT=7885',
+      'LIVEKIT_RTC_INTERFACE=br0',
+      '',
+    ].join('\n'),
+  );
+  const oldConfig = 'rtc:\n  udp_port: 7885\n';
+  fs.writeFileSync(path.join(env.deploy, 'livekit.yaml'), oldConfig, { mode: 0o640 });
+  // Stand-in Docker: LiveKit's restart count comes from a fixture; "crash"
+  // makes it climb on every look, like a LiveKit that cannot start.
+  writeExecutable(
+    path.join(env.bin, 'docker'),
+    `#!/usr/bin/env bash
+echo "$*" >> "${env.fixtures}/docker.log"
+case "$1" in
+  compose) exit 0 ;;
+  inspect)
+    if [[ "$*" == *yappa-livekit* ]]; then
+      if grep -q crash "${env.fixtures}/livekit"; then
+        n=$(( $(cat "${env.fixtures}/restarts" 2>/dev/null || echo 0) + 1 ))
+        echo "$n" > "${env.fixtures}/restarts"
+        echo "true $n"
+      else
+        echo "true 0"
+      fi
+    else
+      echo healthy
+    fi ;;
+  *) exit 0 ;;
+esac
+`,
+  );
+  const update = () =>
+    spawnSync('bash', [path.join(env.helperDir, 'update-in-place.sh'), COMMIT_E], {
+      env: {
+        ...process.env,
+        PATH: `${env.bin}:${process.env.PATH}`,
+        YAPPA_DEPLOY_DIR: env.deploy,
+        YAPPA_UPDATE_SOURCE_URL: `file://${path.join(env.fixtures, `source-${COMMIT_E}.tar.gz`)}`,
+        YAPPA_UPDATE_HEALTH_ATTEMPTS: '2',
+        YAPPA_UPDATE_HEALTH_DELAY: '0',
+        YAPPA_UPDATE_LIVEKIT_SETTLE_SECONDS: '1',
+      },
+      encoding: 'utf8',
+    });
+
+  // A LiveKit that keeps restarting gets the previous file back, and the
+  // backend update still goes through.
+  fs.writeFileSync(path.join(env.fixtures, 'livekit'), 'crash\n');
+  let result = update();
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /previous one was put back/);
+  assert.equal(deployed(env, 'livekit.yaml'), oldConfig);
+  assert.equal(deployed(env, 'src/server.js'), '// release-e\n');
+
+  // A LiveKit that stays up keeps the rebuilt file, with its owner and mode.
+  fs.writeFileSync(path.join(env.fixtures, 'livekit'), 'steady\n');
+  result = update();
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /LiveKit restarted with the new configuration/);
+  const config = deployed(env, 'livekit.yaml');
+  assert.match(config, /  udp_port: 7885\n  interfaces:\n    includes:\n      - br0\n/);
+  assert.match(config, /keys:\n  lk_test: secret123\n$/);
+  assert.equal(fs.statSync(path.join(env.deploy, 'livekit.yaml')).mode & 0o777, 0o640);
+  assert.equal(deployed(env, 'livekit.yaml.previous'), oldConfig);
+  assert.match(
+    fs.readFileSync(path.join(env.fixtures, 'docker.log'), 'utf8'),
+    /^restart yappa-livekit$/m,
+  );
+
+  // Nothing to change: LiveKit is left alone.
+  fs.writeFileSync(path.join(env.fixtures, 'docker.log'), '');
+  result = update();
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(env.fixtures, 'docker.log'), 'utf8'),
+    /yappa-livekit/,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // HTTP routes.
 
@@ -644,6 +736,7 @@ async function run() {
   checkReleaseParsing();
   await checkUpdaterModule();
   checkHostHelper();
+  checkLiveKitRefresh();
   await checkRoutes();
   console.log('Backend update checks passed (module, host helper, routes).');
 }
