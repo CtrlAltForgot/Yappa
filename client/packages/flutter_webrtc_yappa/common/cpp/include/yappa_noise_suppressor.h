@@ -15,17 +15,20 @@ namespace flutter_webrtc_plugin {
 // Yappa's machine-learning microphone noise suppressor.
 //
 // Installed once as WebRTC's capture post-processor, so it sees the microphone
-// after echo cancellation and gain control, as 10 ms float frames. The model
-// (DeepFilterNet3) lives in the separate yappa_denoise library, which is
-// loaded on first use; when that library is missing or a frame is not 48 kHz
-// the audio passes through untouched.
+// after echo cancellation and gain control, as 10 ms float frames. The models
+// live in the separate yappa_denoise library, which is loaded on first use;
+// when that library is missing or a frame is not 48 kHz the audio passes
+// through untouched. It runs DPDFNet, the clearest, and falls back to
+// DeepFilterNet3, which needs about a third of the CPU time, on a machine
+// that cannot keep up with DPDFNet.
 //
 // The model runs on its own thread, not on WebRTC's audio thread. The audio
 // thread hands each frame over and takes back the frame cleaned
 // kCushionFrames earlier, so a slow frame (a busy or power-saving CPU) is
 // absorbed instead of stalling the whole microphone. A frame that is still not
-// ready in time is sent as silence and counted as late. If the model cannot
-// keep up at all, the audio passes through uncleaned and the status says so.
+// ready in time is sent as silence and counted as late. If DPDFNet cannot keep
+// up, the light model takes over; if that cannot keep up either, the audio
+// passes through uncleaned and the status says so.
 //
 // The instance is never destroyed: WebRTC keeps a raw pointer to it.
 class YappaNoiseSuppressor
@@ -48,7 +51,13 @@ class YappaNoiseSuppressor
     // microseconds. 0 when no frame ran.
     int64_t model_average_us = 0;
     int64_t model_max_us = 0;
+    // The model in use: kModelBest or kModelLight.
+    int model = 0;
   };
+
+  // yappa_denoise's model numbers.
+  static constexpr int kModelBest = 0;
+  static constexpr int kModelLight = 1;
 
   // Frames of headroom between the audio thread and the model thread.
   static constexpr int kCushionFrames = 3;
@@ -56,9 +65,9 @@ class YappaNoiseSuppressor
   static YappaNoiseSuppressor* Instance();
 
   // Turns the suppressor on or off and caps how far noise is turned down
-  // (100 dB and above: no cap). Loads the library and the model on the
-  // calling thread the first time it is enabled. Must not be called on the
-  // audio thread.
+  // (100 dB and above: no cap). Loads the library and the models on the
+  // calling thread the first time it is enabled. Turning it on starts again
+  // with the best model. Must not be called on the audio thread.
   Status Configure(bool enabled, float attenuation_limit_db);
 
   // Reading resets the model timing window.
@@ -92,6 +101,11 @@ class YappaNoiseSuppressor
   bool EnsureLoaded();
   void Denoise(int num_frames, float* buffer);
   void ModelThread();
+  // The current model cannot keep up: hand over to the light one, or give up.
+  // Audio thread.
+  void GiveWay();
+  // Applies wanted_model_ if it changed. Model thread, between frames.
+  void SwitchModel(void* denoiser);
   void RunModel(void* denoiser, int frame_size, int64_t index);
   void ApplyGain(int num_frames, float* buffer);
   void ApplyGate(int num_frames, float* buffer);
@@ -102,6 +116,7 @@ class YappaNoiseSuppressor
     uint32_t (*delay_samples)(const void*) = nullptr;
     void (*set_attenuation_limit_db)(void*, float) = nullptr;
     int32_t (*process)(void*, float*, uint32_t, float) = nullptr;
+    int32_t (*set_model)(void*, uint32_t) = nullptr;
   };
 
   // Guards loading; never taken on the audio thread.
@@ -124,6 +139,10 @@ class YappaNoiseSuppressor
   std::atomic<int64_t> failed_frames_{0};
   std::atomic<int64_t> late_frames_{0};
   std::atomic<bool> overloaded_{false};
+  // The model wanted, and the one the model thread has switched to. While
+  // they differ the audio passes through uncleaned.
+  std::atomic<int> wanted_model_{kModelBest};
+  std::atomic<int> model_{kModelBest};
   std::atomic<bool> broken_{false};
   std::atomic<int64_t> model_total_us_{0};
   std::atomic<int64_t> model_runs_{0};

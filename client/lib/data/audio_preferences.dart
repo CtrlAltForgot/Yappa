@@ -11,8 +11,9 @@ enum YappaNoiseSuppressionMode {
   /// and adds no delay. The gentlest on singing and instruments.
   standard,
 
-  /// The built-in filter plus Yappa's DeepFilterNet model, which also removes
-  /// keyboards, traffic, and other changing noise. Adds 30 ms.
+  /// The built-in filter plus Yappa's speech model (DPDFNet, or DeepFilterNet3
+  /// on a computer too slow for it), which also removes keyboards, traffic,
+  /// and other changing noise. Adds 80 ms (60 ms with DeepFilterNet3).
   high,
 }
 
@@ -48,7 +49,23 @@ class YappaAudioPreferences {
   static const double inputGainMax = 1.5;
   static double inputGain = 1.0;
   static bool automaticSensitivity = true;
+
+  /// The voice gate's opening level when set by hand, on the meter's 0 to 1
+  /// scale. Shown in dB (see [sensitivityDb]); 0.12 is -53 dB.
   static double manualSensitivity = 0.12;
+
+  /// The quietest sound the level meter shows, in dB below full scale. The
+  /// meter and the sensitivity run evenly from here (0) to 0 dB (1).
+  static const double meterFloorDb = -60;
+
+  /// A meter level or sensitivity in dB below full scale, as Discord shows
+  /// it: -60 is the quietest the meter shows, 0 the loudest.
+  static double sensitivityDb(double level) =>
+      meterFloorDb * (1 - level.clamp(0.0, 1.0));
+
+  /// [sensitivityDb] as text, such as "-53 dB".
+  static String describeSensitivity(double level) =>
+      '${sensitivityDb(level).round()} dB';
   static bool echoCancellation = true;
   static YappaNoiseSuppressionMode noiseSuppressionMode =
       YappaNoiseSuppressionMode.high;

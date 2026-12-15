@@ -15,6 +15,7 @@ class YappaNoiseSuppressionStatus {
     this.overloaded = false,
     this.modelAverageUs = 0,
     this.modelMaxUs = 0,
+    this.model = YappaNoiseSuppressionModel.best,
   });
 
   /// The plugin has no suppressor (other platforms, or an older build).
@@ -42,6 +43,9 @@ class YappaNoiseSuppressionStatus {
       overloaded: map['overloaded'] == true,
       modelAverageUs: number('modelAverageUs'),
       modelMaxUs: number('modelMaxUs'),
+      model: number('model') == 1
+          ? YappaNoiseSuppressionModel.light
+          : YappaNoiseSuppressionModel.best,
     );
   }
 
@@ -78,9 +82,23 @@ class YappaNoiseSuppressionStatus {
   /// on average and at most, in microseconds.
   final int modelAverageUs;
   final int modelMaxUs;
+
+  /// The model in use. [YappaNoiseSuppressionModel.light] means this machine
+  /// could not keep up with the best one.
+  final YappaNoiseSuppressionModel model;
 }
 
-/// Yappa's ML microphone noise suppressor (DeepFilterNet3), which runs inside
+/// The two speech models of High noise suppression.
+enum YappaNoiseSuppressionModel {
+  /// DPDFNet: the clearest result. 50 ms, plus 30 ms of headroom.
+  best,
+
+  /// DeepFilterNet3: about a third of the CPU time. 30 ms, plus 30 ms.
+  light,
+}
+
+/// Yappa's ML microphone noise suppressor (DPDFNet, or DeepFilterNet3 on a
+/// slower machine), which runs inside
 /// WebRTC's capture pipeline on Linux and Windows.
 class YappaNoiseSuppression {
   static const MethodChannel _channel = MethodChannel('FlutterWebRTC.Method');

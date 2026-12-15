@@ -16,6 +16,7 @@
 *.so binary
 *.dll binary
 *.dylib binary
+*.onnx binary
 
 server/node_modules/** linguist-vendored
 client/packages/flutter_webrtc_yappa/third_party/** linguist-vendored

@@ -1,5 +1,6 @@
 #include "yappa_noise_suppressor.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -19,7 +20,7 @@ namespace {
 // WebRTC's float capture buffers hold samples in the 16-bit integer range.
 constexpr float kFullScale = 32768.0f;
 constexpr int kModelSampleRateHz = 48000;
-constexpr uint32_t kAbiVersion = 1;
+constexpr uint32_t kAbiVersion = 2;
 // Process() is always handed 10 ms of audio, whatever the sample rate.
 constexpr float kFramesPerSecond = 100.0f;
 constexpr float kGateFadeSeconds = 0.005f;
@@ -27,9 +28,10 @@ constexpr float kMaxInputGain = 4.0f;
 // The limiter leaves everything below about -2.5 dBFS alone.
 constexpr float kLimiterKnee = 0.75f * kFullScale;
 constexpr float kLimiterRoom = kFullScale - 1.0f - kLimiterKnee;
-// The model is set aside when more than this many of the last
-// kOverloadWindowFrames frames were late: it cannot keep up on this machine,
-// and an uncleaned microphone beats a stuttering one.
+// A model is set aside when more than this many of the last
+// kOverloadWindowFrames frames were late: it cannot keep up on this machine.
+// The best model gives way to the light one; when the light one cannot keep
+// up either, an uncleaned microphone beats a stuttering one.
 constexpr int kOverloadWindowFrames = 200;
 constexpr int kOverloadLateFrames = 20;
 
@@ -109,7 +111,8 @@ bool YappaNoiseSuppressor::EnsureLoaded() {
       !Bind(library, "yappa_denoise_delay_samples", &api.delay_samples) ||
       !Bind(library, "yappa_denoise_set_attenuation_limit_db",
             &api.set_attenuation_limit_db) ||
-      !Bind(library, "yappa_denoise_process", &api.process)) {
+      !Bind(library, "yappa_denoise_process", &api.process) ||
+      !Bind(library, "yappa_denoise_set_model", &api.set_model)) {
     return false;
   }
   void* denoiser = api.create();
@@ -139,8 +142,10 @@ YappaNoiseSuppressor::Status YappaNoiseSuppressor::Configure(
   }
   attenuation_limit_db_.store(attenuation_limit_db);
   if (enabled) {
-    // A new chance after the model was set aside for falling behind.
+    // A new chance after a model was set aside for falling behind. Takes
+    // effect at the start of the next run.
     overloaded_.store(false);
+    wanted_model_.store(kModelBest);
   }
   enabled_.store(enabled && EnsureLoaded());
   return GetStatus();
@@ -162,6 +167,7 @@ YappaNoiseSuppressor::Status YappaNoiseSuppressor::GetStatus() {
   const int64_t total_us = model_total_us_.exchange(0);
   status.model_average_us = runs > 0 ? total_us / runs : 0;
   status.model_max_us = model_max_us_.exchange(0);
+  status.model = model_.load();
   return status;
 }
 
@@ -271,6 +277,14 @@ void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
     running_ = false;
     return;
   }
+  if (wanted_model_.load(std::memory_order_relaxed) !=
+      model_.load(std::memory_order_acquire)) {
+    // The model thread is switching models (after finishing the frame it is
+    // on, which may be slow): pass the few frames until then through
+    // uncleaned and start a new run once it is done.
+    running_ = false;
+    return;
+  }
 
   const int64_t frame = next_frame_++;
   if (!running_) {
@@ -280,11 +294,13 @@ void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
     recent_frames_ = 0;
     recent_late_ = 0;
   }
-  if (frame - cleaned_.load(std::memory_order_acquire) >=
-      kSlots - kCushionFrames - 1) {
+  // Frames from before this run that the model thread skipped never count.
+  // (std::max) in parentheses: windows.h defines a max macro.
+  const int64_t done = (std::max)(cleaned_.load(std::memory_order_acquire),
+                                  run_start_.load(std::memory_order_relaxed) - 1);
+  if (frame - done >= kSlots - kCushionFrames - 1) {
     // So far behind that the slot about to be written may still be in use.
-    overloaded_.store(true);
-    running_ = false;
+    GiveWay();
     return;
   }
 
@@ -314,11 +330,20 @@ void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
   }
   if (++recent_frames_ >= kOverloadWindowFrames) {
     if (recent_late_ > kOverloadLateFrames) {
-      overloaded_.store(true);
-      running_ = false;
+      GiveWay();
     }
     recent_frames_ = 0;
     recent_late_ = 0;
+  }
+}
+
+void YappaNoiseSuppressor::GiveWay() {
+  // The light model takes over once the model thread has switched, or none.
+  running_ = false;
+  if (wanted_model_.load(std::memory_order_relaxed) == kModelBest) {
+    wanted_model_.store(kModelLight, std::memory_order_relaxed);
+  } else {
+    overloaded_.store(true);
   }
 }
 
@@ -344,6 +369,7 @@ void YappaNoiseSuppressor::ModelThread() {
         return submitted_.load(std::memory_order_acquire) >= next;
       });
     }
+    SwitchModel(denoiser);
     const int64_t submitted = submitted_.load(std::memory_order_acquire);
     while (next <= submitted) {
       const int64_t start = run_start_.load(std::memory_order_relaxed);
@@ -357,6 +383,21 @@ void YappaNoiseSuppressor::ModelThread() {
       ++next;
     }
   }
+}
+
+void YappaNoiseSuppressor::SwitchModel(void* denoiser) {
+  const int wanted = wanted_model_.load(std::memory_order_relaxed);
+  if (wanted == model_.load(std::memory_order_relaxed)) {
+    return;
+  }
+  if (api_.set_model(denoiser, static_cast<uint32_t>(wanted)) != 0) {
+    // Cannot happen with a matching library; keep the audio flowing.
+    broken_.store(true);
+  }
+  delay_samples_.store(static_cast<int>(api_.delay_samples(denoiser)));
+  // Published last: the audio thread starts a new run when it sees it, and
+  // the first frame of that run makes RunModel flush the model.
+  model_.store(wanted, std::memory_order_release);
 }
 
 void YappaNoiseSuppressor::RunModel(void* denoiser,

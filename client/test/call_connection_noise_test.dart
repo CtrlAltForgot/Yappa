@@ -25,8 +25,8 @@ void main() {
       ),
     );
     const noise =
-        'Noise suppression (High): 0.6 ms average, 3.7 ms slowest per 10 ms '
-        'of audio, 0 late frames';
+        'Noise suppression (High, DPDFNet): 0.6 ms average, 3.7 ms slowest '
+        'per 10 ms of audio, 0 late frames';
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

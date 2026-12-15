@@ -1,7 +1,7 @@
 # Voice Processing
 
 How Yappa cleans up and encodes the microphone on the Linux and Windows
-desktop clients. Last updated 2026-12-15.
+desktop clients. Last updated 2026-12-15 (DPDFNet).
 
 ## Pipeline
 
@@ -44,7 +44,7 @@ Now `planMicSend` (`client/lib/data/mic_send_plan.dart`) separates the two:
   (`YappaNoiseSuppressor::SetGateOpen`, plugin method `yappaSetMicGate`). The
   microphone is then sent as digital silence with a 5 ms fade, and opening
   takes effect on the next 10 ms frame. The gate sits after the ML model, so
-  in High mode it opens on audio from 60 ms before the decision.
+  in High mode it opens on audio from 80 ms before the decision.
 
 The microphone joins a call behind a closed gate and the app opens it once it
 has applied the mute state and input mode. On platforms where the plugin has
@@ -76,19 +76,19 @@ Voice processing:
 | --- | --- | --- | --- |
 | Off | nothing | 0 ms | a studio microphone, music |
 | Standard | WebRTC noise suppression | 0 ms | singing, instruments |
-| High (default) | WebRTC noise suppression, then DeepFilterNet3 | 60 ms | talking |
+| High (default) | WebRTC noise suppression, then DPDFNet (DeepFilterNet3 on a PC too slow for it) | 80 ms (60 ms) | talking |
 
 Settings saved before modes existed map the old switch to High (on) or Off.
 Switching between Standard and High applies immediately, also during a call.
 Switching to or from Off, like echo cancellation and gain control, applies at
 the next join.
 
-High's 60 ms is the model's 30 ms plus a 30 ms cushion for its own thread
-(see "The model thread" below).
+High's 80 ms is DPDFNet's 50 ms plus a 30 ms cushion for its own thread
+(see "The model thread" below); with DeepFilterNet3 it is 30 + 30 ms.
 
 `YappaNoiseSuppressionController.addedMicrophoneDelayMs`
 (`client/lib/data/noise_suppression_controller.dart`) is the delay the current
-mode adds (60 or 0), for features that line the voice up with other audio.
+mode adds (80, 60 with the light model, or 0, as the plugin reports it), for features that line the voice up with other audio.
 Sing along uses it: `VoiceTransportService.publishSendDelayMs` adds it to the
 sending delay each device reports, so the music still lines up with a singer
 who left High on.
@@ -103,15 +103,72 @@ settings text points singers to Standard.
 
 ## The ML suppressor
 
-- Model: DeepFilterNet3 (Schröter et al.), MIT OR Apache-2.0, full band 48 kHz,
-  10 ms frames, 30 ms algorithmic delay (10 ms STFT overlap plus two lookahead
-  frames).
-- Crate: `client/native/yappa_denoise`, a C ABI over `deep-filter-rt` 0.2.0
-  (pure Rust inference on `tract`, the model embedded). The three embedded
-  ONNX files and `config.ini` were compared by SHA-256 with upstream
-  `Rikorose/DeepFilterNet` v0.5.6 `models/DeepFilterNet3_onnx.tar.gz` on
-  2026-12-09 and are identical. The version is pinned exactly and built with
-  `--locked`.
+`client/native/yappa_denoise` holds two models behind one C ABI (version 2):
+
+- **Best: DPDFNet** (Rika et al., Ceva, 2026, arXiv 2512.16420), Apache-2.0
+  (`models/LICENSE-DPDFNet`), the `dpdfnet2_48khz_hr` streaming model: full
+  band 48 kHz, 10 ms frames, 50 ms delay (10 ms overlap-add plus 4 frames of
+  model lookahead). `models/dpdfnet2_48khz_hr.onnx` is embedded with
+  `include_bytes!`; its SHA-256
+  7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b matched
+  the one Hugging Face shows for `Ceva-IP/DPDFNet` `onnx/dpdfnet2_48khz_hr.onnx`
+  on 2026-12-15. `src/dpdfnet.rs` does the STFT (960-point Vorbis window,
+  480 hop) around it, as upstream's `StreamEnhancer` does, and runs it on
+  the same `tract` 0.23.11 that `deep-filter-rt` uses, so no new crates.
+  The attenuation limit mixes the noisy spectrum from 4 frames back into
+  the output. Exact digital silence skips the model (see below).
+- **Light: DeepFilterNet3** (Schröter et al.), MIT OR Apache-2.0, via
+  `deep-filter-rt` 0.2.0 (the model embedded; its ONNX files and
+  `config.ini` matched upstream `Rikorose/DeepFilterNet` v0.5.6 by SHA-256 on
+  2026-12-09). 30 ms delay, about a third of DPDFNet's CPU time.
+  It now runs with the official `deep-filter` tool's local-SNR thresholds
+  (-15, 35, 35 dB); the crate's defaults (-10, 30, 20 dB) were in use until
+  2026-12-15 and made the output worse than no suppression on real noisy
+  speech (see "Choosing the model").
+
+`yappa_denoise_set_model` switches (0 best, 1 light) and
+`yappa_denoise_delay_samples` reports the current model's delay. Both are
+loaded when the library is created. The versions are pinned exactly and built
+with `--locked`.
+
+### Choosing the model (2026-12-15)
+
+Discord's Krisp was the target. Krisp's on-device SDK is only licensed
+through an enterprise sales contract as a closed binary with a license key,
+which cannot ship in Yappa's public GPL-3.0 repository and CI builds, so the
+open models were compared instead.
+
+Test: DeepFilterNet's own `assets/clean_freesound_33711.wav` (10.6 s of
+speech) mixed with its two noise clips at 0, 5 and 10 dB SNR, run through the
+same `Denoiser` the plugin calls, scored against the clean speech after
+aligning by cross-correlation (wideband PESQ at 16 kHz, STOI, SI-SDR):
+
+| Noise, SNR | Noisy PESQ | DFN3 (old thresholds) | DFN3 (fixed) | DPDFNet |
+| --- | --- | --- | --- | --- |
+| A, 0 dB | 1.06 | 1.35 | 1.68 | 2.02 |
+| A, 5 dB | 1.14 | 1.39 | 2.24 | 2.73 |
+| A, 10 dB | 1.37 | 1.52 | 2.72 | 3.27 |
+| B, 0 dB | 1.46 | 1.58 | 2.32 | 3.06 |
+| B, 5 dB | 1.82 | 1.71 | 2.56 | 3.38 |
+| B, 10 dB | 2.20 | 1.84 | 3.06 | 3.81 |
+
+STOI and SI-SDR rank the same way (A at 5 dB: SI-SDR 3.8 dB old, 14.6 fixed,
+16.4 DPDFNet). The fixed DeepFilterNet3 matches the official `deep-filter`
+0.5.6 binary (PESQ 2.24 against 2.25). `dpdfnet8_48khz_hr` scored at most
+0.1 higher at about twice the CPU time, so it is not used. These are two
+noise clips and one voice, not a listening test; whether it is near Krisp on
+real microphones has to be heard.
+
+Cost on the build sandbox (4-core 2.3 GHz Xeon), per 10 ms frame: DPDFNet
+2.4 to 2.8 ms average, slowest 5.9 ms; DeepFilterNet3 0.8 ms.
+
+`tract` note: running DPDFNet through one reused `TypedSimpleState` carried
+values between frames and lowered PESQ from 2.7 to 2.0; it runs a fresh
+plan per frame, its state travels only in the state tensor.
+
+Digital silence note: running DPDFNet on exact zeros (the 70 ms flush at the
+start of a run) dragged its running level estimates down and cost seconds of
+quality (PESQ 2.0 instead of 2.7), so all-zero frames skip the model.
 - Built by the client's CMake (`client/linux/CMakeLists.txt`,
   `client/windows/CMakeLists.txt`) next to the MLS bridge and bundled as
   `lib/libyappa_denoise.so` / `yappa_denoise.dll` (about 37 MB unpacked).
@@ -146,15 +203,28 @@ on a thread of its own (`YappaNoiseSuppressor::ModelThread`):
   is counted in `lateFrames`. A model frame can take up to about 40 ms once in
   a while without any audio being lost.
 - If more than 20 of 200 frames are late, or the model falls 28 frames behind,
-  it is set aside (`overloaded`) and the microphone passes through uncleaned
-  until High is applied again. A stuttering microphone is worse than a noisy
-  one.
+  DPDFNet gives way to DeepFilterNet3 (`GiveWay`): the model thread switches
+  after the frame it is on, the few frames until then pass through uncleaned,
+  and a new run starts. If the light model cannot keep up either, it is set
+  aside (`overloaded`) and the microphone passes through uncleaned. Both last
+  until High is applied again, which starts over with DPDFNet. A stuttering
+  microphone is worse than a noisy one.
 - When the model is switched on, frames from before are skipped, the model is
   flushed with silence, and the first 30 ms are silence while the cushion
   fills.
 - The call connection readout (and its Copy text) has a line with the
-  model's average and slowest time per 10 ms frame since the previous read,
-  late frames, or that it could not keep up (`describeNoiseSuppression`).
+  model in use, its average and slowest time per 10 ms frame since the
+  previous read, late frames, or that it could not keep up
+  (`describeNoiseSuppression`).
+
+2026-12-15, with DPDFNet: the same kind of harness (real library, 10 s of
+noisy speech at real time) showed DPDFNet at 2.4 to 2.8 ms average, slowest
+4.5 ms, no late frames, the audio thread never above 0.1 ms, and output
+identical in quality to the library alone (PESQ 2.73) at 80 ms. A fake
+library whose best model needs 14 ms per frame switched to the light model
+within 1 s and stayed there; Configure brought DPDFNet back, which fell back
+again; with both models slow it ended `overloaded`. ThreadSanitizer reported
+nothing.
 
 Verified on 2026-12-15 in the build sandbox (4-core 2.1 GHz Xeon) with a C++
 harness that calls `Process()` every 10 ms: the real model averaged 0.6 to
@@ -240,7 +310,22 @@ packet holds up the audio behind it.
 On the server, `docker logs yappa-livekit` shows how each participant
 connected.
 
+## Microphone sensitivity
+
+The voice gate's sensitivity is shown in dB, like Discord's input
+sensitivity: the meter runs evenly from -60 dB (the quietest it shows) to
+0 dB, and `YappaAudioPreferences.sensitivityDb` / `describeSensitivity` turn
+a level into "-53 dB". Under the meter it reads "Sensitivity: -53 dB", with
+"(automatic)" while "Set sensitivity automatically" is on. The saved value
+is still the 0 to 1 level (`yappa_audio_manual_sensitivity`), so nothing
+moved for existing settings. The scale ends at -60 dB, not Discord's -100,
+because the gate's automatic tuning is on that scale.
+
 ## Ideas not done
+
+- High without WebRTC's filter in front of the model (Discord turns its
+  standard suppression off when Krisp is on). It is a capture constraint, so
+  switching between Standard and High would then need a rejoin.
 
 - A strength slider. The native API already takes an attenuation limit in dB
   (`attenuationLimitDb`; 100 = unlimited, what High uses).
