@@ -5,7 +5,10 @@ import '../voice/voice_member_menu.dart';
 
 import '../../app/theme.dart';
 import '../../app/yappa_fonts.dart';
+import '../../data/presence_notifications_controller.dart';
 import '../../models/channel_layout_model.dart';
+import '../../models/notification_preferences.dart';
+import '../shell/notification_mode_menu.dart';
 import 'channel_emoji_catalog.dart';
 import '../../models/channel_model.dart';
 import '../../models/voice_channel_settings.dart';
@@ -75,6 +78,10 @@ class ChannelSidebar extends StatefulWidget {
   /// and the server has categories.
   final Future<void> Function(SidebarLayout layout)? onSaveLayout;
 
+  /// This member's mute and persistent notification settings. Without it
+  /// the channel menu has no notification entries.
+  final PresenceNotificationsController? presenceNotifications;
+
   const ChannelSidebar({
     super.key,
     required this.server,
@@ -102,6 +109,7 @@ class ChannelSidebar extends StatefulWidget {
     this.onRenameCategory,
     this.onDeleteCategory,
     this.onSaveLayout,
+    this.presenceNotifications,
   });
 
   @override
@@ -114,13 +122,9 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
   String? _lastTappedVoiceDeckId;
   DateTime? _lastTappedVoiceDeckAt;
 
-  final Set<String> _mutedChannelIds = <String>{};
-
   /// Collapsed categories, by category id or fixed group label. Local to this
   /// device, like Discord.
   final Set<String> _collapsedSections = <String>{};
-  final Map<String, _ChannelNotificationSettings> _notificationSettingsById =
-      <String, _ChannelNotificationSettings>{};
 
   static const Duration _doubleTapWindow = Duration(milliseconds: 280);
 
@@ -239,12 +243,14 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
 
   String _channelLabel(ChatChannel channel) => channel.name;
 
-  bool _isMuted(ChatChannel channel) => _mutedChannelIds.contains(channel.id);
+  bool _isMuted(ChatChannel channel) =>
+      _notificationPreferenceFor(channel)?.mode == NotificationMode.mute;
 
-  _ChannelNotificationSettings _notificationSettingsFor(String channelId) {
-    return _notificationSettingsById[channelId] ??
-        const _ChannelNotificationSettings();
-  }
+  NotificationPreference? _notificationPreferenceFor(ChatChannel channel) =>
+      widget.presenceNotifications?.preferenceFor(
+        widget.server.id,
+        channelId: channel.id,
+      );
 
   double _voiceMemberVolumeFor(String userId) {
     return widget.voiceMemberVolumeForUserId?.call(userId) ?? 1.0;
@@ -337,9 +343,9 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
     required ChatChannel channel,
   }) async {
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final isMuted = _isMuted(channel);
+    final notifications = widget.presenceNotifications;
 
-    final selected = await showMenu<_ChannelAction>(
+    final selected = await showMenu<Object>(
       context: context,
       color: NewChatColors.panel,
       position: RelativeRect.fromRect(
@@ -347,15 +353,13 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
         Offset.zero & overlay.size,
       ),
       items: [
-        PopupMenuItem<_ChannelAction>(
-          value: _ChannelAction.mute,
-          child: Text(isMuted ? 'Mute Settings…' : 'Mute Channel…'),
-        ),
-        const PopupMenuItem<_ChannelAction>(
-          value: _ChannelAction.notifications,
-          child: Text('Notification Settings…'),
-        ),
-        if (widget.canOpenAdminPanel) const PopupMenuDivider(),
+        if (notifications != null)
+          ...notificationMenuItems(
+            current: _notificationPreferenceFor(channel),
+            noun: 'Channel',
+          ),
+        if (notifications != null && widget.canOpenAdminPanel)
+          const PopupMenuDivider(),
         if (widget.canOpenAdminPanel)
           const PopupMenuItem<_ChannelAction>(
             value: _ChannelAction.edit,
@@ -379,13 +383,20 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       ],
     );
 
+    if (selected is NotificationMenuAction) {
+      if (notifications == null || !mounted) return;
+      await runNotificationMenuAction(
+        context: context,
+        controller: notifications,
+        action: selected,
+        serverId: widget.server.id,
+        channelId: channel.id,
+        name: '#${_channelLabel(channel)}',
+      );
+      return;
+    }
+
     switch (selected) {
-      case _ChannelAction.mute:
-        _showMuteDialog(channel);
-        break;
-      case _ChannelAction.notifications:
-        _showNotificationDialog(channel);
-        break;
       case _ChannelAction.edit:
         _showEditChannelDialog(channel);
         break;
@@ -398,7 +409,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       case _ChannelAction.delete:
         _confirmDeleteChannel(channel);
         break;
-      case null:
+      default:
         break;
     }
   }
@@ -599,156 +610,6 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
       if (!mounted) return;
       _showInfoSnack(error.toString().replaceFirst('Exception: ', ''));
     }
-  }
-
-  Future<void> _showMuteDialog(ChatChannel channel) async {
-    final initialMuted = _isMuted(channel);
-    String mode = initialMuted ? 'forever' : 'hour';
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setStateDialog) {
-            return AlertDialog(
-              backgroundColor: NewChatColors.panel,
-              title: Text('Mute ${_channelLabel(channel)}'),
-              content: SizedBox(
-                width: 360,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Choose how long this channel should stay muted locally.',
-                      style: TextStyle(color: NewChatColors.textMuted),
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        _ChoiceChipButton(
-                          label: '1 hour',
-                          selected: mode == 'hour',
-                          onTap: () => setStateDialog(() => mode = 'hour'),
-                        ),
-                        _ChoiceChipButton(
-                          label: '1 day',
-                          selected: mode == 'day',
-                          onTap: () => setStateDialog(() => mode = 'day'),
-                        ),
-                        _ChoiceChipButton(
-                          label: 'Forever',
-                          selected: mode == 'forever',
-                          onTap: () => setStateDialog(() => mode = 'forever'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      initialMuted
-                          ? 'This channel is currently muted.'
-                          : 'This channel is currently unmuted.',
-                      style: TextStyle(color: NewChatColors.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                if (initialMuted)
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        _mutedChannelIds.remove(channel.id);
-                      });
-                      Navigator.of(context).pop();
-                    },
-                    child: const Text('Unmute'),
-                  ),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    setState(() {
-                      _mutedChannelIds.add(channel.id);
-                    });
-                    Navigator.of(context).pop();
-                  },
-                  child: const Text('Save'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Future<void> _showNotificationDialog(ChatChannel channel) async {
-    var current = _notificationSettingsFor(channel.id);
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setStateDialog) {
-            return AlertDialog(
-              backgroundColor: NewChatColors.panel,
-              title: Text('Notification Settings • ${_channelLabel(channel)}'),
-              content: SizedBox(
-                width: 380,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CheckboxListTile(
-                      value: current.mentions,
-                      onChanged: (value) {
-                        setStateDialog(() {
-                          current = current.copyWith(mentions: value ?? false);
-                        });
-                      },
-                      title: const Text('@mentions'),
-                      activeColor: NewChatColors.accentGlow,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                    CheckboxListTile(
-                      value: current.everyone,
-                      onChanged: (value) {
-                        setStateDialog(() {
-                          current = current.copyWith(everyone: value ?? false);
-                        });
-                      },
-                      title: const Text('@everyone'),
-                      activeColor: NewChatColors.accentGlow,
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    setState(() {
-                      _notificationSettingsById[channel.id] = current;
-                    });
-                    Navigator.of(context).pop();
-                  },
-                  child: const Text('Save'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
   }
 
   Future<void> _showEditChannelDialog(ChatChannel channel) async {
@@ -3029,28 +2890,11 @@ class _GlyphGridButton extends StatelessWidget {
   }
 }
 
-class _ChannelNotificationSettings {
-  final bool mentions;
-  final bool everyone;
-
-  const _ChannelNotificationSettings({
-    this.mentions = true,
-    this.everyone = true,
-  });
-
-  _ChannelNotificationSettings copyWith({bool? mentions, bool? everyone}) {
-    return _ChannelNotificationSettings(
-      mentions: mentions ?? this.mentions,
-      everyone: everyone ?? this.everyone,
-    );
-  }
-}
-
 enum _BlankAreaAction { createChannel, createCategory }
 
 enum _CategoryAction { createChannel, edit, delete, createCategory }
 
-enum _ChannelAction { mute, notifications, edit, duplicate, move, delete }
+enum _ChannelAction { edit, duplicate, move, delete }
 
 enum _GlyphTab { icons, emojis }
 

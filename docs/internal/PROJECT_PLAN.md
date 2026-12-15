@@ -646,9 +646,12 @@ The following are normally local device state:
 - Screen-share quality ceiling.
 - Window layout and transient UI state.
 
-Channel mute and notification preferences are currently local. If the product
-later promises that they sync across devices, move them to authenticated
-backend storage instead of maintaining two competing sources of truth.
+A member's chosen status (Online, Away, Do Not Disturb, Invisible) and their
+server/channel mute and persistent-notification settings are shared state
+since schema 21 (2026-12-15): stored per member on each server and pushed to
+all of their devices with `me:preferences`. Whether desktop notifications
+are on and whether automatic Away is on stay local device state. Details:
+`docs/internal/PRESENCE_AND_NOTIFICATIONS.md`.
 
 When uncertain, ask: “Would the user expect this to still exist after signing
 in on another computer?” If yes, implement it as shared/server state.
@@ -3235,3 +3238,21 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   inside (2026-12-10, after the owner's first invite was refused).
 - New permission `manageAgents` (owner and admins).
 - Not yet tried with a real agent CLI or on Unraid as of 2026-12-10.
+
+## Status and Notifications
+
+Added 2026-12-15 (backend schema 21, `server/src/presence-notifications.js`;
+details in `docs/internal/PRESENCE_AND_NOTIFICATIONS.md`). Members pick
+Online, Away, Do Not Disturb or Invisible; Online turns into Away after 20
+minutes without input or after the PC sleeps (Windows GetLastInputInfo,
+GNOME/KDE idle over D-Bus, in-window input everywhere), and that can be
+turned off. Desktop notifications for new messages come from every
+signed-in server (a light background socket per non-selected server).
+Servers and channels can be muted, or set to persistent notifications that
+come through even in Do Not Disturb, for 1 hour, 24 hours or forever.
+- Server bundle: `src/presence-notifications.js` is listed in
+  `.github/scripts/build-server-bundle.sh`, so it arrives through the update
+  button and new installs. Install manifest `databaseSchemaVersion` is 21.
+- Not yet deployed to Unraid or tried on real Linux/Windows desktops as of
+  2026-12-15; until a server has schema 21, picking a status or muting
+  reports that the server needs an update, and others see no Away/DND.

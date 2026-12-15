@@ -12,6 +12,7 @@ import '../../app/yappa_fonts.dart';
 import '../../data/audio_preferences.dart';
 import '../../data/video_preferences.dart';
 import '../updates/app_update_controller.dart';
+import 'notification_settings.dart';
 import 'screen_share_settings.dart';
 import 'settings_shell.dart';
 import 'voice_audio_settings.dart';
@@ -40,6 +41,13 @@ enum YappaSettingsPage {
     icon: Icons.screen_share_outlined,
     description:
         'What a share starts with. Yappa also asks each time you go live.',
+  ),
+  notifications(
+    label: 'Notifications',
+    hint: 'Alerts, status, away',
+    icon: Icons.notifications_none_rounded,
+    description:
+        'Desktop notifications, your status, and when Yappa shows you as Away.',
   ),
   updates(
     label: 'Updates',
@@ -112,6 +120,9 @@ Future<void> showYappaSettingsDialog({
                 onChanged: refreshAll,
               ),
               YappaSettingsPage.video => const ScreenShareSettingsPage(),
+              YappaSettingsPage.notifications => NotificationSettingsPage(
+                appState: appState,
+              ),
               YappaSettingsPage.updates => const YappaUpdateSettings(),
               YappaSettingsPage.about => const _InfoSettingsTab(),
             },

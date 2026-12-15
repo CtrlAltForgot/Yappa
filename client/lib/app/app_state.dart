@@ -35,6 +35,7 @@ import '../data/mls_attachment_coordinator.dart';
 import '../data/mls_channel_runtime.dart';
 import '../data/mls_delivery_models.dart';
 import '../data/mls_send_coordinator.dart';
+import '../data/presence_notifications_controller.dart';
 import '../data/realtime_client.dart';
 import '../data/secret_storage.dart';
 import '../data/sing_along.dart';
@@ -56,7 +57,9 @@ import '../models/server_permissions.dart';
 import '../models/voice_models.dart';
 import '../features/chat/history_recovery_notice.dart';
 import '../features/chat/slash_commands.dart';
+import '../data/window_chrome.dart';
 import '../shared/network_asset_scope.dart';
+import '../shared/window_activity.dart';
 
 class AppState extends ChangeNotifier {
   static const _serversKey = 'yappa_servers';
@@ -129,6 +132,62 @@ class AppState extends ChangeNotifier {
   late final AgentsController agents = AgentsController(api: _api)
     ..addListener(_handleAgentsChanged);
   bool _agentsVisible = false;
+
+  /// Member status, automatic Away and desktop notifications for every
+  /// signed-in server (presence_notifications_controller.dart).
+  late final PresenceNotificationsController presenceNotifications =
+      PresenceNotificationsController(api: _api)..addListener(notifyListeners);
+  bool _backgroundSyncScheduled = false;
+
+  void _scheduleBackgroundConnectionSync() {
+    if (_backgroundSyncScheduled) return;
+    _backgroundSyncScheduled = true;
+    scheduleMicrotask(() {
+      _backgroundSyncScheduled = false;
+      presenceNotifications.syncBackgroundConnections();
+    });
+  }
+
+  void _attachPresenceNotifications() {
+    presenceNotifications.attachHost(
+      PresenceNotificationsHost(
+        signedInServers: () => [
+          for (final server in _servers)
+            if (_tokensByServerId[server.id] case final token?)
+              (server: server, token: token),
+        ],
+        activeServerId: () => _activeServerId,
+        myUserId: (serverId) => _userIdByServerId[serverId],
+        channelInView: (serverId, channelId) =>
+            _selectedApp == null &&
+            _activeServerId == serverId &&
+            selectedServerId == serverId &&
+            selectedChannelId == channelId &&
+            (WindowChrome.state.value?.active ?? WindowActivity.inFront.value),
+        channel: (serverId, channelId) {
+          final channel = _channelById(channelId);
+          return channel?.serverId == serverId ? channel : null;
+        },
+        useLanRoute: (server) => _api.hasLanRoute(server.address),
+        openChannel: (serverId, channelId) =>
+            unawaited(_openChannelFromNotification(serverId, channelId)),
+      ),
+    );
+    unawaited(presenceNotifications.load());
+  }
+
+  Future<void> _openChannelFromNotification(
+    String serverId,
+    String channelId,
+  ) async {
+    unawaited(WindowChrome.activate());
+    try {
+      if (selectedServerId != serverId) {
+        await selectServer(serverId);
+      }
+      await selectChannel(channelId);
+    } catch (_) {}
+  }
 
   /// The selected server's Watch room: YouTube videos watched in sync.
   late final WatchController watch = WatchController(api: _api)
@@ -414,6 +473,7 @@ class AppState extends ChangeNotifier {
     await YappaVideoPreferences.load();
 
     final state = AppState.empty();
+    state._attachPresenceNotifications();
     state._restoreFromPrefs(prefs);
     await state._restoreSecrets(prefs);
     final identity = await state._yuidIdentity.getOrCreateIdentity();
@@ -3747,6 +3807,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    presenceNotifications.removeListener(notifyListeners);
+    presenceNotifications.dispose();
     _voiceMemberVolumePersistTimer?.cancel();
     _voiceActivityReleaseTimer?.cancel();
     _disconnectRealtime();
@@ -4780,7 +4842,23 @@ class AppState extends ChangeNotifier {
     if (!identical(_mlsChannelsByChannelId[channel.id], runtime)) return;
     final messages = await runtime.projectedMessages();
     if (!identical(_mlsChannelsByChannelId[channel.id], runtime)) return;
+    final known = {
+      for (final message in _messagesByChannel[channel.id] ?? const [])
+        message.id,
+    };
     _messagesByChannel[channel.id] = messages;
+    if (known.isNotEmpty) {
+      for (final message in messages) {
+        if (known.contains(message.id) || message.isUnsent) continue;
+        presenceNotifications.handleIncomingMessage(
+          serverId: channel.serverId,
+          message: message,
+          serverName: _serverById(channel.serverId)?.name,
+          channelName: channel.name,
+          encrypted: true,
+        );
+      }
+    }
     _pruneOutgoing(channel.id);
     notifyListeners();
     await _persist();
@@ -5051,9 +5129,16 @@ class AppState extends ChangeNotifier {
       },
       onMessage: (message) {
         _upsertMessage(message);
+        presenceNotifications.handleIncomingMessage(
+          serverId: serverId,
+          message: message,
+          serverName: _serverById(serverId)?.name,
+        );
         notifyListeners();
         _persist();
       },
+      onMePreferences: (json) =>
+          presenceNotifications.applyServerPreferences(serverId, json),
       onMessageUpdated: (message) {
         _upsertMessage(message);
         notifyListeners();
@@ -5288,6 +5373,7 @@ class AppState extends ChangeNotifier {
       token: token,
       useLanRoute: _api.hasLanRoute(server.address),
     );
+    presenceNotifications.attachActiveRealtime(realtime);
   }
 
   /// "ip:port" when this client reaches [serverId] over the home network.
@@ -5323,6 +5409,7 @@ class AppState extends ChangeNotifier {
     });
     _realtime?.dispose();
     _realtime = null;
+    presenceNotifications.attachActiveRealtime(null);
     dj.detach();
     tts.detach();
     agents.detach();
@@ -6144,6 +6231,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    // Signing in or out of a server changes which background connections
+    // listen for notifications.
+    _scheduleBackgroundConnectionSync();
     final prefs = await SharedPreferences.getInstance();
 
     await _secretStorage.write(_secureTokensKey, jsonEncode(_tokensByServerId));

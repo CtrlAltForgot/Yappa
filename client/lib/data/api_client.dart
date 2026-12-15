@@ -3007,6 +3007,46 @@ class ApiClient {
     }
   }
 
+  /// Sets this member's status on one server: online, away, dnd or
+  /// invisible. Returns the server's `presenceStatus` and
+  /// `notificationPreferences`.
+  Future<Map<String, dynamic>> setPresenceStatus({
+    required String baseUrl,
+    required String token,
+    required String status,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    return _requestJson(
+      'PUT',
+      '$normalized/api/users/me/status',
+      token: token,
+      body: {'status': status},
+    );
+  }
+
+  /// Mutes a server (no [channelId]) or channel, turns on persistent
+  /// notifications for it, or clears its setting when [mode] is null.
+  /// [durationMinutes] is 60, 1440 or null for forever.
+  Future<Map<String, dynamic>> setNotificationPreference({
+    required String baseUrl,
+    required String token,
+    String? channelId,
+    required String? mode,
+    int? durationMinutes,
+  }) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    return _requestJson(
+      'PUT',
+      '$normalized/api/users/me/notifications',
+      token: token,
+      body: {
+        'channelId': ?channelId,
+        'mode': mode,
+        'durationMinutes': durationMinutes,
+      },
+    );
+  }
+
   Future<ChatMessage> sendMessage({
     required String baseUrl,
     required String token,

@@ -9,12 +9,16 @@ const { createDjTables } = require('./dj');
 const { createTtsTables } = require('./tts');
 const { createWatchTables } = require('./watch');
 const {
+  createPresenceNotificationTables,
+  migratePresenceColumns,
+} = require('./presence-notifications');
+const {
   createChannelLayoutTables,
   ensureAppPlacements,
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 20;
+const CURRENT_SCHEMA_VERSION = 21;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -407,6 +411,8 @@ function createBaseTables(db) {
   createAgentTables(db);
   // Watch app (watch.js): new tables only, so no schema number of its own.
   createWatchTables(db);
+  // Schema 21: member notification settings (presence-notifications.js).
+  createPresenceNotificationTables(db);
 }
 
 function runMigrations(db) {
@@ -884,6 +890,8 @@ function createDb(dbPath, defaults) {
           'ALTER TABLE channels ADD COLUMN enhanced_encryption INTEGER NOT NULL DEFAULT 0 CHECK (enhanced_encryption IN (0, 1))',
         );
       }
+      // Schema 21: chosen member status. Also checked by structure.
+      migratePresenceColumns(db, hasColumn);
       if (transactionVersion < CURRENT_SCHEMA_VERSION) {
         runMigrations(db);
         db.prepare(`

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../shell/presence_status_menu.dart';
 import '../../app/theme.dart';
 import '../../app/yappa_fonts.dart';
 import '../../models/member_model.dart';
@@ -369,6 +370,8 @@ class _MemberTile extends StatelessWidget {
       return 'In a voice deck';
     }
     if (member.isOnline) {
+      if (member.isDoNotDisturb) return 'Do Not Disturb';
+      if (member.isAway) return 'Away';
       if (member.isOwner) return 'Owner';
       return member.isAdmin ? 'Admin' : 'Online';
     }
@@ -510,16 +513,9 @@ class _PresenceIndicator extends StatelessWidget {
       return const Icon(Icons.call_rounded, size: 15, color: Color(0xFF54D17A));
     }
 
-    return Container(
-      width: 12,
-      height: 12,
-      decoration: BoxDecoration(
-        color: member.isOnline
-            ? const Color(0xFF54D17A)
-            : NewChatColors.textMuted,
-        shape: BoxShape.circle,
-        border: Border.all(color: NewChatColors.panel, width: 2),
-      ),
+    return PresenceDot(
+      key: ValueKey('presence-dot-${member.id}-${member.presence}'),
+      presence: member.isOnline ? member.presence : 'offline',
     );
   }
 }

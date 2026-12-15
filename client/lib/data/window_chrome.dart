@@ -118,6 +118,19 @@ class WindowChrome {
   /// Closes the window the same way the system close button would.
   static Future<void> close() => _send('close');
 
+  /// Brings the window to the front, as when a notification is clicked.
+  static Future<void> activate() => _send('activate');
+
+  /// How long this computer has had no keyboard or mouse input, where the
+  /// runner can tell (Windows). Null elsewhere.
+  static Future<Duration?> systemIdleTime() async {
+    try {
+      final value = await _channel.invokeMethod<Object?>('idleMillis');
+      if (value is int && value >= 0) return Duration(milliseconds: value);
+    } catch (_) {}
+    return null;
+  }
+
   static Future<void> _send(String method, [Object? arguments]) async {
     try {
       await _channel.invokeMethod<Object?>(method, arguments);

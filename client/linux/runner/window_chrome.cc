@@ -196,6 +196,9 @@ gboolean yappa_window_chrome_handle_call(YappaWindowChrome* self,
     toggle_maximize(self);
   } else if (strcmp(method, "close") == 0) {
     gtk_window_close(self->window);
+  } else if (strcmp(method, "activate") == 0) {
+    // A desktop notification was clicked: bring Yappa to the front.
+    gtk_window_present(self->window);
   } else {
     return FALSE;
   }

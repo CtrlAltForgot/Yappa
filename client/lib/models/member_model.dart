@@ -15,6 +15,11 @@ class Member {
   final String role;
   final bool isOnline;
   final String status;
+
+  /// What others see: `online`, `away`, `dnd` or `offline`. Invisible
+  /// members are `offline`. Older servers send none, so it follows
+  /// [isOnline].
+  final String presence;
   final String? voiceChannelId;
   final DateTime? voiceJoinedAt;
   final VoicePresenceState voiceState;
@@ -31,12 +36,16 @@ class Member {
     required this.role,
     required this.isOnline,
     required this.status,
+    String? presence,
     required this.voiceChannelId,
     required this.voiceJoinedAt,
     required this.voiceState,
     required this.createdAt,
     required this.lastLoginAt,
-  });
+  }) : presence = presence ?? (isOnline ? 'online' : 'offline');
+
+  bool get isAway => presence == 'away';
+  bool get isDoNotDisturb => presence == 'dnd';
 
   bool get isOwner => role == 'owner';
   bool get isAdmin => role == 'admin';
@@ -62,6 +71,7 @@ class Member {
       role: (json['role'] ?? 'member').toString(),
       isOnline: json['isOnline'] == true,
       status: (json['status'] ?? 'offline').toString(),
+      presence: _presence(json['presence'], json['isOnline'] == true),
       voiceChannelId: json['voiceChannelId']?.toString(),
       voiceJoinedAt: json['voiceJoinedAt'] == null
           ? null
@@ -95,6 +105,7 @@ class Member {
       'role': role,
       'isOnline': isOnline,
       'status': status,
+      'presence': presence,
       'voiceChannelId': voiceChannelId,
       'voiceJoinedAt': voiceJoinedAt?.toIso8601String(),
       'voiceState': voiceState.toJson(),
@@ -115,6 +126,7 @@ class Member {
     String? role,
     bool? isOnline,
     String? status,
+    String? presence,
     String? voiceChannelId,
     DateTime? voiceJoinedAt,
     VoicePresenceState? voiceState,
@@ -134,6 +146,7 @@ class Member {
       role: role ?? this.role,
       isOnline: isOnline ?? this.isOnline,
       status: status ?? this.status,
+      presence: presence ?? this.presence,
       voiceChannelId: clearVoiceChannelId
           ? null
           : (voiceChannelId ?? this.voiceChannelId),
@@ -144,6 +157,17 @@ class Member {
       createdAt: createdAt ?? this.createdAt,
       lastLoginAt: lastLoginAt ?? this.lastLoginAt,
     );
+  }
+
+  static String _presence(Object? raw, bool isOnline) {
+    final value = raw?.toString().trim().toLowerCase();
+    if (value == 'online' ||
+        value == 'away' ||
+        value == 'dnd' ||
+        value == 'offline') {
+      return value!;
+    }
+    return isOnline ? 'online' : 'offline';
   }
 
   static String? _fontId(Object? raw) {

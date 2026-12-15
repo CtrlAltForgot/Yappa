@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_state.dart';
 import '../../app/theme.dart';
 import '../../shared/avatar_image.dart';
+import 'presence_status_menu.dart';
 
 /// What the controls in the window's title bar do. The main screen fills
 /// these in while it is showing, because the title bar sits above it and
@@ -13,6 +14,10 @@ class ShellBarActions {
   static VoidCallback? openUserSettings;
   static VoidCallback? openSettings;
   static VoidCallback? openAdminPanel;
+
+  /// Opens the status menu under a spot of the title bar (global
+  /// coordinates).
+  static Future<void> Function(Rect anchor)? openStatusMenu;
 }
 
 /// The left side of Yappa's title bar on the main screen: the logo, who is
@@ -103,6 +108,13 @@ class ShellBarControls extends StatelessWidget {
                     const SizedBox(width: 2),
                   ],
                 ),
+              ),
+              const SizedBox(width: 4),
+              PresenceStatusButton(
+                controller: appState.presenceNotifications,
+                compact: true,
+                onOpenMenu: (anchor) async =>
+                    ShellBarActions.openStatusMenu?.call(anchor),
               ),
               const SizedBox(width: 4),
               _BarButton(
