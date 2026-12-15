@@ -105,6 +105,10 @@ class _FakeServer {
       'enabled': enabled,
       'active': enabled,
       'engineReady': engineReady,
+      'engineConfigured': engineConfigured,
+      'engineReason': engineConfigured
+          ? (engineReady ? null : 'GPU is busy')
+          : 'Not set up',
       'perMemberLimit': limit,
       'voices': enabled || manager ? voices : <Object>[],
       if (manager)
@@ -498,6 +502,8 @@ void main() {
       isNull,
     );
     expect(find.byKey(const ValueKey('voices-engine-notice')), findsOneWidget);
+    // It says why, so a voice that is not heard is not a mystery.
+    expect(find.textContaining('(GPU is busy)'), findsOneWidget);
     expect(find.byTooltip('Hear this voice'), findsNothing);
 
     // Switched off by the server.

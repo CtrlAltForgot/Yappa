@@ -44,6 +44,14 @@ independent review justify that claim.
   an agent wrote it: hover over the message and press the trash button,
   or right-click it. Everyone can delete their own messages the same way.
   Replies to a deleted message stay.
+- Custom voices from the Voices tab are now actually used. Before, the
+  first messages after the voice engine had been idle, and any message
+  sent while it was busy, were quietly read in the built-in voice, so
+  picking a voice seemed to do nothing. Now a message waits a few seconds
+  for the engine to get ready. If your custom voice still cannot speak,
+  the TTS button next to the message box and the Voices tab say why (for
+  example, the server has no voice engine set up, or its graphics card is
+  out of memory). Your server needs this Yappa update for it.
 - Joining a call now says why it failed instead of showing only
   "LiveKit [ConnectException]", and tries once more by itself when the
   voice server did not answer (for example after a network blink). Failed

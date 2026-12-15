@@ -160,11 +160,23 @@ card in `TtsAdminSection`.
   TTS. Managers see every voice, can share or delete any, and are not held
   to the per-member limit (default 3, 1 to 10; 200 voices per server).
 - A member's messages are read in their custom voice by the cloning
-  engine. Their built-in choice stays beside it as the fallback, and is
-  used for any clip the engine cannot make at once: when it is busy, not
-  connected, failed, or has not loaded its model yet. A cold engine is
-  told to load and the clip is read by the built-in voice rather than
-  waited for.
+  engine. Their built-in choice stays beside it as the fallback.
+- Since 2026-12-15 a message waits for the engine instead of falling back
+  at once: a cold engine is told to load and the message is held until the
+  model is in memory, a busy one is asked again, and a loaded engine that
+  reports the GPU as busy is waited for up to 8 seconds. The whole wait is
+  capped at 30 seconds (`YAPPA_TTS_CLONE_WAIT_MS`, 0 to 120000). An engine
+  that cannot load at all (not set up, unreachable, not enough free GPU
+  memory) is not waited for. Before, every clip the engine could not make
+  at that instant (including the first message after it went idle) was
+  read in the built-in voice, so picking a custom voice in the Voices tab
+  often looked like it did nothing.
+- When the built-in voice reads a message instead, the sender gets a
+  `tts:notice` saying why (at most once a minute), shown on the composer's
+  TTS button. `GET /api/tts` gives every member `custom.engineConfigured`
+  and `custom.engineReason` (managers still get the full `engine` block),
+  and the Voices tab shows that reason, including free GPU memory when
+  that is the cause.
 
 ### Reference clips
 
@@ -215,6 +227,13 @@ Synopti's own worker cannot be shared as it is: it listens on the host's
 loopback address, which the backend container cannot reach. Both workers
 can run on the same GPU; each loads the model (about 5 GB of VRAM) only
 while it is in use.
+
+Each worker loads its model only with at least 5000 MB of free GPU memory
+and keeps it for 30 minutes after its last use (`IDLE_SECONDS`). On a GPU
+that cannot hold two copies, Yappa's worker cannot load while the Synopti
+bot's worker has its model loaded; the Voices tab and the sender's notice
+then say "GPU memory is low (N MB free; loading the model needs about 5000
+MB)". Stopping the Synopti bot (or its worker) frees that memory.
 
 ### Importing Synopti's voices
 

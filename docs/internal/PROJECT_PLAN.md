@@ -3197,8 +3197,11 @@ Details and operating notes: [TTS.md](TTS.md).
   their messages are read in that voice. A voice is its maker's alone until
   someone with `manageTts` approves sharing it. Cloning runs in a separate
   GPU worker container (Chatterbox Multilingual V3, Synopti's worker and
-  protocol) that the backend reaches over the compose network; the
-  built-in voice reads any clip the worker cannot make at once. The worker
+  protocol) that the backend reaches over the compose network. Since
+  2026-12-15 a message waits up to 30 seconds for a cold or busy worker
+  instead of falling back at once, and when the built-in voice does read
+  it the sender and the Voices tab are told why (see
+  [TTS.md](TTS.md#custom-voices-schema-19)). The worker
   is set up once with `bash src/voice-worker/setup.sh` in the server
   folder, which writes `docker-compose.override.yml` and two `.env` lines;
   Server Updates are unaffected. Voices from the Synopti bot's Voice
