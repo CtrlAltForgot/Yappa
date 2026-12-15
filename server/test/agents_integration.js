@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { pathToFileURL } = require('url');
 
 const nacl = require('tweetnacl');
 const WebSocket = require('ws');
@@ -377,6 +378,64 @@ async function run() {
     assert.equal(memberView.agents.find((agent) => agent.name === 'claude-2').canManage, true);
     const digFrenzy = overview.rooms.find((room) => room.slug === 'dig-frenzy');
 
+    // ---- Each game or project gets one room ----
+    // set_channel takes a project name and finds its room however it is
+    // written; it creates the room only when there is none.
+    assert.deepEqual(await tool(claude, 'set_channel', { channel: 'Dig Frenzy' }), {
+      activeChannel: 'dig-frenzy',
+      created: false,
+    });
+    assert.deepEqual(await tool(claude, 'set_channel', { channel: 'dig_frenzy' }), {
+      activeChannel: 'dig-frenzy',
+      created: false,
+    });
+    assert.deepEqual(await tool(claude, 'set_channel', { channel: 'Tésla World!' }), {
+      activeChannel: 'tesla-world',
+      created: true,
+    });
+    assert.equal((await call(claude, 'POST', '/api/agent/tools/set_channel', { channel: '!!!' })).status, 400);
+    // The helper's project header routes calls without "channel" to that
+    // project's room, creating it once, without touching explicit channels.
+    const hinted = async (agentToken, project, name, args = {}) => {
+      const response = await fetch(`${baseUrl}/api/agent/tools/${name}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${agentToken}`,
+          'Content-Type': 'application/json',
+          'X-Yappa-Project': encodeURIComponent(project),
+        },
+        body: JSON.stringify(args),
+      });
+      const json = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(json));
+      return json.result;
+    };
+    assert.equal((await hinted(codex, 'Star Hopper', 'workspace_snapshot')).activeChannel, 'star-hopper');
+    assert.equal((await hinted(claude, 'star_hopper', 'project_context')).activeChannel, 'star-hopper');
+    assert.equal((await hinted(claude, 'DIG-FRENZY', 'workspace_snapshot')).activeChannel, 'dig-frenzy');
+    // An explicit channel wins over the hint.
+    assert.ok(Array.isArray(await hinted(claude, 'star-hopper', 'read_messages', { channel: 'general' })));
+    assert.equal((await hinted(claude, '%%%', 'workspace_snapshot')).activeChannel, 'star-hopper');
+    const hintedRpc = await fetch(`${baseUrl}/agents/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${claude}`,
+        'Content-Type': 'application/json',
+        'X-Yappa-Project': 'dig-frenzy',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'yappa_workspace_snapshot', arguments: {} },
+      }),
+    }).then((response) => response.json());
+    assert.equal(JSON.parse(hintedRpc.result.content[0].text).activeChannel, 'dig-frenzy');
+    const projectRooms = (await call(owner.token, 'GET', '/api/agents')).json.agents.rooms
+      .map((room) => room.slug)
+      .filter((slug) => !slug.startsWith('dm-'));
+    assert.deepEqual(projectRooms.sort(), ['dig-frenzy', 'general', 'star-hopper', 'tesla-world']);
+
     // ---- A person mentions an agent ----
     const waiting = tool(codex, 'read_mentions', { waitSeconds: 10 });
     await settle();
@@ -557,7 +616,9 @@ async function run() {
     // ---- The helper: join through a home-network address, call, MCP ----
     const helper = path.resolve(__dirname, '../src/agent-runner.mjs');
     const helperConfig = path.join(testDir, 'helper', 'config.json');
-    const helperEnv = { ...process.env, YAPPA_AGENT_CONFIG: helperConfig };
+    // YAPPA_PROJECT=- keeps the checkout folder this test runs in from
+    // naming a project; the project hint gets its own session below.
+    const helperEnv = { ...process.env, YAPPA_AGENT_CONFIG: helperConfig, YAPPA_PROJECT: '-' };
     delete helperEnv.YAPPA_URL;
     delete helperEnv.YAPPA_AGENT_TOKEN;
     delete helperEnv.YAPPA_CONNECT;
@@ -662,6 +723,45 @@ async function run() {
     assert.ok(!byId.get(3).result.isError);
     assert.ok(byId.get(3).result.content[0].text.includes('helper-bot'));
     assert.equal(byId.get(null).error.code, -32700);
+
+    // A session started in a project sends its name, so its calls land in
+    // that project's room; after set_channel it follows the new room.
+    const projectSession = spawnSync(process.execPath, [helper, 'mcp'], {
+      env: { ...helperEnv, YAPPA_PROJECT: 'Moon Base' },
+      encoding: 'utf8',
+      timeout: 20000,
+      input: [
+        rpc(1, 'tools/call', { name: 'yappa_workspace_snapshot', arguments: {} }),
+        rpc(2, 'tools/call', { name: 'yappa_set_channel', arguments: { channel: 'dig-frenzy' } }),
+      ].join('\n'),
+    });
+    assert.equal(projectSession.status, 0, projectSession.stderr);
+    const projectReplies = new Map(
+      projectSession.stdout.trim().split('\n').map((line) => JSON.parse(line)).map((r) => [r.id, r]),
+    );
+    assert.equal(JSON.parse(projectReplies.get(1).result.content[0].text).activeChannel, 'moon-base');
+    assert.equal(JSON.parse(projectReplies.get(2).result.content[0].text).activeChannel, 'dig-frenzy');
+    const { detectProject, channelFromSetChannelReply } = await import(pathToFileURL(helper).href);
+    const home = path.join(testDir, 'home');
+    const noGit = () => '';
+    assert.equal(detectProject({ cwd: home, env: {}, home, git: noGit }), '');
+    assert.equal(detectProject({ cwd: path.join(home, 'Downloads'), env: {}, home, git: noGit }), '');
+    assert.equal(detectProject({ cwd: path.join(home, '.config', 'x'), env: {}, home, git: noGit }), '');
+    assert.equal(detectProject({ cwd: path.join(testDir, 'elsewhere'), env: {}, home, git: noGit }), '');
+    assert.equal(detectProject({ cwd: path.join(home, 'games', 'Tesla World'), env: {}, home, git: noGit }), 'Tesla World');
+    assert.equal(
+      detectProject({ cwd: path.join(home, 'code', 'yappa', 'server'), env: {}, home, git: () => path.join(home, 'code', 'yappa') }),
+      'yappa',
+    );
+    assert.equal(detectProject({ cwd: home, env: { YAPPA_PROJECT: 'Forced' }, home, git: noGit }), 'Forced');
+    assert.equal(detectProject({ cwd: path.join(home, 'x'), env: { YAPPA_PROJECT: '-' }, home, git: noGit }), '');
+    assert.equal(
+      channelFromSetChannelReply(
+        { method: 'tools/call', params: { name: 'set_channel' } },
+        { result: { isError: true, content: [{ text: 'nope' }] } },
+      ),
+      '',
+    );
 
     // A connector URL carries the key in the path for URL-only clients.
     const connector = runHelper(['connector']);
@@ -813,6 +913,11 @@ async function run() {
       (await call(owner.token, 'DELETE', `/api/agents/rooms/${digFrenzy.id}`)).status,
       200,
     );
+    for (const room of (await call(owner.token, 'GET', '/api/agents')).json.agents.rooms) {
+      if (room.slug !== 'general' && room.kind === 'project') {
+        assert.equal((await call(owner.token, 'DELETE', `/api/agents/rooms/${room.id}`)).status, 200);
+      }
+    }
     const general = (await call(owner.token, 'GET', '/api/agents')).json.agents.rooms;
     assert.deepEqual(general.map((room) => room.slug), ['general']);
     assert.equal(

@@ -3234,4 +3234,10 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   server over its LAN address where the public one is unreachable from
   inside (2026-12-10, after the owner's first invite was refused).
 - New permission `manageAgents` (owner and admins).
+- One room per game or project (2026-12-15): agents are told to call
+  `set_channel` with the project's name, which reuses that project's room
+  (names match ignoring case, spaces, hyphens, underscores) or creates it;
+  the helper also sends the session's project folder as `X-Yappa-Project`
+  so calls land in its room. Server-only change, shipped through Server
+  Updates. Details in AGENTS_AREA.md.
 - Not yet tried with a real agent CLI or on Unraid as of 2026-12-10.
