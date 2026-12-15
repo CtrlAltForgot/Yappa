@@ -307,6 +307,13 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
     );
   }
 
+  Future<void> _setThemeMode(YappaThemeMode mode) async {
+    await YappaAppearance.setThemeMode(mode);
+    if (!mounted) return;
+    setState(() {});
+    widget.onChanged();
+  }
+
   Future<void> _setGlowLevel(double value, {required bool save}) async {
     await YappaAppearance.setGlowLevel(value, save: save);
     if (!mounted) return;
@@ -459,6 +466,34 @@ class _YappaAppearanceSettingsState extends State<YappaAppearanceSettings> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          const _FieldLabel('Mode'),
+          SegmentedButton<YappaThemeMode>(
+            key: const ValueKey('theme-mode'),
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              selectedBackgroundColor: NewChatColors.accentSoft,
+              selectedForegroundColor: Colors.white,
+              foregroundColor: NewChatColors.textMuted,
+              side: BorderSide(color: NewChatColors.outline),
+            ),
+            segments: const [
+              ButtonSegment(
+                value: YappaThemeMode.dark,
+                icon: Icon(Icons.dark_mode_rounded, size: 18),
+                label: Text('Dark'),
+                tooltip: 'Your color with black',
+              ),
+              ButtonSegment(
+                value: YappaThemeMode.light,
+                icon: Icon(Icons.light_mode_rounded, size: 18),
+                label: Text('Light'),
+                tooltip: 'Your color with white',
+              ),
+            ],
+            selected: {YappaAppearance.themeMode},
+            onSelectionChanged: (value) => _setThemeMode(value.first),
           ),
           const SizedBox(height: 10),
           const _FieldLabel('Background'),
@@ -1552,8 +1587,8 @@ class _InfoPill extends StatelessWidget {
             ),
             TextSpan(
               text: value,
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: NewChatColors.foreground,
                 fontWeight: FontWeight.w800,
               ),
             ),

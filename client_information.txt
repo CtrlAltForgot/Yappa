@@ -90,6 +90,11 @@ independent review justify that claim.
   message box is a rounded pill that glows in your color while you type.
   App Settings > Appearance > Glow sets how bright the background color
   is. More screens will get this look in coming updates.
+- New: light mode. Pick Light under App Settings > Appearance > Mode and
+  Yappa becomes your accent color with white instead of with black. Your
+  color, glow and font stay the same, and Dark switches it back. It only
+  changes Yappa on this computer. A few screens that have not had their
+  makeover yet may still show a dark patch here and there.
 - Looking at a voice deck now shows call controls under the call: a Join
   button, or once you are in, microphone, sound, camera, screen share, the
   call time and Leave. The small controls under the channel list are still

@@ -1047,7 +1047,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
         child: Material(
           color: selected
               ? NewChatColors.accent.withValues(alpha: 0.22)
-              : Colors.white.withValues(alpha: 0.045),
+              : NewChatColors.veil(0.045),
           borderRadius: BorderRadius.circular(999),
           child: InkWell(
             key: ValueKey('brand-font-${id.isEmpty ? 'default' : id}'),
@@ -1077,7 +1077,7 @@ class _ServerAdminDialogState extends State<ServerAdminDialog> {
                         fontWeight: FontWeight.w700,
                         height: 1.1,
                         color: selected
-                            ? Colors.white
+                            ? NewChatColors.foreground
                             : NewChatColors.textMuted,
                       ),
                       id,

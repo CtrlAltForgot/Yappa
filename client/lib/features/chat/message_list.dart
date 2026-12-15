@@ -372,9 +372,7 @@ class _MessageTileState extends State<_MessageTile> {
             widget.showHeader ? 5 : 2,
           ),
           decoration: BoxDecoration(
-            color: _hovering
-                ? Colors.white.withValues(alpha: 0.028)
-                : Colors.transparent,
+            color: _hovering ? NewChatColors.veil(0.028) : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
           ),
           child: Stack(
@@ -997,7 +995,7 @@ class _LinkifiedMessageTextState extends State<_LinkifiedMessageText> {
     return Text.rich(
       TextSpan(
         style: TextStyle(
-          color: Colors.white,
+          color: NewChatColors.foreground,
           fontSize: 16,
           height: 1.35,
           fontFamily: widget.fontFamily,
@@ -1117,7 +1115,7 @@ class _LinkPreviewLoading extends StatelessWidget {
           height: 16,
           width: 220,
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
+            color: NewChatColors.veil(0.08),
             borderRadius: BorderRadius.circular(6),
           ),
         ),
@@ -1126,7 +1124,7 @@ class _LinkPreviewLoading extends StatelessWidget {
           height: 12,
           width: 180,
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.06),
+            color: NewChatColors.veil(0.06),
             borderRadius: BorderRadius.circular(6),
           ),
         ),
@@ -1296,7 +1294,7 @@ class _LinkPreviewLoadedState extends State<_LinkPreviewLoaded> {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.78),
+                          color: NewChatColors.veil(0.78),
                           height: 1.3,
                         ),
                       ),

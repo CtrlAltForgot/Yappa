@@ -3110,6 +3110,10 @@ The client is being redesigned to the direction the owner approved on
 ambient background that can be switched off and backs off by itself on slow
 computers. The rules, tokens and what is still to do are in
 `docs/internal/UI_DESIGN.md`. Client-only; no backend or schema change.
+Since 2026-12-15 there is also a light mode (accent with white, local
+preference `yappa_theme_mode`); new code must use
+`NewChatColors.foreground` and `veil()` instead of hard-coded white so both
+modes work.
 
 ## Release Principle
 

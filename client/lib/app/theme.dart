@@ -5,9 +5,13 @@ import 'yappa_fonts.dart';
 
 enum YappaAccentPreset { crimson, violet, ocean, emerald, amber, custom }
 
+/// Whether the window is your accent with black (dark) or with white (light).
+enum YappaThemeMode { dark, light }
+
 class NewChatColors {
-  // Near-black neutrals. The only color in the app is the member's accent,
-  // which fades into these (see [AmbientBackground]).
+  // The neutrals. The only color in the app is the member's accent, which
+  // fades into these (see [AmbientBackground]). Dark is near-black; light is
+  // near-white. [YappaAppearance] swaps them with the theme mode.
   static Color background = const Color(0xFF040405);
   static Color panel = const Color(0xFF0C0C0F);
   static Color panelAlt = const Color(0xFF121216);
@@ -16,20 +20,42 @@ class NewChatColors {
   static Color outline = const Color(0xFF24242B);
   static Color textMuted = const Color(0xFFA39FAB);
 
+  /// Text and icons on the neutrals: white in dark mode, near-black in light
+  /// mode. Text on an accent fill, a picture or video stays white.
+  static Color foreground = const Color(0xFFFFFFFF);
+
+  /// Whether the light neutrals are in use.
+  static bool get isLight => foreground.computeLuminance() < 0.5;
+
   /// Fill of the main window's fixed parts (server rail, channel list, top
   /// bar, member list, chat). Clear, so the ambient background shows through
   /// and the parts read as one surface. Menus and dialogs use [panel].
   static const Color chrome = Color(0x00000000);
 
+  /// [foreground] at [alpha]: a faint veil that lifts a part off the
+  /// background in either mode (white on dark, black on light).
+  static Color veil(double alpha) => foreground.withValues(alpha: alpha);
+
   /// A barely visible line, for the few places that still need a divider.
-  static const Color hairline = Color(0x0DFFFFFF);
+  static Color get hairline =>
+      isLight ? const Color(0x14000000) : const Color(0x0DFFFFFF);
 
   /// Hover fill for rows and icon buttons.
-  static const Color hover = Color(0x10FFFFFF);
+  static Color get hover =>
+      isLight ? const Color(0x0D000000) : const Color(0x10FFFFFF);
+
+  /// A surface with a touch of the accent, for selected chips and cards.
+  static Color get accentTint =>
+      Color.lerp(surface, accent, isLight ? 0.14 : 0.10)!;
 
   static Color accent = const Color(0xFF7B1424);
   static Color accentSoft = const Color(0xFFB02D41);
   static Color accentGlow = const Color(0xFFDA5368);
+
+  /// The accent's lightest shade. Same as [accentGlow] in dark mode; in
+  /// light mode [accentGlow] is darkened to read on white and this keeps the
+  /// light one for the background glow.
+  static Color accentLight = const Color(0xFFDA5368);
 
   static Color success = const Color(0xFF43C083);
   static Color warning = const Color(0xFFD0A146);
@@ -54,14 +80,22 @@ abstract final class YappaMotion {
 /// The accent fading into black: the filled look of selected servers and
 /// primary buttons.
 LinearGradient yappaAccentGradient() {
+  // In light mode the fill stays fully colored (white text sits on it) and
+  // brightens toward the corner instead of sinking into black.
   return LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [
-      NewChatColors.accentSoft,
-      NewChatColors.accent,
-      Color.lerp(NewChatColors.accent, Colors.black, 0.55)!,
-    ],
+    colors: NewChatColors.isLight
+        ? [
+            Color.lerp(NewChatColors.accentSoft, Colors.white, 0.18)!,
+            NewChatColors.accentSoft,
+            NewChatColors.accent,
+          ]
+        : [
+            NewChatColors.accentSoft,
+            NewChatColors.accent,
+            Color.lerp(NewChatColors.accent, Colors.black, 0.55)!,
+          ],
     stops: const [0, 0.6, 1],
   );
 }
@@ -72,10 +106,13 @@ LinearGradient yappaAccentGradient() {
 BoxDecoration yappaPanelDecoration({double radius = YappaRadii.card}) {
   return BoxDecoration(
     borderRadius: BorderRadius.circular(radius),
-    gradient: const LinearGradient(
+    // Light mode: mostly white panels, so the accent glow shows around them.
+    gradient: LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: [Color(0x13FFFFFF), Color(0x09FFFFFF)],
+      colors: NewChatColors.isLight
+          ? const [Color(0xD9FFFFFF), Color(0xB3FFFFFF)]
+          : const [Color(0x13FFFFFF), Color(0x09FFFFFF)],
     ),
   );
 }
@@ -131,6 +168,7 @@ class YappaAppearance {
   static const _interfaceFontKey = 'yappa_interface_font';
   static const _movingBackgroundKey = 'yappa_moving_background';
   static const _glowLevelKey = 'yappa_glow_level';
+  static const _themeModeKey = 'yappa_theme_mode';
   // Earlier font settings, read once to carry a choice over.
   static const _legacyFontPresetKey = 'yappa_font_preset';
   static const _legacyFontFamilyKey = 'yappa_font_family';
@@ -138,6 +176,10 @@ class YappaAppearance {
   static final ValueNotifier<int> notifier = ValueNotifier<int>(0);
 
   static YappaAccentPreset accentPreset = YappaAccentPreset.crimson;
+
+  /// Dark (accent with black, the default) or light (accent with white).
+  /// Local to this computer, like the accent.
+  static YappaThemeMode themeMode = YappaThemeMode.dark;
   static Color customAccentGlow = const Color(0xFFDA5368);
 
   /// The bundled font used for the whole interface, by [YappaFont.id], or
@@ -174,8 +216,45 @@ class YappaAppearance {
     glowLevel = (prefs.getDouble(_glowLevelKey) ?? defaultGlowLevel)
         .clamp(0.0, 1.0)
         .toDouble();
+    themeMode = YappaThemeMode.values.firstWhere(
+      (value) => value.name == prefs.getString(_themeModeKey),
+      orElse: () => YappaThemeMode.dark,
+    );
 
+    _applyThemeMode(themeMode);
     _applyAccentPreset(accentPreset);
+  }
+
+  static Future<void> setThemeMode(YappaThemeMode mode) async {
+    themeMode = mode;
+    _applyThemeMode(mode);
+    _applyAccentPreset(accentPreset);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_themeModeKey, mode.name);
+    notifier.value = notifier.value + 1;
+  }
+
+  static void _applyThemeMode(YappaThemeMode mode) {
+    switch (mode) {
+      case YappaThemeMode.dark:
+        NewChatColors.background = const Color(0xFF040405);
+        NewChatColors.panel = const Color(0xFF0C0C0F);
+        NewChatColors.panelAlt = const Color(0xFF121216);
+        NewChatColors.surface = const Color(0xFF17171C);
+        NewChatColors.surfaceSoft = const Color(0xFF202027);
+        NewChatColors.outline = const Color(0xFF24242B);
+        NewChatColors.textMuted = const Color(0xFFA39FAB);
+        NewChatColors.foreground = const Color(0xFFFFFFFF);
+      case YappaThemeMode.light:
+        NewChatColors.background = const Color(0xFFF6F6F8);
+        NewChatColors.panel = const Color(0xFFFFFFFF);
+        NewChatColors.panelAlt = const Color(0xFFF7F7F9);
+        NewChatColors.surface = const Color(0xFFF0F0F3);
+        NewChatColors.surfaceSoft = const Color(0xFFE6E6EB);
+        NewChatColors.outline = const Color(0xFFDCDCE2);
+        NewChatColors.textMuted = const Color(0xFF5F5B67);
+        NewChatColors.foreground = const Color(0xFF16161A);
+    }
   }
 
   static Future<void> setAccentPreset(YappaAccentPreset preset) async {
@@ -191,7 +270,7 @@ class YappaAppearance {
   static Future<void> setCustomAccentColor(Color color) async {
     customAccentGlow = color;
     accentPreset = YappaAccentPreset.custom;
-    _applyCustomAccentColor(color);
+    _applyAccentPreset(YappaAccentPreset.custom);
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_accentKey, YappaAccentPreset.custom.name);
@@ -256,6 +335,25 @@ class YappaAppearance {
   static String? get currentFontFamily => YappaFonts.familyFor(interfaceFontId);
 
   static void _applyAccentPreset(YappaAccentPreset preset) {
+    _applyPresetShades(preset);
+    NewChatColors.accentLight = NewChatColors.accentGlow;
+    if (NewChatColors.isLight) {
+      // On white, the glow shade is read as text, icons and focus rings, so
+      // it takes the stronger middle shade; the light glow would be too pale.
+      NewChatColors.accentGlow = _readableOnWhite(NewChatColors.accentSoft);
+    }
+  }
+
+  /// [color] darkened until it reads on white (contrast about 3.5:1).
+  static Color _readableOnWhite(Color color) {
+    var hsl = HSLColor.fromColor(color);
+    while (hsl.lightness > 0.15 && hsl.toColor().computeLuminance() > 0.25) {
+      hsl = hsl.withLightness(hsl.lightness - 0.02);
+    }
+    return hsl.toColor();
+  }
+
+  static void _applyPresetShades(YappaAccentPreset preset) {
     switch (preset) {
       case YappaAccentPreset.crimson:
         NewChatColors.accent = const Color(0xFF7B1424);
@@ -351,16 +449,25 @@ class YappaAppearance {
 }
 
 ThemeData buildYappaTheme() {
-  final colorScheme = ColorScheme.dark(
-    primary: NewChatColors.accentGlow,
-    secondary: NewChatColors.warning,
-    surface: NewChatColors.surface,
-    error: const Color(0xFFF17878),
-  );
+  final light = NewChatColors.isLight;
+  final colorScheme = light
+      ? ColorScheme.light(
+          primary: NewChatColors.accentGlow,
+          secondary: NewChatColors.warning,
+          surface: NewChatColors.surface,
+          onSurface: NewChatColors.foreground,
+          error: const Color(0xFFC62828),
+        )
+      : ColorScheme.dark(
+          primary: NewChatColors.accentGlow,
+          secondary: NewChatColors.warning,
+          surface: NewChatColors.surface,
+          error: const Color(0xFFF17878),
+        );
 
   return ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
+    brightness: light ? Brightness.light : Brightness.dark,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: NewChatColors.background,
     fontFamily: YappaAppearance.currentFontFamily,
@@ -413,7 +520,7 @@ ThemeData buildYappaTheme() {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: Colors.white,
+        foregroundColor: NewChatColors.foreground,
         side: BorderSide(color: NewChatColors.outline),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -422,7 +529,7 @@ ThemeData buildYappaTheme() {
     navigationRailTheme: NavigationRailThemeData(
       selectedIconTheme: IconThemeData(color: NewChatColors.accentGlow),
       selectedLabelTextStyle: TextStyle(
-        color: Colors.white,
+        color: NewChatColors.foreground,
         fontWeight: FontWeight.w700,
       ),
       unselectedIconTheme: IconThemeData(color: NewChatColors.textMuted),

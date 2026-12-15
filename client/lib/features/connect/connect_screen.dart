@@ -506,7 +506,7 @@ class _IntroPanel extends StatelessWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF241217),
+                      color: NewChatColors.accentTint,
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(color: const Color(0xFF6B2833)),
                     ),
@@ -772,7 +772,7 @@ class _ServerPickerTile extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         padding: EdgeInsets.zero,
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFF21141A) : NewChatColors.surface,
+          color: selected ? NewChatColors.accentTint : NewChatColors.surface,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
             color: selected ? NewChatColors.accentGlow : NewChatColors.outline,
@@ -806,17 +806,17 @@ class _ServerPickerTile extends StatelessWidget {
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: hasBanner
-                          ? const [
-                              Color(0x10000000),
-                              Color(0xA814171D),
-                              Color(0xEE161A20),
+                          ? [
+                              const Color(0x10000000),
+                              NewChatColors.background.withValues(alpha: 0.66),
+                              NewChatColors.background.withValues(alpha: 0.93),
                             ]
                           : [
                               selected
-                                  ? const Color(0xFF21141A)
+                                  ? NewChatColors.accentTint
                                   : NewChatColors.surface,
                               selected
-                                  ? const Color(0xFF1A1015)
+                                  ? NewChatColors.accentTint
                                   : NewChatColors.surface,
                             ],
                       begin: Alignment.topCenter,
@@ -916,7 +916,7 @@ class _ServerPickerTile extends StatelessWidget {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.78),
+                              color: NewChatColors.veil(0.78),
                               height: 1.3,
                             ),
                           ),
@@ -982,7 +982,7 @@ class _NodeMetaChip extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.88),
+              color: NewChatColors.veil(0.88),
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
