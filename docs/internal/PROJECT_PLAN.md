@@ -957,32 +957,30 @@ are described in BACKEND_UPDATES.md.
 - Read `../security/MESSAGING_E2EE.md` before changing persisted message or attachment
   encryption, MLS delivery, encrypted history, previews, or recovery behavior.
 - Persisted messaging E2EE is specified around RFC 9420 MLS with a native
-  OpenMLS bridge and libsodium secretstream attachments. OpenMLS 0.8.1,
-  RustCrypto 0.5.1, the mandatory RFC ciphersuite, and the transitive lock are
-  pinned. A documented MPL-2.0 HPKE 0.6.1 backport removes its unused
-  vulnerable libcrux provider chain and updates SHA3 to 0.0.10. The
-  2026-07-24 RustSec audit found zero vulnerabilities and one reviewed
-  non-runtime `cfg(hax)` unmaintained warning.
+  OpenMLS bridge and libsodium secretstream attachments. OpenMLS 0.10.0-rc.2,
+  RustCrypto 0.7.0-rc.2, the mandatory RFC ciphersuite, and the transitive
+  lock are pinned (moved from 0.8.1 on 2026-12-15 to clear RUSTSEC-2026-0620
+  and RUSTSEC-2026-0387; switch to stable 0.10.0 once published). The former
+  HPKE 0.6.1 backport is removed. The 2026-12-15 RustSec audit found zero
+  vulnerabilities and one reviewed non-runtime `cfg(hax)` unmaintained warning.
 - The native MLS state machine and versioned C ABI now cover device creation,
   KeyPackages, group creation, add/Welcome, self-update, removal,
   accept/reject rollback, commit processing, private applications,
   authenticated sender credential/signature-key output, and AES-256-GCM
   state export/import. The locked OpenMLS dependency set was fetched and all
-  seventeen Rust tests passed again on 2026-07-24. Flutter integration tests cover
+  eighteen Rust tests passed on 2026-12-15. Flutter integration tests cover
   messaging, state restart, tamper/context failure, rollback,
   removal/future exclusion, new-member history exclusion, offline replay,
   concurrent-commit rollback, application replay, and ABI ownership. Linux and
   Windows CMake builds package the bridge; a real Windows build/runtime test
-  remains open. The exact signed OpenMLS `v0.8.1` source archive
-  (`SHA-256
-  29427912c8190c029340194f56178266a04fc76658c03b5ebdad3df23e5d92f0`)
-  passed all 61 selected upstream vector runners on Linux, including the
-  mandatory RustCrypto ciphersuite. The new checksum-pinned repository runner
-  strips unused providers from a disposable copy, installs its committed
-  vector lockfile, and fails unless `cargo tree` proves Yappa's vendored HPKE
-  `0.6.1` is active. All 25 RustCrypto vector-reader tests passed against that
-  graph on Linux. Security CI plus Linux and Windows artifact jobs now enforce
-  the runner; hosted Windows execution remains open.
+  remains open. Saved state from the 0.8.1 bridge still imports and
+  interoperates, guarded by committed fixtures. The commit-pinned
+  `openmls-v0.10.0-rc.2` vector runner strips unused providers
+  from a disposable copy, installs its committed vector lockfile, and fails
+  unless it matches the crypto crate versions Yappa ships; all 13 RustCrypto
+  vector-reader runners passed on Linux on 2026-12-15. Security CI plus Linux
+  and Windows artifact jobs enforce the runner; hosted Windows execution
+  remains open.
 - Flutter local MLS state now serializes mutations, keeps only the wrapping
   key in OS secret storage, binds ciphertext to server/device context, uses
   recoverable atomic files, and enforces 0700/0600 on Unix. KeyPackage private

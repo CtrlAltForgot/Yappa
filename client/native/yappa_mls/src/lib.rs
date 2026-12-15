@@ -28,7 +28,7 @@ mod ffi;
 pub const YAPPA_MLS_ABI_VERSION: u32 = 4;
 
 /// Exact OpenMLS release reviewed and pinned by this bridge.
-pub const OPENMLS_VERSION: &str = "0.8.1";
+pub const OPENMLS_VERSION: &str = "0.10.0-rc.2";
 
 /// RFC 9420 mandatory-to-implement suite selected for the first Yappa format.
 pub const YAPPA_MLS_CIPHERSUITE: Ciphersuite =
@@ -1004,7 +1004,7 @@ mod tests {
         let provider = YappaProvider::default();
         let supported = provider.crypto().supported_ciphersuites();
 
-        assert_eq!(OPENMLS_VERSION, "0.8.1");
+        assert_eq!(OPENMLS_VERSION, "0.10.0-rc.2");
         assert_eq!(YAPPA_MLS_ABI_VERSION, 4);
         assert!(supported.contains(&YAPPA_MLS_CIPHERSUITE));
     }
@@ -1423,5 +1423,47 @@ mod tests {
             &encrypted
         )
         .is_err());
+    }
+
+    #[test]
+    fn state_saved_by_openmls_0_8_1_still_loads_and_interoperates() {
+        const FIXTURES: &str = "tests/fixtures/openmls-0.8.1";
+        let read = |name: &str| {
+            std::fs::read(format!("{}/{FIXTURES}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+        };
+        let key = [9u8; 32];
+        let group_id = b"yappa-text-v1|server|interop";
+        let alice =
+            MlsDevice::import_encrypted_state(&key, b"alice", &read("alice.state")).unwrap();
+        let bob = MlsDevice::import_encrypted_state(&key, b"bob", &read("bob.state")).unwrap();
+        assert_eq!(alice.epoch(group_id).unwrap(), 1);
+        assert_eq!(bob.epoch(group_id).unwrap(), 1);
+
+        let old = bob
+            .decrypt_application(group_id, &read("alice-to-bob.wire"))
+            .unwrap();
+        assert_eq!(old.plaintext, b"sent by 0.8.1");
+        assert_eq!(old.sender_credential, b"s|alice|d");
+        assert_eq!(
+            old.sender_signature_public_key,
+            alice.signature_public_key()
+        );
+
+        let reply = bob.encrypt_application(group_id, b"reply").unwrap();
+        assert_eq!(
+            alice
+                .decrypt_application(group_id, &reply)
+                .unwrap()
+                .plaintext,
+            b"reply"
+        );
+        let update = alice.prepare_self_update(group_id).unwrap();
+        assert_eq!(alice.accept_pending_commit(group_id).unwrap(), 2);
+        assert_eq!(bob.process_commit(group_id, &update.commit).unwrap(), 2);
+        let after = alice.encrypt_application(group_id, b"epoch 2").unwrap();
+        assert_eq!(
+            bob.decrypt_application(group_id, &after).unwrap().plaintext,
+            b"epoch 2"
+        );
     }
 }
