@@ -9,6 +9,13 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New: emojis in the message box. Press the smiley next to Send to open
+  an emoji menu: search by name, jump between groups, and find the ones
+  you used lately at the top. Hold Shift while clicking to pick several.
+  You can also type an emoji's name between colons, like :sob: for 😭 or
+  :fire: for 🔥, and it turns into the emoji as you type the last colon.
+  Start typing :so and Yappa suggests matching emojis; press Enter or Tab
+  to take one. Add reaction now opens the full emoji menu too.
 - New: statuses. Use the status button next to your name at the top to
   pick Online, Away, Do Not Disturb or Invisible. Invisible shows you as
   offline while you keep using Yappa. If you are Online, Yappa shows you

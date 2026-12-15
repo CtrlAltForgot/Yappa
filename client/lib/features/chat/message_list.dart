@@ -21,6 +21,7 @@ import '../../shared/avatar_image.dart';
 import '../../shared/network_asset_scope.dart';
 import '../../shared/window_activity.dart';
 import 'attachment_players.dart';
+import 'emoji_picker.dart';
 
 final RegExp _messageUrlRegex = RegExp(
   r'((?:https?:\/\/|www\.)[^\s<>()]+)',
@@ -312,26 +313,32 @@ class _MessageTileState extends State<_MessageTile> {
     if (toggle == null) return;
     final emoji = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        backgroundColor: NewChatColors.panel,
-        title: const Text('React'),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-            child: Wrap(
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
               spacing: 8,
               runSpacing: 8,
               children: ['👍', '❤️', '😂', '🎉', '😮', '😢']
                   .map(
                     (value) => ActionChip(
-                      label: Text(value, style: const TextStyle(fontSize: 22)),
+                      label: Text(value, style: yappaEmojiTextStyle(22)),
                       onPressed: () => Navigator.of(dialogContext).pop(value),
                     ),
                   )
                   .toList(),
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            EmojiPicker(
+              onPicked: (value, {required keepOpen}) =>
+                  Navigator.of(dialogContext).pop(value),
+              onClose: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
+        ),
       ),
     );
     if (emoji != null) {
