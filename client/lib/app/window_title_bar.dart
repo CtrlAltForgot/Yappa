@@ -257,7 +257,7 @@ class _WindowButtonState extends State<_WindowButton> {
     }
     final Color foreground;
     if (_hovered) {
-      foreground = Colors.white;
+      foreground = NewChatColors.foreground;
     } else if (widget.active) {
       foreground = NewChatColors.textMuted;
     } else {

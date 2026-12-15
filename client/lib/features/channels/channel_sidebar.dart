@@ -1089,7 +1089,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                                         option.icon,
                                         size: 22,
                                         color: isSelected
-                                            ? Colors.white
+                                            ? NewChatColors.foreground
                                             : NewChatColors.textMuted,
                                       ),
                                     );
@@ -1835,7 +1835,7 @@ class _CategorySettingsDialogState extends State<_CategorySettingsDialog> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Material(
-        color: selected ? const Color(0xFF23151B) : Colors.transparent,
+        color: selected ? NewChatColors.accentTint : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
@@ -1847,7 +1847,9 @@ class _CategorySettingsDialogState extends State<_CategorySettingsDialog> {
                 Icon(
                   icon,
                   size: 17,
-                  color: selected ? Colors.white : NewChatColors.textMuted,
+                  color: selected
+                      ? NewChatColors.foreground
+                      : NewChatColors.textMuted,
                 ),
                 const SizedBox(width: 10),
                 Flexible(
@@ -1857,7 +1859,9 @@ class _CategorySettingsDialogState extends State<_CategorySettingsDialog> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                      color: selected ? Colors.white : NewChatColors.textMuted,
+                      color: selected
+                          ? NewChatColors.foreground
+                          : NewChatColors.textMuted,
                     ),
                   ),
                 ),
@@ -2143,7 +2147,9 @@ class _CategoryHeaderState extends State<_CategoryHeader> {
 
   @override
   Widget build(BuildContext context) {
-    final color = _hovering ? Colors.white : NewChatColors.textMuted;
+    final color = _hovering
+        ? NewChatColors.foreground
+        : NewChatColors.textMuted;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovering = true),
@@ -2238,7 +2244,9 @@ class _AppTileState extends State<_AppTile> {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = widget.selected ? Colors.white : NewChatColors.textMuted;
+    final foreground = widget.selected
+        ? NewChatColors.foreground
+        : NewChatColors.textMuted;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: MouseRegion(
@@ -2382,15 +2390,15 @@ class _DragFeedback extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: Colors.white),
+            Icon(icon, size: 18, color: NewChatColors.foreground),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: NewChatColors.foreground,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -2436,10 +2444,10 @@ class _ServerHeader extends StatelessWidget {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: hasBanner
-                      ? const [
-                          Color(0x26000000),
-                          Color(0x8A040405),
-                          Color(0xF2040405),
+                      ? [
+                          const Color(0x26000000),
+                          NewChatColors.background.withValues(alpha: 0.54),
+                          NewChatColors.background.withValues(alpha: 0.95),
                         ]
                       : const [NewChatColors.chrome, NewChatColors.chrome],
                   begin: Alignment.topCenter,
@@ -2477,7 +2485,7 @@ class _ServerHeader extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: hasBanner
-                                    ? Colors.white.withValues(alpha: 0.84)
+                                    ? NewChatColors.veil(0.84)
                                     : NewChatColors.textMuted,
                                 fontSize: 12,
                                 height: 1.2,
@@ -2560,7 +2568,7 @@ class _ChannelTileState extends State<_ChannelTile> {
                             ? FontWeight.w800
                             : FontWeight.w600,
                         color: widget.selected
-                            ? Colors.white
+                            ? NewChatColors.foreground
                             : NewChatColors.textMuted,
                       ),
                     ),
@@ -2669,7 +2677,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                                   ? FontWeight.w800
                                   : FontWeight.w600,
                               color: widget.selected
-                                  ? Colors.white
+                                  ? NewChatColors.foreground
                                   : NewChatColors.textMuted,
                             ),
                           ),
@@ -2699,7 +2707,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                               vertical: 5,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF17171C),
+                              color: NewChatColors.surface,
                               borderRadius: BorderRadius.circular(999),
                               border: Border.all(color: NewChatColors.outline),
                             ),
@@ -2707,7 +2715,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                               '$occupancy',
                               style: TextStyle(
                                 color: widget.selected
-                                    ? Colors.white
+                                    ? NewChatColors.foreground
                                     : NewChatColors.textMuted,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12,
@@ -2839,7 +2847,7 @@ class _VoiceDeckTileState extends State<_VoiceDeckTile> {
                                                     vertical: 4,
                                                   ),
                                               decoration: BoxDecoration(
-                                                color: const Color(0xFF17171C),
+                                                color: NewChatColors.surface,
                                                 borderRadius:
                                                     BorderRadius.circular(999),
                                                 border: Border.all(
@@ -2916,7 +2924,9 @@ class _ChannelGlyphPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = selected ? Colors.white : NewChatColors.textMuted;
+    final iconColor = selected
+        ? NewChatColors.foreground
+        : NewChatColors.textMuted;
     final parsed = _parseChannelGlyph(glyph);
 
     if (parsed is _EmojiGlyph) {
@@ -2961,7 +2971,7 @@ class _ChoiceChipButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF23151B) : const Color(0xFF17171C),
+            color: selected ? NewChatColors.accentTint : NewChatColors.surface,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
               color: selected
@@ -2972,7 +2982,9 @@ class _ChoiceChipButton extends StatelessWidget {
           child: Text(
             label,
             style: TextStyle(
-              color: selected ? Colors.white : NewChatColors.textMuted,
+              color: selected
+                  ? NewChatColors.foreground
+                  : NewChatColors.textMuted,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -3002,7 +3014,7 @@ class _GlyphGridButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         child: Container(
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF23151B) : const Color(0xFF17171C),
+            color: selected ? NewChatColors.accentTint : NewChatColors.surface,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: selected

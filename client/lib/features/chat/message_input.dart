@@ -601,7 +601,7 @@ class MessageInputState extends State<MessageInput> {
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF241217),
+                  color: NewChatColors.accentTint,
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(color: const Color(0xFF6B2833)),
                 ),

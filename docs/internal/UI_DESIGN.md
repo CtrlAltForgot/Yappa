@@ -36,6 +36,41 @@ visible. The owner is the frontend designer: visible changes need his eyes.
 - `YappaRadii` (row 12, control 16, card 22, sheet 28) and `YappaMotion`
   (feedback 120 ms, enter 220 ms, ease-out cubic).
 
+## Light mode
+
+Added 2026-12-15 at the owner's request: "the UI is your chosen color and
+white instead of your chosen color and black". App Settings > Appearance >
+Mode (Dark / Light), local preference `yappa_theme_mode`, default dark.
+Client-only, like the accent.
+
+- `YappaAppearance.setThemeMode` swaps the neutrals in `NewChatColors`
+  (background F6F6F8, panel FFFFFF, surface F0F0F3, outline DCDCE2, muted
+  text 5F5B67) and sets `NewChatColors.foreground` to 16161A. `isLight`
+  tells code which mode is on; `buildYappaTheme()` switches to a light
+  `ColorScheme` and `Brightness.light`.
+- Rules for new code: text and icons on a neutral use
+  `NewChatColors.foreground`, never `Colors.white`; faint overlays use
+  `NewChatColors.veil(alpha)` (white on dark, black on light), and
+  `hairline` and `hover` already follow the mode. White stays white on an
+  accent fill, a picture, a video or a black scrim. `accentTint` is a
+  surface with a touch of the accent for selected chips and cards.
+- On white the light accent shade is too pale for text, icons and focus
+  rings, so in light mode `accentGlow` is the middle shade darkened until
+  its luminance is at most 0.25 (about 3.5:1 on white). `accentLight`
+  keeps the undarkened light shade for the background glow. The background
+  glow uses the middle shade instead of the dark one, which turned grey on
+  white. `yappaAccentGradient()` brightens toward its corner instead of
+  sinking into black; `yappaPanelDecoration()` is mostly-white panels.
+- Many widgets read `NewChatColors` directly and some are const, so on a
+  mode change `app.dart` marks every element for rebuild once after the
+  frame. Open dialogs keep their state.
+- Checked 2026-12-15 by rendering the channel list, chat and Appearance
+  page in both modes in widget tests with real fonts; dark looked the same
+  as before. Not yet seen in a real build. Screens listed under "Not done"
+  below, and anything with hard-coded dark hex colors (some connect screen
+  and DJ details, video and picture viewers on purpose), may still show
+  dark patches in light mode.
+
 ## Ambient background (`client/lib/app/ambient_background.dart`)
 
 One painted layer behind the whole window: the accent fading in from the left
@@ -53,8 +88,7 @@ loops). Modeled on the owner's gaze project.
 - App Settings > Appearance > Glow sets how strong the background is (local
   preference `yappa_glow_level`, 0 to 1, default 0.35). Above the default
   the color also moves toward the lightest accent shade. The owner asked
-  for a lighter option on 2026-12-10. A real light theme does not exist;
-  white text is assumed all over the client.
+  for a lighter option on 2026-12-10.
 - It measures frame times while moving. If the typical frame is slower than
   8 ms for three windows of 30 frames in a row, it halves its pace (10, 5)
   and then stops until the next start.

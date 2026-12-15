@@ -170,7 +170,9 @@ class _BarButtonState extends State<_BarButton> {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = _hovered ? Colors.white : const Color(0xFFD5DAE4);
+    final foreground = _hovered
+        ? NewChatColors.foreground
+        : Color.lerp(NewChatColors.textMuted, NewChatColors.foreground, 0.6)!;
     return Semantics(
       button: true,
       label: widget.label,
@@ -192,9 +194,7 @@ class _BarButtonState extends State<_BarButton> {
             padding: const EdgeInsets.symmetric(horizontal: 7),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: _hovered
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.transparent,
+              color: _hovered ? NewChatColors.veil(0.08) : Colors.transparent,
               borderRadius: BorderRadius.circular(9),
             ),
             child: IconTheme.merge(

@@ -80,7 +80,6 @@ else()
 endif()
 file(GLOB_RECURSE YAPPA_MLS_SOURCES CONFIGURE_DEPENDS
   "${YAPPA_MLS_DIR}/src/*.rs"
-  "${YAPPA_MLS_DIR}/vendor/hpke-rs/src/*.rs"
 )
 add_custom_command(
   OUTPUT "${YAPPA_MLS_TARGET_DIR}/${YAPPA_MLS_PROFILE_DIR}/libyappa_mls.so"
@@ -96,7 +95,6 @@ add_custom_command(
   DEPENDS
     "${YAPPA_MLS_DIR}/Cargo.toml"
     "${YAPPA_MLS_DIR}/Cargo.lock"
-    "${YAPPA_MLS_DIR}/vendor/hpke-rs/Cargo.toml"
     ${YAPPA_MLS_SOURCES}
   WORKING_DIRECTORY "${YAPPA_MLS_DIR}"
   VERBATIM

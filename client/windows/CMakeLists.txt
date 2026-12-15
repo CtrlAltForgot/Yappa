@@ -60,7 +60,6 @@ set(YAPPA_MLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/yappa_mls")
 set(YAPPA_MLS_TARGET_DIR "${CMAKE_BINARY_DIR}/yappa_mls")
 file(GLOB_RECURSE YAPPA_MLS_SOURCES CONFIGURE_DEPENDS
   "${YAPPA_MLS_DIR}/src/*.rs"
-  "${YAPPA_MLS_DIR}/vendor/hpke-rs/src/*.rs"
 )
 add_custom_target(yappa_mls_native ALL
   # Rust panic/location strings otherwise retain the Windows builder account
@@ -77,7 +76,6 @@ add_custom_target(yappa_mls_native ALL
   SOURCES
     "${YAPPA_MLS_DIR}/Cargo.toml"
     "${YAPPA_MLS_DIR}/Cargo.lock"
-    "${YAPPA_MLS_DIR}/vendor/hpke-rs/Cargo.toml"
     ${YAPPA_MLS_SOURCES}
   WORKING_DIRECTORY "${YAPPA_MLS_DIR}"
   VERBATIM

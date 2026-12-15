@@ -743,14 +743,13 @@ operating-system temporary
 directory until its ordinary cleanup/reboot policy runs; Yappa does not claim
 secure deletion from SSDs or journaling filesystems.
 
-OpenMLS 0.8.1 and its RustCrypto provider are locked to exact versions and the
-RFC mandatory X25519/AES-128-GCM/SHA-256/Ed25519 suite. A local MPL-2.0
-source-compatible HPKE 0.6.1 backport is necessary because the published
-manifest locks vulnerable, unused libcrux-provider packages and libcrux-sha3
-0.0.8. The backport keeps the HPKE implementation unchanged, removes that
-unused provider dependency, and selects fixed libcrux-sha3 0.0.10. The
-2026-07-24 RustSec run found zero vulnerabilities and one reviewed
-non-runtime `cfg(hax)` unmaintained proc-macro warning.
+OpenMLS 0.10.0-rc.2 and its RustCrypto provider 0.7.0-rc.2 are locked to
+exact versions and the RFC mandatory X25519/AES-128-GCM/SHA-256/Ed25519 suite.
+The former local HPKE 0.6.1 backport is removed: HPKE 0.8.2 no longer locks
+the vulnerable libcrux chain. Saved state from the OpenMLS 0.8.1 bridge still
+imports, guarded by committed fixtures. The 2026-12-15 RustSec run found zero
+vulnerabilities and one reviewed non-runtime `cfg(hax)` unmaintained
+proc-macro warning. Details: `MESSAGING_E2EE.md`.
 
 The inactive storage boundary is implemented locally. Channel rows carry an
 explicit encryption mode/version, existing rows migrate to legacy version
@@ -1919,19 +1918,14 @@ Before public DMs, Yappa must additionally define and verify:
 
 Native MLS dependency audit, 2026-12-08: `cargo audit` reported five new
 advisories against the pinned OpenMLS 0.8.1 / RustCrypto tree. The three
-`serde_json` advisories (RUSTSEC-2026-0649, -0650, -0659) are resolved by
-locking `serde_json` 1.0.157. Two remain and keep the audit gate failing; no
-exception has been recorded for either:
-
-- RUSTSEC-2026-0620 (`curve25519-dalek` 4.1.3, AVX-512 scalar multiplication).
-  The advisory states that 4.0.0-4.1.3 are affected only when compiled with a
-  nightly compiler; Yappa builds with the pinned stable toolchain in
-  `rust-toolchain.toml`.
-- RUSTSEC-2026-0387 (`crypto-bigint` 0.5.5, non-constant-time big-integer
-  operations). The crate is present through the RustCrypto provider's
-  NIST-curve support; Yappa pins
-  `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` and rejects key packages for
-  other ciphersuites.
+`serde_json` advisories (RUSTSEC-2026-0649, -0650, -0659) were resolved by
+locking `serde_json` 1.0.157. The remaining two, RUSTSEC-2026-0620
+(`curve25519-dalek` 4.1.3, AVX-512 scalar multiplication) and
+RUSTSEC-2026-0387 (`crypto-bigint` 0.5.5, non-constant-time operations), kept
+the audit gate failing until 2026-12-15, when the bridge moved to OpenMLS
+0.10.0-rc.2 with `curve25519-dalek` 5.1.0 and `crypto-bigint` 0.7.12. The
+audit now reports zero vulnerabilities and no exception was needed. Replace
+the release candidate with stable OpenMLS 0.10.0 when it is published.
 
 Neither has a patched release compatible with the pinned tree. Clearing the
 gate needs an OpenMLS and crypto-provider upgrade, or an owner-approved,
@@ -2139,18 +2133,16 @@ container: it reads only `.env` and the same verified release.
   dependency, path, secret-marker, and packaging inspections. Exact-candidate
   hosted Windows and macOS artifact evidence is recorded below; hosted Linux
   remains pending because its required self-hosted runner was unavailable.
-- The official fixtures omitted from the OpenMLS crates.io package were run
-  from the exact signed `openmls-v0.8.1` release archive on Linux. Its
-  SHA-256 was
-  `29427912c8190c029340194f56178266a04fc76658c03b5ebdad3df23e5d92f0`;
-  61 upstream vector runners passed with zero failures, including the
-  mandatory RustCrypto ciphersuite. A checksum-pinned repository runner now
-  creates a RustCrypto-only disposable workspace, uses a committed vector
-  lockfile, and fails unless `cargo tree` proves Yappa's vendored HPKE `0.6.1`
-  is active. All 25 official vector-reader tests passed against that exact
-  graph on Linux. Security CI and every desktop artifact job enforce the
-  runner. Exact-candidate hosted Windows and macOS jobs now enforce it
-  successfully; hosted Linux remains a release gate.
+- The official fixtures omitted from the OpenMLS crates.io package are run
+  from the `openmls-v0.10.0-rc.2` tag, pinned to commit
+  `eb8d07c83e76deee2b629261c4184f60ef755bf8`. The repository runner creates a
+  RustCrypto-only disposable workspace, uses a committed vector lockfile, and
+  fails unless that lockfile matches the HPKE, provider, dalek, `p256` and
+  `crypto-bigint` versions Yappa ships and the libcrux provider is absent.
+  All 13 official vector-reader runners passed on Linux on 2026-12-15.
+  Security CI and every desktop artifact job enforce the runner. The earlier
+  OpenMLS 0.8.1 archive run (61 runners) is superseded; hosted Linux remains a
+  release gate.
 - Pin and verify critical dependencies and container images.
 - The 2026-07-23 backend audit originally reported nine dependency advisories
   (four moderate and five high) across Express, Multer, Socket.IO, Engine.IO,

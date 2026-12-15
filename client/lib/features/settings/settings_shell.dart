@@ -280,7 +280,9 @@ class _SettingsSidebarItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final background = selected ? NewChatColors.surface : Colors.transparent;
     final borderColor = selected ? NewChatColors.outline : Colors.transparent;
-    final foreground = selected ? Colors.white : NewChatColors.textMuted;
+    final foreground = selected
+        ? NewChatColors.foreground
+        : NewChatColors.textMuted;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -313,7 +315,9 @@ class _SettingsSidebarItem extends StatelessWidget {
                   child: Icon(
                     icon,
                     size: 18,
-                    color: selected ? Colors.white : NewChatColors.textMuted,
+                    color: selected
+                        ? NewChatColors.foreground
+                        : NewChatColors.textMuted,
                   ),
                 ),
                 const SizedBox(width: 11),

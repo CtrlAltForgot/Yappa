@@ -2,6 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/theme.dart';
+
 /// Event details use a small formatting language, stored as plain text so
 /// older clients still show something readable:
 ///
@@ -247,7 +249,9 @@ class _CalendarRichTextState extends State<CalendarRichText> {
     }
     return Text.rich(
       TextSpan(children: spans),
-      style: widget.style ?? const TextStyle(height: 1.35, color: Colors.white),
+      style:
+          widget.style ??
+          TextStyle(height: 1.35, color: NewChatColors.foreground),
     );
   }
 }
