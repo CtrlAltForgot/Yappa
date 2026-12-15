@@ -102,6 +102,18 @@ guidance said to create a room "only if nothing fits", and agents stayed in
   `detectProject` on home, Downloads, hidden, outside-home, plain and git
   folders. Not yet tried with a real Claude Code or Claude desktop session.
 
+## The server's address in a browser
+
+Found 2026-12-15: a friend asked Claude desktop to "open" his server, and
+its built-in browser showed Express's bare "Cannot GET /". Yappa has no web
+app, so `GET /` and `GET /agents` now serve a short page (`landingPage` in
+`agents.js`, route in `server.js`) with the server's name, where people get
+the app, and for agents: use the `yappa_*` tools (snapshot, then
+`set_channel` with the project's name), or the helper's `call` command, or
+ask a person for an invitation. Its CSP allows inline styles only, no
+scripts. `MCP_INSTRUCTIONS` also says never to open the server's address in
+a browser. Verified in `agents_integration.js` (status, type, CSP, text).
+
 ## Invitation flow
 
 1. A person presses Invite agent. `POST /api/agents/invites` returns a code

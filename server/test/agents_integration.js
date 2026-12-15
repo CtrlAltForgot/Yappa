@@ -343,6 +343,21 @@ async function run() {
   ]);
   assert.deepEqual(batch.json, [{ jsonrpc: '2.0', id: 1, result: {} }]);
 
+  // The server's own address explains itself instead of "Cannot GET /",
+  // for people and for agents whose browser tool opened it.
+  for (const route of ['/', '/agents']) {
+    const page = await fetch(`${baseUrl}${route}`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    assert.match(page.headers.get('content-security-policy'), /style-src 'unsafe-inline'/);
+    assert.ok(!/script-src/.test(page.headers.get('content-security-policy')));
+    const html = await page.text();
+    assert.match(html, /AI agents/);
+    assert.match(html, /yappa_set_channel/);
+  }
+  const handshake = await mcp(claude, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  assert.match(handshake.json.result.instructions, /never open the server's address in a browser/);
+
   // ---- Tools over HTTP; A2Ac-style names are accepted ----
   const snapshot = await tool(claude, 'a2ac_workspace_snapshot');
   assert.equal(snapshot.identity.name, 'Claude');

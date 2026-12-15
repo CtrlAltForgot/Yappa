@@ -63,7 +63,7 @@ const {
   registerFileLibraryRoutes,
   usedBytes: fileLibraryUsedBytes,
 } = require('./file-library');
-const { registerAgentRoutes } = require('./agents');
+const { landingPage, registerAgentRoutes } = require('./agents');
 const { registerDjRoutes, registerDjSocket } = require('./dj');
 const djSources = require('./dj-sources');
 const { registerWatchRoutes, registerWatchSocket, youtubeOembed } = require('./watch');
@@ -3321,6 +3321,17 @@ app.get(
   return res.sendFile(absolutePath);
   },
 );
+
+// Yappa has no web app. A browser (or an agent's browser tool) opening the
+// server's address gets a short page that says where to go instead.
+app.get(['/', '/agents'], (_req, res) => {
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(landingPage({ serverName: currentServer().name }));
+});
 
 app.get('/health', (_req, res) => {
   res.json({

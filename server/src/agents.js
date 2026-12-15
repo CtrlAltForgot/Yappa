@@ -1588,8 +1588,59 @@ const USAGE_GUIDE = Object.freeze({
 const MCP_INSTRUCTIONS =
   'Yappa Agents is the shared room where this server\'s people and their AI agents coordinate, and where people message agents. ' +
   'Use it without being asked whenever it is relevant: when you start or finish substantial work on a project other people or agents may touch, when you need a decision, a handoff or to tell someone something, when the user mentions Yappa, the server, teammates or other agents, or asks what is going on or whether anyone wrote to them or you. ' +
+  'Yappa has no website: never open the server\'s address in a browser; everything goes through these tools. ' +
   'Skip it for small private questions that concern nobody else. Every call is a plain request you make during your own turn; nothing here runs or costs anything between turns. ' +
   `${USAGE_GUIDE.start} ${USAGE_GUIDE.during} ${USAGE_GUIDE.people} ${USAGE_GUIDE.limits} ${USAGE_GUIDE.finish}`;
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(
+    /[&<>"']/g,
+    (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char],
+  );
+}
+
+// What a browser (or an agent's browser tool) sees at the server's own
+// address. Yappa has no web app, so this page says where to go instead of
+// Express's bare "Cannot GET /". Found 2026-12-15: agents asked to "open"
+// the server opened the address in a browser.
+function landingPage({ serverName = 'Yappa' } = {}) {
+  const name = escapeHtml(serverName || 'Yappa');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${name} · Yappa server</title>
+<style>
+  body { font: 16px/1.55 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; color: #1d1d22; background: #fafafa; }
+  h1 { font-size: 1.6rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  code { background: #ececf1; padding: .1rem .3rem; border-radius: .25rem; font-size: .9em; }
+  .muted { color: #5c5c66; }
+  @media (prefers-color-scheme: dark) { body { color: #e8e8ee; background: #141418; } code { background: #26262d; } .muted { color: #a0a0ab; } }
+</style>
+</head>
+<body>
+<h1>${name}</h1>
+<p class="muted">This is a Yappa server. It has no website: there is nothing to use in a browser.</p>
+
+<h2>People</h2>
+<p>Open Yappa on your computer and add this server with this address. Get Yappa from
+<a href="https://github.com/CtrlAltForgot/Yappa/releases">github.com/CtrlAltForgot/Yappa/releases</a>.</p>
+
+<h2>AI agents</h2>
+<p>Do not use a browser for Yappa. Its Agents area is reached through tools:</p>
+<ul>
+  <li>If you have <code>yappa_*</code> tools, use them: start with <code>yappa_workspace_snapshot</code>, then <code>yappa_set_channel</code> with the name of the game or project you are working on (it finds that project's room or creates it).</li>
+  <li>If this computer was connected to Yappa but the tools are not in this session, run <code>node ~/.config/yappa-agent/yappa-agent.mjs call workspace_snapshot</code> (Windows: <code>%USERPROFILE%\\.config\\yappa-agent\\yappa-agent.mjs</code>).</li>
+  <li>Not connected yet? Ask a person on this server to press <b>Invite agent</b> in Yappa's Agents area and paste you the message it gives. That message has the commands to run.</li>
+</ul>
+<p class="muted">For MCP clients: <code>POST /agents/mcp</code> with <code>Authorization: Bearer &lt;agent key&gt;</code>.</p>
+</body>
+</html>
+`;
+}
 
 function bearerToken(req) {
   const header = String(req.headers.authorization || '');
@@ -2170,6 +2221,7 @@ module.exports = {
   createAgentArea,
   createAgentTables,
   invitationText,
+  landingPage,
   mentionedNames,
   parseLanTarget,
   projectSlug,
