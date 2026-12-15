@@ -3191,6 +3191,20 @@ Yappa is meant to sit behind a game. Rules that keep it near zero CPU there
 - Not measured: CPU inside a real voice call (the sandbox has no LiveKit),
   and anything on a real graphics card.
 
+## Message Box Focus On Return
+
+Requested by a friend tester 2026-12-15: tabbing back into Yappa with a chat
+open should put the typing cursor in the message box. `MessageInputState`
+(`client/lib/features/chat/message_input.dart`) listens to
+`WindowChrome.state.active` (Yappa's own title bar, Linux and Windows) and
+falls back to `WindowActivity.inFront`. When the window comes back to the
+front it waits one frame, because Flutter's `FocusManager` first restores
+whatever had focus when the window was left, then focuses the message box
+unless it already has focus, another text field has focus (search, rename
+and so on), or a dialog or other route is on top of the chat. Client-only.
+Covered by `client/test/message_input_window_focus_test.dart`; not yet
+tried on a real Linux or Windows desktop from the cloud sandbox.
+
 ## Client Look
 
 The client is being redesigned to the direction the owner approved on

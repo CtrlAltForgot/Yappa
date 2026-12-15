@@ -16,6 +16,10 @@ independent review justify that claim.
   :fire: for 🔥, and it turns into the emoji as you type the last colon.
   Start typing :so and Yappa suggests matching emojis; press Enter or Tab
   to take one. Add reaction now opens the full emoji menu too.
+- When you tab back into Yappa with a chat open, the typing cursor is
+  already in the message box, so you can start typing without clicking it.
+  If you were typing somewhere else, like a search box, or a window such
+  as Settings is open, Yappa leaves the cursor where it was.
 - New: you can now highlight message text with the mouse and copy it with
   Ctrl+C. Right-click a message for Copy Text (or Copy Selection when you
   have part of it highlighted) and Quote. Quote, also on the button that
