@@ -333,7 +333,7 @@ void main() {
     });
   });
 
-  testWidgets('status menu lists the four statuses and picks one', (
+  testWidgets('profile menu picks a status and opens Profile Settings', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
@@ -353,29 +353,58 @@ void main() {
         openChannel: (_, _) {},
       ),
     );
+    var profileOpened = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Center(
             child: ListenableBuilder(
               listenable: controller,
-              builder: (context, _) =>
-                  PresenceStatusButton(controller: controller),
+              builder: (context, _) => Builder(
+                builder: (buttonContext) => InkWell(
+                  key: const ValueKey('profile-button'),
+                  onTap: () {
+                    final box = buttonContext.findRenderObject() as RenderBox;
+                    showPresenceStatusMenu(
+                      context: buttonContext,
+                      controller: controller,
+                      anchor: box.localToGlobal(Offset.zero) & box.size,
+                      onProfileSettings: () => profileOpened += 1,
+                    );
+                  },
+                  child: AvatarWithPresence(
+                    presence: controller.shownStatus.wireName,
+                    avatar: const SizedBox(width: 22, height: 22),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
-    expect(find.text('Online'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('presence-status-button')));
+    expect(
+      find.byKey(const ValueKey('avatar-presence-online')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('profile-button')));
     await tester.pumpAndSettle();
-    for (final label in ['Away', 'Do Not Disturb', 'Invisible']) {
+    for (final label in ['Online', 'Away', 'Do Not Disturb', 'Invisible']) {
       expect(find.text(label), findsOneWidget);
     }
+    expect(find.text('Profile Settings'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('presence-status-dnd')));
     await tester.pumpAndSettle();
     expect(controller.status, PresenceStatus.dnd);
-    expect(find.text('Do Not Disturb'), findsOneWidget);
+    expect(find.byKey(const ValueKey('avatar-presence-dnd')), findsOneWidget);
+    expect(profileOpened, 0);
+
+    await tester.tap(find.byKey(const ValueKey('profile-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('profile-settings-item')));
+    await tester.pumpAndSettle();
+    expect(profileOpened, 1);
+    expect(controller.status, PresenceStatus.dnd);
     controller.dispose();
   });
 

@@ -26,8 +26,9 @@ independent review justify that claim.
   shows when you hover over a message, puts that message into your message
   box as a quote so you can answer under it. Lines that start with "> "
   show as a quote, with a bar down the left side.
-- New: statuses. Use the status button next to your name at the top to
-  pick Online, Away, Do Not Disturb or Invisible. Invisible shows you as
+- New: statuses. Click your picture and name at the top left to pick
+  Online, Away, Do Not Disturb or Invisible; Profile Settings is under
+  them in the same menu. A colored dot on your picture shows your status. Invisible shows you as
   offline while you keep using Yappa. If you are Online, Yappa shows you
   as Away after 20 minutes without touching your PC, or after it wakes
   from sleep, until you use it again. You can turn that off in Settings >
