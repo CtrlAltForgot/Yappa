@@ -223,7 +223,7 @@ class CloneEngine {
             warm: body.warm === true,
             busy: body.busy === true,
             model: String(body.model || '').slice(0, 80),
-            reason: body.available === true ? null : String(body.reason || 'The engine is not ready').slice(0, 120),
+            reason: body.available === true ? null : describeUnready(body),
           };
         }
       } catch {
@@ -292,6 +292,20 @@ class CloneEngine {
     }
     return wav;
   }
+}
+
+/** Why the worker cannot take a clip, with the numbers that explain it. */
+function describeUnready(body) {
+  const reason = String(body.reason || 'The engine is not ready').slice(0, 120);
+  const free = Number(body.freeMiB);
+  if (/memory/i.test(reason) && Number.isFinite(free) && free >= 0) {
+    return body.warm === true
+      ? `${reason} (${Math.round(free)} MB free)`
+      : `${reason} (${Math.round(free)} MB free; loading the model needs about 5000 MB)`;
+  }
+  const util = Number(body.utilization);
+  if (/GPU is busy/i.test(reason) && Number.isFinite(util)) return `${reason} (${Math.round(util)}% in use)`;
+  return reason;
 }
 
 module.exports = {

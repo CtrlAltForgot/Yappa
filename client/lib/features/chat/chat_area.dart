@@ -1358,6 +1358,11 @@ class _ChatAreaState extends State<ChatArea> {
                 onDeleteMessage: widget.onDeleteMessage == null
                     ? null
                     : _handleDeleteMessage,
+                onQuoteMessage: widget.channel.hasTextFeed
+                    ? (message) => _messageInputKey.currentState?.insertQuote(
+                        quoteMessageText(message.content),
+                      )
+                    : null,
                 onDownloadEncryptedAttachment:
                     widget.onDownloadEncryptedAttachment,
                 onPreviewEncryptedAttachment:

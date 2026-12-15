@@ -355,6 +355,32 @@ class _ServerVoicesViewState extends State<ServerVoicesView> {
     );
   }
 
+  /// Why custom voices are read in the built-in voice right now.
+  String _engineNotice(ServerTts info) {
+    final custom = info.custom;
+    final using = info.effectiveCustomVoice;
+    final fallback = info.effectiveVoice?.name;
+    final readIn = fallback == null || fallback.isEmpty
+        ? 'the built-in voice'
+        : 'the built-in voice ($fallback)';
+    if (!custom.engineConfigured &&
+        (info.canManage || custom.engineReason == 'Not set up')) {
+      return info.canManage
+          ? 'This server has no voice cloning engine yet, so custom voices '
+                'are read in $readIn. Server Admin > TTS explains how to set '
+                'one up.'
+          : 'This server has no voice cloning engine yet, so custom voices '
+                'are read in $readIn. Ask the server owner to set one up.';
+    }
+    final reason = custom.engineReason;
+    final why = reason == null || reason.isEmpty ? '' : ' ($reason)';
+    final who = using == null
+        ? 'custom voices are'
+        : 'your messages are read in $readIn instead of ${using.name}';
+    return 'The server\'s voice cloning engine cannot speak right now$why. '
+        'Until it can, ${using == null ? '$who read in $readIn' : who}.';
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -455,17 +481,7 @@ class _ServerVoicesViewState extends State<ServerVoicesView> {
                         color: NewChatColors.warning.withValues(alpha: 0.5),
                       ),
                     ),
-                    child: Text(
-                      info.canManage && !custom.engineConfigured
-                          ? 'This server has no voice cloning engine yet, so '
-                                'custom voices are read in the built-in '
-                                'voice. Server Admin > TTS explains how to '
-                                'set one up.'
-                          : 'The server\'s voice cloning engine is not '
-                                'answering right now. Until it is back, '
-                                'custom voices are read in the built-in '
-                                'voice.',
-                    ),
+                    child: Text(_engineNotice(info)),
                   ),
                 ],
                 if (_error != null) ...[
