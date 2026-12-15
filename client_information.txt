@@ -1,4 +1,4 @@
-📝 Yappa Update — December 10, 2026 📝
+📝 Yappa Update — December 15, 2026 📝
 
 This release brings Yappa’s client and self-hosted server back into sync and
 makes major progress toward a dependable first public release.
@@ -9,6 +9,10 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Security update for encrypted chats: Yappa now uses a newer version of
+  the encryption library behind them, which fixes two reported weaknesses
+  in its underlying math. Your existing encrypted chats keep working, and
+  friends who have not updated yet can still read your messages.
 - Yappa now keeps a small log of any errors it runs into, in
   ~/.local/share/com.example.Yappa/logs/yappa-errors.log on Linux. If
   Yappa ever stops responding or acts strangely, send that file along so

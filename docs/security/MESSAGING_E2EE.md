@@ -14,17 +14,27 @@ group key agreement and application-message protection. Yappa will not create
 its own group ratchet. The initial implementation target is OpenMLS behind a
 small, versioned native bridge used by Flutter on Linux and Windows.
 
-The native bridge in `client/native/yappa_mls` directly pins OpenMLS 0.8.1,
-OpenMLS RustCrypto 0.5.1, and the RFC mandatory-to-implement
+The native bridge in `client/native/yappa_mls` directly pins OpenMLS
+0.10.0-rc.2, OpenMLS RustCrypto 0.7.0-rc.2, and the RFC mandatory-to-implement
 X25519/AES-128-GCM/SHA-256/Ed25519 ciphersuite. Its transitive lockfile is
-committed. OpenMLS 0.8.1 still selects HPKE 0.6.1, whose published manifest
-locks vulnerable libcrux packages even though Yappa uses only its RustCrypto
-provider. Yappa therefore carries a source-identical MPL-2.0 HPKE 0.6.1
-backport that updates libcrux-sha3 to 0.0.10 and removes the unused libcrux
-provider from the dependency graph. On 2026-07-24, `cargo audit` reported zero
-vulnerabilities. It reported one reviewed unmaintained warning for
-`proc-macro-error2`, reachable only through hax tooling's `cfg(hax)` dependency
-and absent from Yappa's normal build graph.
+committed. The upgrade from OpenMLS 0.8.1 (2026-12-15) moved the provider to
+`curve25519-dalek` 5.1.0, `crypto-bigint` 0.7.12 and HPKE 0.8.2, clearing
+RUSTSEC-2026-0620 and RUSTSEC-2026-0387. No stable OpenMLS release carries
+those fixes yet: 0.9.2 still depends on `curve25519-dalek` 4 and
+`crypto-bigint` 0.5. Move to the stable 0.10.0 release once it is on
+crates.io. HPKE 0.8.x no longer needs Yappa's former HPKE 0.6.1 backport, which
+was removed. On 2026-12-15, `cargo audit` reported zero vulnerabilities and
+one reviewed unmaintained warning for `proc-macro-error2`, reachable only
+through hax tooling's `cfg(hax)` dependency and absent from Yappa's normal
+build graph.
+
+The upgrade keeps saved state and the wire format compatible. Encrypted state
+exported by the OpenMLS 0.8.1 bridge imports into the new bridge and keeps
+decrypting, sending, and committing; the committed fixtures in
+`client/native/yappa_mls/tests/fixtures/openmls-0.8.1` are a regression test
+for this. A one-off cross-version run on 2026-12-15 also showed a 0.8.1 member
+accepting a new-version member's application messages, Add commit, and
+Welcome, so friends can update at different times.
 
 The bridge now implements device creation, one-use KeyPackages, deterministic
 group creation, add/Welcome, self-update, credential-targeted removal,
@@ -32,24 +42,27 @@ pending-commit accept/reject, commit processing, private application
 encryption/decryption, authenticated sender credential and signature-key
 output, and encrypted state export/import. Rust contains panics raised while
 processing untrusted OpenMLS input and converts them to a generic failure
-instead of unwinding across the ABI. Seventeen Rust tests cover the provider,
+instead of unwinding across the ABI. Eighteen Rust tests cover the provider,
 two-device messaging, rollback, update, removal/future exclusion, new-member
 history exclusion, ordered offline commits, concurrent commits, replay,
-tamper/context substitution, restart state, and C-ABI ownership/input handling.
+tamper/context substitution, restart state, loading OpenMLS 0.8.1 state, and
+C-ABI ownership/input handling.
 
-The official vector fixtures excluded from the crates.io package were also
-tested from the exact signed `openmls-v0.8.1` release source on Linux. The
-release archive SHA-256 was
-`29427912c8190c029340194f56178266a04fc76658c03b5ebdad3df23e5d92f0`;
-all 61 selected upstream vector runners passed, including crypto basics, key
-schedule, PSK secret, secret tree, message protection, transcript hashes,
-tree operations/validation/TreeKEM, message serialization, and encryption for
-the mandatory RustCrypto ciphersuite. A repository script now checksum-verifies
-the same archive, removes only unused workspace providers/binaries, installs a
-pinned vector lockfile, and proves through `cargo tree` that the test graph uses
-Yappa's vendored HPKE `0.6.1`. All 25 RustCrypto vector-reader tests passed
-against that exact graph on Linux. The script is enforced by security CI and
-the Linux/Windows artifact jobs; a hosted Windows run remains required.
+The official vector fixtures excluded from the crates.io package are run by
+`client/native/yappa_mls/scripts/test_openmls_vectors.sh`. It clones the
+`openmls-v0.10.0-rc.2` tag and fails unless the checkout is commit
+`eb8d07c83e76deee2b629261c4184f60ef755bf8`, removes the unused SQLite, fuzz,
+interop and wasm workspace members, installs a committed vector lockfile, fails
+unless that lockfile resolves the same HPKE, RustCrypto provider, dalek,
+`p256` and `crypto-bigint` versions as Yappa's own lockfile, and fails if the
+libcrux provider is in the test graph. On 2026-12-15 all 13 RustCrypto
+`read_test_vectors` runners passed on Linux (crypto basics, key schedule, PSK
+secret, secret tree, message protection, transcript hashes, encryption,
+messages and the variable-length encoding vectors). The script is enforced by
+security CI and the Linux/Windows artifact jobs; a hosted Windows run remains
+required. The earlier OpenMLS 0.8.1 vector run (61 runners, archive SHA-256
+`29427912c8190c029340194f56178266a04fc76658c03b5ebdad3df23e5d92f0`) is
+superseded.
 
 Flutter now has a version-pinned C-ABI wrapper and Linux/Windows build
 packaging. Its local-state layer serializes mutations, keeps the 32-byte

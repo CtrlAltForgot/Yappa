@@ -19,3 +19,5 @@
 
 server/node_modules/** linguist-vendored
 client/packages/flutter_webrtc_yappa/third_party/** linguist-vendored
+*.state binary
+*.wire binary
