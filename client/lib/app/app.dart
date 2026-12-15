@@ -115,17 +115,20 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
     );
   }
 
-  /// Puts the ambient background behind everything in the window.
+  /// Puts the ambient background behind everything in the window, and an
+  /// Overlay over it so the title bar's tooltips have somewhere to open.
   static Widget _withBackdrop(Widget child) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        AmbientBackground(
-          moving: YappaAppearance.movingBackground,
-          glow: YappaAppearance.glowLevel,
-        ),
-        child,
-      ],
+    return WindowOverlay(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AmbientBackground(
+            moving: YappaAppearance.movingBackground,
+            glow: YappaAppearance.glowLevel,
+          ),
+          child,
+        ],
+      ),
     );
   }
 

@@ -61,6 +61,21 @@ class WindowTitleBar extends StatelessWidget {
   }
 }
 
+/// Gives the whole window an [Overlay], title bar included.
+///
+/// The title bar sits above the app's screens, outside the Navigator and its
+/// Overlay. Without this, a tooltip or other floating widget in the bar has
+/// nowhere to open: it throws, and a release build paints its grey error box
+/// over the title bar in place of the controls.
+class WindowOverlay extends StatelessWidget {
+  final Widget child;
+
+  const WindowOverlay({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Overlay.wrap(child: child);
+}
+
 class _Bar extends StatelessWidget {
   final String title;
   final String? titleFont;

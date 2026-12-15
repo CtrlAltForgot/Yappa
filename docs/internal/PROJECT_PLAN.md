@@ -296,7 +296,13 @@ grows from 32 to 46 px, and `ShellScreen` hides its own 68 px `_TopFrameBar`
 and fills in `ShellBarActions` so the buttons open its dialogs. Because the
 bar lives above the Navigator, a `NavigatorObserver` in `app.dart` makes the
 controls ignore clicks while any route is open over the first screen and dims
-them under dialogs. Without a custom title bar (macOS, tests) `_TopFrameBar`
+them under dialogs. Living above the Navigator also means the bar is outside
+the Navigator's Overlay, so `_withBackdrop` wraps the whole window in
+`WindowOverlay` (`Overlay.wrap`). Without it, a `Tooltip` in the bar (the
+status button's, v0.1.0-dev.20261215.3) threw "No Overlay widget found" and
+release builds drew the translucent grey `ErrorWidget` across the title bar
+right of the profile chip; `window_title_bar_test.dart` covers a tooltip in
+the bar. Without a custom title bar (macOS, tests) `_TopFrameBar`
 is shown as before. The open app tab is stored as `yappa_selected_app`
 next to the already-remembered server and channel. A failed install is not retried for the
 same tag. `AppUpdateScope` exposes the controller to dialogs. Appearance uses
