@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -163,6 +164,7 @@ class _FakeServer {
           'canView': true,
           'canInvite': canInvite,
           'canManage': canManage,
+          'userId': 'Tristan',
           'agents': agents,
           'rooms': rooms,
           'invites': [],
@@ -199,6 +201,15 @@ class _FakeServer {
               ]
             : [],
       };
+    }
+    final deleteMessage = RegExp(
+      r'^/api/agents/rooms/(\d+)/messages/(\d+)$',
+    ).firstMatch(path);
+    if (deleteMessage != null && method == 'DELETE') {
+      messages[deleteMessage.group(1)!]?.removeWhere(
+        (entry) => entry['id'] == deleteMessage.group(2),
+      );
+      return {};
     }
     if (roomMessages != null && method == 'POST') {
       final id = roomMessages.group(1)!;
@@ -417,6 +428,51 @@ void main() {
     expect(server.requests, contains('POST /api/agents/rooms/2/messages'));
     expect(find.textContaining('ship it'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('admins delete any message; members only their own', (
+    tester,
+  ) async {
+    final server = _FakeServer();
+    final agents = await open(tester, server);
+    await tester.tap(find.byKey(const ValueKey('agent-room:2')));
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(
+      tester.getCenter(find.textContaining('Ran the round tests')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete message'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete message?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(server.requests, contains('DELETE /api/agents/rooms/2/messages/5'));
+    expect(find.textContaining('Ran the round tests'), findsNothing);
+
+    // Someone else's delete arrives in real time.
+    agents.handleEvent({
+      'type': 'message_deleted',
+      'roomId': '2',
+      'messageId': '4',
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('RoundState is added'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    final member = AgentsOverview.fromJson({
+      'canManage': false,
+      'userId': 'Tristan',
+    });
+    final messages = agents.messagesFor('2');
+    final own = messages.firstWhere((message) => message.id == '3');
+    final fromAgent = messages.firstWhere((message) => message.id == '1');
+    expect(member.canDeleteMessage(own), isTrue);
+    expect(member.canDeleteMessage(fromAgent), isFalse);
+    expect(agents.overview.canDeleteMessage(fromAgent), isTrue);
   });
 
   testWidgets('clicking an agent opens a direct conversation', (tester) async {

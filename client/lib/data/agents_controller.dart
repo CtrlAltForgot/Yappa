@@ -216,6 +216,12 @@ class AgentsController extends ChangeNotifier {
         final message = AgentMessage.fromJson(Map<String, dynamic>.from(raw));
         _addMessage(message);
         if (_overview.roomById(message.roomId) == null) unawaited(refresh());
+      case 'message_deleted':
+        final roomId = event['roomId']?.toString();
+        final messageId = event['messageId']?.toString();
+        if (roomId != null && messageId != null) {
+          _removeMessage(roomId, messageId);
+        }
       case 'board':
         final roomId = event['roomId']?.toString();
         if (roomId != null && roomId == _selectedRoomId) {
@@ -234,6 +240,23 @@ class AgentsController extends ChangeNotifier {
     }
     if (message.roomId != _selectedRoomId) _unread.add(message.roomId);
     notifyListeners();
+  }
+
+  void _removeMessage(String roomId, String messageId) {
+    final loaded = _messages[roomId];
+    if (loaded == null || !loaded.any((entry) => entry.id == messageId)) return;
+    _messages[roomId] = [
+      for (final entry in loaded)
+        if (entry.id != messageId) entry,
+    ];
+    notifyListeners();
+  }
+
+  /// Deletes a message for everyone. Admins can delete any message, from a
+  /// person or an agent; others only their own (the server checks).
+  Future<void> deleteMessage(String roomId, String messageId) async {
+    await _request('DELETE', '/api/agents/rooms/$roomId/messages/$messageId');
+    _removeMessage(roomId, messageId);
   }
 
   Future<void> send(String roomId, String content, {String? parentId}) async {
