@@ -57,7 +57,15 @@ add_subdirectory("runner")
 # configurations use the optimized `release` profile.
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 set(YAPPA_MLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/yappa_mls")
-set(YAPPA_MLS_TARGET_DIR "${CMAKE_BINARY_DIR}/yappa_mls")
+# YAPPA_CARGO_TARGET_ROOT (set by the Windows release workflow) keeps Cargo's
+# output outside build/, which the release script deletes, so CI can cache the
+# compiled dependencies between runs. Yappa's own crates still rebuild.
+if(DEFINED ENV{YAPPA_CARGO_TARGET_ROOT} AND NOT "$ENV{YAPPA_CARGO_TARGET_ROOT}" STREQUAL "")
+  file(TO_CMAKE_PATH "$ENV{YAPPA_CARGO_TARGET_ROOT}" YAPPA_CARGO_TARGET_ROOT)
+else()
+  set(YAPPA_CARGO_TARGET_ROOT "${CMAKE_BINARY_DIR}")
+endif()
+set(YAPPA_MLS_TARGET_DIR "${YAPPA_CARGO_TARGET_ROOT}/yappa_mls")
 file(GLOB_RECURSE YAPPA_MLS_SOURCES CONFIGURE_DEPENDS
   "${YAPPA_MLS_DIR}/src/*.rs"
 )
@@ -85,7 +93,7 @@ add_dependencies(${BINARY_NAME} yappa_mls_native)
 # Build the native microphone noise suppressor (DeepFilterNet3). The WebRTC
 # plugin loads yappa_denoise.dll at run time from the application directory.
 set(YAPPA_DENOISE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/yappa_denoise")
-set(YAPPA_DENOISE_TARGET_DIR "${CMAKE_BINARY_DIR}/yappa_denoise")
+set(YAPPA_DENOISE_TARGET_DIR "${YAPPA_CARGO_TARGET_ROOT}/yappa_denoise")
 file(GLOB_RECURSE YAPPA_DENOISE_SOURCES CONFIGURE_DEPENDS
   "${YAPPA_DENOISE_DIR}/src/*.rs"
 )
