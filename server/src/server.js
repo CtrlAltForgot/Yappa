@@ -69,6 +69,15 @@ const djSources = require('./dj-sources');
 const { registerWatchRoutes, registerWatchSocket, youtubeOembed } = require('./watch');
 const { registerTtsRoutes } = require('./tts');
 const {
+  effectivePresence,
+  listNotificationPreferences,
+  parseNotificationPreference,
+  parsePresenceStatus,
+  removeChannelNotificationPreferences,
+  setNotificationPreference,
+  storedPresenceStatus,
+} = require('./presence-notifications');
+const {
   describeLayout: describeChannelLayout,
   maxItemPosition,
   registerChannelLayoutRoutes,
@@ -2378,6 +2387,7 @@ function serializeUser(
     voiceChannelId = null,
     voiceJoinedAt = null,
     voiceState = {},
+    presence,
   } = {},
 ) {
   const resolvedStatus =
@@ -2398,6 +2408,8 @@ function serializeUser(
     yuidVerified: Boolean(row.yuidVerified || (row.yuid && row.yuid_public_key)),
     isOnline,
     status: resolvedStatus,
+    // online, away, dnd or offline. Invisible members read as offline.
+    presence: presence || (isOnline ? 'online' : 'offline'),
     voiceChannelId: voiceChannelId ? toId(voiceChannelId) : null,
     voiceJoinedAt: voiceJoinedAt || null,
     voiceState: resolvedVoiceState,
@@ -2905,7 +2917,7 @@ function getMemberList() {
 
   const rows = db
   .prepare(`
-  SELECT id, username, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key
+  SELECT id, username, role, display_name, avatar_url, name_font, message_font, created_at, last_login_at, yuid, yuid_public_key, presence_status
   FROM users
   WHERE kicked_at IS NULL
   ORDER BY lower(COALESCE(display_name, username)) ASC, lower(username) ASC
@@ -2922,11 +2934,21 @@ function getMemberList() {
   return rows.map((row) => {
     const onlineSockets = getSocketsForUser(row.id);
     const voicePresence = getVoicePresenceForUser(row.id);
-    const isOnline = onlineSockets.length > 0;
+    const presence = effectivePresence({
+      chosen: row.presence_status,
+      connected: onlineSockets.length > 0,
+      allIdle:
+        onlineSockets.length > 0 &&
+        onlineSockets.every((socketState) => socketState.idle === true),
+    });
+    // Invisible members are connected but shown as offline. Someone in a
+    // voice deck is still shown there, like Discord.
+    const isOnline = presence !== 'offline';
     const voiceState = getVoiceMediaStateForUser(row.id);
 
     return serializeUser(row, {
       isOnline,
+      presence,
       status: voicePresence
       ? 'voice_connected'
       : isOnline
@@ -2937,6 +2959,27 @@ function getMemberList() {
       voiceState,
     });
   });
+}
+
+function presencePreferencesForUser(userId) {
+  const row = db
+    .prepare('SELECT presence_status FROM users WHERE id = ?')
+    .get(userId);
+  return {
+    presenceStatus: storedPresenceStatus(row?.presence_status),
+    notificationPreferences: listNotificationPreferences(db, userId),
+  };
+}
+
+// Tells every device of one member about their own status and notification
+// settings, so a change on one computer reaches the others.
+function emitMemberPreferences(userId) {
+  const payload = presencePreferencesForUser(userId);
+  for (const liveSocket of io.sockets.sockets.values()) {
+    if (Number(liveSocket.user?.id) === Number(userId)) {
+      liveSocket.emit('me:preferences', payload);
+    }
+  }
 }
 
 function emitPresence() {
@@ -7449,6 +7492,59 @@ app.get('/api/members', authRequired, (_req, res) => {
   });
 });
 
+// The member's chosen status: online, away, dnd or invisible.
+app.put(
+  '/api/users/me/status',
+  authRequired,
+  accountMutationRateLimit,
+  (req, res) => {
+    const parsed = parsePresenceStatus(req.body?.status);
+    if (!parsed.ok) {
+      return apiError(
+        res,
+        400,
+        'invalid_status',
+        'status must be online, away, dnd or invisible.',
+      );
+    }
+    db.prepare('UPDATE users SET presence_status = ? WHERE id = ?').run(
+      parsed.value,
+      req.auth.user.id,
+    );
+    emitPresence();
+    emitMemberPreferences(req.auth.user.id);
+    return res.json({ ok: true, ...presencePreferencesForUser(req.auth.user.id) });
+  },
+);
+
+// Mute and persistent notification settings for this server or a channel.
+app.get('/api/users/me/notifications', authRequired, (req, res) => {
+  return res.json({ ok: true, ...presencePreferencesForUser(req.auth.user.id) });
+});
+
+app.put(
+  '/api/users/me/notifications',
+  authRequired,
+  accountMutationRateLimit,
+  (req, res) => {
+    const parsed = parseNotificationPreference(req.body);
+    if (!parsed.ok) {
+      return apiError(res, 400, 'invalid_notification_preference', parsed.message);
+    }
+    if (parsed.value.channelId != null) {
+      const channel = db
+        .prepare('SELECT id FROM channels WHERE id = ?')
+        .get(parsed.value.channelId);
+      if (!channel) {
+        return apiError(res, 404, 'channel_not_found', 'That channel does not exist.');
+      }
+    }
+    setNotificationPreference(db, req.auth.user.id, parsed.value);
+    emitMemberPreferences(req.auth.user.id);
+    return res.json({ ok: true, ...presencePreferencesForUser(req.auth.user.id) });
+  },
+);
+
 app.get('/api/presence', authRequired, (_req, res) => {
   res.json({
     ok: true,
@@ -7943,6 +8039,7 @@ app.delete(
     db.prepare('DELETE FROM attachments WHERE channel_id = ?').run(channelId);
     db.prepare('DELETE FROM messages WHERE channel_id = ?').run(channelId);
     db.prepare('DELETE FROM channels WHERE id = ?').run(channelId);
+    removeChannelNotificationPreferences(db, channelId);
   })();
 
   for (const attachment of attachments) {
@@ -8618,6 +8715,8 @@ io.on('connection', (socket) => {
     voiceChannelId: null,
     voiceJoinedAt: null,
     voiceState: sanitizeVoiceMediaState(),
+    // Whether this device's computer is idle (set by `presence:idle`).
+    idle: socket.handshake.auth?.idle === true,
   });
   onlineUsersById.set(toId(socket.user.id), socket.id);
   emitPresence();
@@ -8634,6 +8733,7 @@ io.on('connection', (socket) => {
               name: socket.user.username,
               role: socket.user.role,
               voiceState: getVoiceMediaStateForUser(socket.user.id),
+              ...presencePreferencesForUser(socket.user.id),
               },
               members: getMemberList(),
               bans: hasPermission(socket.user, 'manageMembers') ? currentBans() : [],
@@ -8645,6 +8745,20 @@ io.on('connection', (socket) => {
   socket.on('presence:ping', () => {
     if (!allowSocketEvent(socket, 'control', socketControlLimit)) return;
     touchSession(db, socket.user.token, nextIdleExpiry());
+  });
+
+  // The device reports that its computer went idle (or asleep) or is in use
+  // again. Only changes what others see for members set to Online.
+  socket.on('presence:idle', (payload = {}, ack) => {
+    if (!allowSocketEvent(socket, 'control', socketControlLimit, ack)) return;
+    const presence = socketPresence.get(socket.id);
+    const idle = payload?.idle === true;
+    if (presence && presence.idle !== idle) {
+      presence.idle = idle;
+      socketPresence.set(socket.id, presence);
+      emitPresence();
+    }
+    if (typeof ack === 'function') ack({ ok: true, idle });
   });
 
   socket.on('voice:join', (payload = {}, ack) => {

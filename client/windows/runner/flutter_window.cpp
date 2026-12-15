@@ -162,6 +162,22 @@ void FlutterWindow::HandleWindowCall(
     ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
   } else if (method == "close") {
     PostMessage(hwnd, WM_CLOSE, 0, 0);
+  } else if (method == "activate") {
+    // A desktop notification was clicked: bring Yappa to the front.
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+  } else if (method == "idleMillis") {
+    // How long since the last keyboard or mouse input anywhere on this
+    // computer, for automatic Away.
+    LASTINPUTINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetLastInputInfo(&info)) {
+      result->Error("unavailable", "GetLastInputInfo failed.");
+      return;
+    }
+    const DWORD idle = GetTickCount() - info.dwTime;
+    result->Success(flutter::EncodableValue(static_cast<int64_t>(idle)));
+    return;
   } else {
     result->NotImplemented();
     return;

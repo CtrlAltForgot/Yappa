@@ -100,6 +100,7 @@ RUNTIME_FILES=(
   "src/moderation.js"
   "src/roles.js"
   "src/profile-fonts.js"
+  "src/presence-notifications.js"
   "src/safe-preview-lookup.js"
   "src/server.js"
   "src/storage-capacity.js"

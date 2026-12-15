@@ -248,6 +248,13 @@ set to `host`; any other stored zone was picked by the owner and is set to
 instants, so following the host only changes how their wall-clock times are
 shown. Not deployed to Unraid as of 2026-12-15.
 
+Schema 22 adds `users.presence_status` (nullable; NULL means online) and the
+`notification_preferences` table (per member mute or persistent setting for
+the server or one channel, with an optional end time). Both are added by
+structure checks outside the version gate. Rolling back to schema 21 code
+needs the pre-upgrade backup like any other step. Not deployed to Unraid as
+of 2026-12-15.
+
 The distributable install manifest must equal the backend's current schema.
 Upgrade, fresh-restore, and install verification fail closed for the next
 unknown schema until a matching backend migration is shipped.

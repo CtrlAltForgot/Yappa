@@ -33,6 +33,10 @@ dependencies:
   webview_all_linux: ^1.2.1
   webview_all_windows: ^1.2.1
   audioplayers: ^6.8.1
+  # Desktop notifications for new messages (Linux via D-Bus, Windows toasts).
+  flutter_local_notifications: ^23.1.0
+  # Linux idle time for automatic Away (GNOME and KDE session buses).
+  dbus: ^0.7.11
 
 dev_dependencies:
   flutter_test:

@@ -200,7 +200,13 @@ class RealtimeClient {
   /// itself has to be checked again.
   final RealtimeLifecycleCallback? onSessionCheckNeeded;
 
+  /// This member's own status and notification settings on the server, sent
+  /// on connect and whenever one of their devices changes them. Carries
+  /// `presenceStatus` and `notificationPreferences`.
+  final void Function(Map<String, dynamic> preferences)? onMePreferences;
+
   io.Socket? _socket;
+  bool _idle = false;
   Timer? _presencePingTimer;
   bool _disposed = false;
   bool _reportedUnavailable = false;
@@ -242,6 +248,7 @@ class RealtimeClient {
     this.onMessagesCleared,
     this.onSessionEnded,
     this.onSessionCheckNeeded,
+    this.onMePreferences,
   });
 
   bool get isConnected => _socket?.connected == true;
@@ -288,6 +295,8 @@ class RealtimeClient {
     socket.onConnect((_) {
       _reportedUnavailable = false;
       _startPresencePing();
+      // A new connection starts active on the server; repeat an idle state.
+      if (_idle) socket.emit('presence:idle', {'idle': true});
       onConnected?.call();
     });
 
@@ -330,8 +339,19 @@ class RealtimeClient {
           voiceJson.map(VoiceDeckState.fromJson).toList(growable: false),
           VoicePresenceState.fromJson(meVoiceStateJson),
         );
+        if (meJson.containsKey('presenceStatus')) {
+          onMePreferences?.call(meJson);
+        }
       } catch (error) {
         onError('Failed to parse realtime hello: $error');
+      }
+    });
+
+    socket.on('me:preferences', (payload) {
+      try {
+        onMePreferences?.call(_asMap(payload));
+      } catch (error) {
+        onError('Failed to parse status settings: $error');
       }
     });
 
@@ -865,6 +885,17 @@ class RealtimeClient {
       }
     }
     return fallback;
+  }
+
+  /// Tells the server whether this computer is idle (or was asleep), so a
+  /// member set to Online shows as Away. Remembered across reconnects.
+  void setIdle(bool idle) {
+    if (_idle == idle) return;
+    _idle = idle;
+    final socket = _socket;
+    if (socket != null && socket.connected) {
+      socket.emit('presence:idle', {'idle': idle});
+    }
   }
 
   void dispose() {

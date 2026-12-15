@@ -9,6 +9,23 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New: statuses. Use the status button next to your name at the top to
+  pick Online, Away, Do Not Disturb or Invisible. Invisible shows you as
+  offline while you keep using Yappa. If you are Online, Yappa shows you
+  as Away after 20 minutes without touching your PC, or after it wakes
+  from sleep, until you use it again. You can turn that off in Settings >
+  Notifications.
+- New: desktop notifications for new messages, on Linux and Windows, from
+  every server you are signed in to. Click one to jump to that channel.
+  Do Not Disturb blocks them. Messages in encrypted channels only say
+  "New encrypted message" so their text never sits in your system's
+  notification history. Turn them off or send a test one in Settings >
+  Notifications.
+- New: right-click a server or a channel to mute it, or to turn on
+  Persistent Notifications (they come through even in Do Not Disturb), for
+  1 hour, 24 hours or until you turn it off. A small bell on a server's
+  icon shows it is muted or persistent. Your server needs the latest Yappa
+  backend for statuses and these settings.
 - The server calendar now runs on the server's local time by default:
   dates, times and "today" follow the time zone of the computer hosting
   the server. Owners can still pick a different time zone in Server Admin

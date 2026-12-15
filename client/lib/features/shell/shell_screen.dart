@@ -32,6 +32,10 @@ import '../../data/video_preferences.dart';
 import '../../data/voice_transport_service.dart';
 import '../../data/window_chrome.dart';
 import 'shell_bar_controls.dart';
+import 'notification_mode_menu.dart';
+import 'presence_status_menu.dart';
+import '../../data/presence_notifications_controller.dart';
+import '../../models/notification_preferences.dart';
 import '../voice/screen_share_go_live_dialog.dart';
 import '../voice/voice_member_menu.dart';
 
@@ -66,6 +70,11 @@ class _ShellScreenState extends State<ShellScreen> {
     ShellBarActions.openAdminPanel = () {
       if (widget.appState.canManageSelectedServer) _showOwnerPanel(context);
     };
+    ShellBarActions.openStatusMenu = (anchor) => showPresenceStatusMenu(
+      context: context,
+      controller: widget.appState.presenceNotifications,
+      anchor: anchor,
+    );
   }
 
   @override
@@ -83,6 +92,7 @@ class _ShellScreenState extends State<ShellScreen> {
     ShellBarActions.openUserSettings = null;
     ShellBarActions.openSettings = null;
     ShellBarActions.openAdminPanel = null;
+    ShellBarActions.openStatusMenu = null;
     super.dispose();
   }
 
@@ -433,6 +443,8 @@ class _ShellScreenState extends State<ShellScreen> {
                         onServerSelected: (serverId) {
                           widget.appState.openServer(serverId);
                         },
+                        presenceNotifications:
+                            widget.appState.presenceNotifications,
                         onAddServer: () {
                           _showAddServerDialog(context);
                         },
@@ -482,6 +494,8 @@ class _ShellScreenState extends State<ShellScreen> {
                               onSaveLayout: widget
                                   .appState
                                   .saveSidebarLayoutOnSelectedServer,
+                              presenceNotifications:
+                                  widget.appState.presenceNotifications,
                               onVoiceDeckDoubleTap: (channelId) async {
                                 widget.appState.selectChannel(channelId);
                                 try {
@@ -1026,13 +1040,50 @@ class _HomeAndServerRail extends StatelessWidget {
   final ValueChanged<String> onServerSelected;
   final VoidCallback onAddServer;
 
+  final PresenceNotificationsController presenceNotifications;
+
   const _HomeAndServerRail({
     required this.servers,
     required this.selectedServerId,
     required this.onGoHome,
     required this.onServerSelected,
     required this.onAddServer,
+    required this.presenceNotifications,
   });
+
+  Future<void> _showServerMenu(
+    BuildContext context,
+    ChatServer server,
+    TapDownDetails details,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final signedIn = presenceNotifications.isSignedIn(server.id);
+    final current = presenceNotifications.preferenceFor(server.id);
+    final selected = await showMenu<NotificationMenuAction>(
+      context: context,
+      color: NewChatColors.panel,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(details.globalPosition, details.globalPosition),
+        Offset.zero & overlay.size,
+      ),
+      items: signedIn
+          ? notificationMenuItems(current: current, noun: 'Server')
+          : [
+              const PopupMenuItem<NotificationMenuAction>(
+                enabled: false,
+                child: Text('Sign in to this server to change notifications'),
+              ),
+            ],
+    );
+    if (selected == null || !context.mounted) return;
+    await runNotificationMenuAction(
+      context: context,
+      controller: presenceNotifications,
+      action: selected,
+      serverId: server.id,
+      name: server.name,
+    );
+  }
 
   String? _resolvedAssetUrl(ChatServer server) {
     final rawUrl = server.iconUrl;
@@ -1080,13 +1131,58 @@ class _HomeAndServerRail extends StatelessWidget {
                 final server = servers[index];
                 final selected = server.id == selectedServerId;
 
-                return _RailIconButton(
-                  tooltip: server.name,
-                  selected: selected,
-                  cornerRadius: 10,
-                  onTap: () => onServerSelected(server.id),
-                  imageUrl: _resolvedAssetUrl(server),
-                  fallbackText: server.shortName,
+                final mode = presenceNotifications
+                    .preferenceFor(server.id)
+                    ?.mode;
+                return GestureDetector(
+                  onSecondaryTapDown: (details) =>
+                      _showServerMenu(context, server, details),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      _RailIconButton(
+                        tooltip: switch (mode) {
+                          NotificationMode.mute => '${server.name} (muted)',
+                          NotificationMode.persistent =>
+                            '${server.name} (persistent notifications)',
+                          null => server.name,
+                        },
+                        selected: selected,
+                        cornerRadius: 10,
+                        onTap: () => onServerSelected(server.id),
+                        imageUrl: _resolvedAssetUrl(server),
+                        fallbackText: server.shortName,
+                      ),
+                      if (mode != null)
+                        Positioned(
+                          right: 4,
+                          bottom: -2,
+                          child: IgnorePointer(
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: NewChatColors.chrome,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                mode == NotificationMode.mute
+                                    ? Icons.notifications_off_rounded
+                                    : Icons.notifications_active_rounded,
+                                key: ValueKey(
+                                  'server-notification-badge-${server.id}',
+                                ),
+                                size: 13,
+                                color: mode == NotificationMode.mute
+                                    ? NewChatColors.textMuted
+                                    : NewChatColors.accentGlow,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 );
               },
             ),
@@ -1277,6 +1373,8 @@ class _TopFrameBar extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(width: 10),
+          PresenceStatusButton(controller: appState.presenceNotifications),
           const SizedBox(width: 10),
           _iconAction(
             tooltip: 'Settings',

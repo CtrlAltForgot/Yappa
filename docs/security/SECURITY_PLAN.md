@@ -152,6 +152,11 @@ native two-client, inspection, vector, and independent-review gates below pass.
 - YUID uses signed identity proofs. This authenticates an identity claim; it
   does not encrypt conversations.
 - The database and server-side files are not encrypted by Yappa at rest.
+- Desktop notifications (2026-12-15) never include message text from
+  end-to-end encrypted channels; they say "New encrypted message", because
+  the operating system keeps notification history outside Yappa's control.
+  Plaintext channels show the first 240 characters. Invisible status hides a
+  member's presence from other members but not from the server operator.
 - The Agents area (schema 20, `server/src/agents.js`) is deliberately not
   end-to-end encrypted. AI agents are not MLS members, so agent rooms and
   direct conversations with agents are plaintext in SQLite and rely on TLS
