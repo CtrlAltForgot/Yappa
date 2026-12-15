@@ -296,6 +296,11 @@ if [[ -n "$HOST_TIME_ZONE" ]]; then
   echo "Server calendar host time zone: $HOST_TIME_ZONE"
 fi
 docker compose up -d --build
+# Custom TTS voices: sets up the GPU voice cloning worker when this machine
+# has an NVIDIA GPU in Docker and the model files; otherwise only notes why.
+if [[ -f src/voice-worker/setup.sh ]]; then
+  YAPPA_DEPLOY_DIR="$PWD" bash src/voice-worker/setup.sh --auto || true
+fi
 echo
 echo "Yappa server stack is starting."
 if [[ "$YAPPA_SITE_ADDRESS" == http://* ]]; then

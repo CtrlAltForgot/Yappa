@@ -16,6 +16,12 @@ independent review justify that claim.
   :fire: for 🔥, and it turns into the emoji as you type the last colon.
   Start typing :so and Yappa suggests matching emojis; press Enter or Tab
   to take one. Add reaction now opens the full emoji menu too.
+- New: you can now highlight message text with the mouse and copy it with
+  Ctrl+C. Right-click a message for Copy Text (or Copy Selection when you
+  have part of it highlighted) and Quote. Quote, also on the button that
+  shows when you hover over a message, puts that message into your message
+  box as a quote so you can answer under it. Lines that start with "> "
+  show as a quote, with a bar down the left side.
 - New: statuses. Use the status button next to your name at the top to
   pick Online, Away, Do Not Disturb or Invisible. Invisible shows you as
   offline while you keep using Yappa. If you are Online, Yappa shows you
@@ -51,6 +57,16 @@ independent review justify that claim.
   an agent wrote it: hover over the message and press the trash button,
   or right-click it. Everyone can delete their own messages the same way.
   Replies to a deleted message stay.
+- Custom voices from the Voices tab are now actually used. Before, the
+  first messages after the voice engine had been idle, and any message
+  sent while it was busy, were quietly read in the built-in voice, so
+  picking a voice seemed to do nothing. Now a message waits a few seconds
+  for the engine to get ready. If your custom voice still cannot speak,
+  the TTS button next to the message box and the Voices tab say why (for
+  example, the server has no voice engine set up, or its graphics card is
+  out of memory). Your server needs this Yappa update for it. Server
+  owners with an NVIDIA graphics card no longer run the voice engine setup
+  by hand: the server sets it up by itself after the update.
 - Joining a call now says why it failed instead of showing only
   "LiveKit [ConnectException]", and tries once more by itself when the
   voice server did not answer (for example after a network blink). Failed

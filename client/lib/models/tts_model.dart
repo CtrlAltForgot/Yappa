@@ -159,8 +159,10 @@ class TtsCustom {
   /// This account's voices and shared ones (managers see every voice).
   final List<TtsCustomVoice> voices;
 
-  /// Managers only: the cloning engine's state.
+  /// A voice cloning engine is set up (everyone, on current servers).
   final bool engineConfigured;
+
+  /// Managers only: the cloning engine's state.
   final bool engineWarm;
   final String engineModel;
   final String? engineReason;
@@ -208,10 +210,12 @@ class TtsCustom {
                 .where((voice) => voice.id.isNotEmpty)
                 .toList(growable: false)
           : const <TtsCustomVoice>[],
-      engineConfigured: engine['configured'] == true,
+      engineConfigured:
+          engine['configured'] == true || json['engineConfigured'] == true,
       engineWarm: engine['warm'] == true,
       engineModel: engine['model']?.toString() ?? '',
-      engineReason: engine['reason']?.toString(),
+      // Servers from before 2026-12-15 tell only managers why.
+      engineReason: (engine['reason'] ?? json['engineReason'])?.toString(),
     );
   }
 }

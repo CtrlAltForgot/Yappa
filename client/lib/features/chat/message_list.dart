@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
 
@@ -28,7 +28,7 @@ final RegExp _messageUrlRegex = RegExp(
   caseSensitive: false,
 );
 
-enum _MessageAction { edit, delete }
+enum _MessageAction { copySelection, copyText, quote, edit, delete }
 
 class MessageList extends StatelessWidget {
   final List<ChatMessage> messages;
@@ -40,6 +40,9 @@ class MessageList extends StatelessWidget {
   final bool canDeleteAnyMessage;
   final ValueChanged<ChatMessage>? onEditMessage;
   final ValueChanged<ChatMessage>? onDeleteMessage;
+
+  /// Quotes a message into the message box. Null hides Quote.
+  final ValueChanged<ChatMessage>? onQuoteMessage;
   final Future<void> Function(ChatAttachment attachment)?
   onDownloadEncryptedAttachment;
   final Future<void> Function(ChatAttachment attachment, String outputPath)?
@@ -62,6 +65,7 @@ class MessageList extends StatelessWidget {
     this.canDeleteAnyMessage = false,
     this.onEditMessage,
     this.onDeleteMessage,
+    this.onQuoteMessage,
     this.onDownloadEncryptedAttachment,
     this.onPreviewEncryptedAttachment,
     this.onToggleReaction,
@@ -122,6 +126,7 @@ class MessageList extends StatelessWidget {
             canDeleteAnyMessage: canDeleteAnyMessage,
             onEditMessage: onEditMessage,
             onDeleteMessage: onDeleteMessage,
+            onQuoteMessage: onQuoteMessage,
             onDownloadEncryptedAttachment: onDownloadEncryptedAttachment,
             onPreviewEncryptedAttachment: onPreviewEncryptedAttachment,
             onToggleReaction: onToggleReaction,
@@ -216,6 +221,7 @@ class _MessageTile extends StatefulWidget {
   final bool canDeleteAnyMessage;
   final ValueChanged<ChatMessage>? onEditMessage;
   final ValueChanged<ChatMessage>? onDeleteMessage;
+  final ValueChanged<ChatMessage>? onQuoteMessage;
   final Future<void> Function(ChatAttachment attachment)?
   onDownloadEncryptedAttachment;
   final Future<void> Function(ChatAttachment attachment, String outputPath)?
@@ -235,6 +241,7 @@ class _MessageTile extends StatefulWidget {
     required this.canDeleteAnyMessage,
     required this.onEditMessage,
     required this.onDeleteMessage,
+    this.onQuoteMessage,
     required this.onDownloadEncryptedAttachment,
     required this.onPreviewEncryptedAttachment,
     required this.onToggleReaction,
@@ -262,11 +269,28 @@ class _MessageTileState extends State<_MessageTile> {
       (_canEditMessage || widget.canDeleteAnyMessage) &&
       widget.onDeleteMessage != null;
 
-  Future<void> _showContextMenu(TapDownDetails details) async {
+  bool get _hasText => widget.message.content.trim().isNotEmpty;
+
+  bool get _canQuoteMessage => _hasText && widget.onQuoteMessage != null;
+
+  /// What the reader has highlighted in this message's text, if anything.
+  String _selectedText = '';
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse ||
+        event.buttons != kSecondaryMouseButton) {
+      return;
+    }
+    // Read the highlight now: a right-click away from it collapses it.
+    _showContextMenu(event.position, _selectedText);
+  }
+
+  Future<void> _showContextMenu(Offset position, String selection) async {
     // Pictures and files open their own menu (with Download as well as
     // Edit/Delete), so a slow right-click must not stack this one on top.
-    if (_isOverAttachmentMenu(context, details.globalPosition)) return;
-    if (!_canEditMessage && !_canDeleteMessage) {
+    if (_isOverAttachmentMenu(context, position)) return;
+    final hasSelection = selection.trim().isNotEmpty;
+    if (!_hasText && !_canEditMessage && !_canDeleteMessage) {
       return;
     }
 
@@ -275,10 +299,25 @@ class _MessageTileState extends State<_MessageTile> {
       context: context,
       color: NewChatColors.panel,
       position: RelativeRect.fromRect(
-        Rect.fromPoints(details.globalPosition, details.globalPosition),
+        Rect.fromPoints(position, position),
         Offset.zero & overlay.size,
       ),
       items: [
+        if (hasSelection)
+          const PopupMenuItem<_MessageAction>(
+            value: _MessageAction.copySelection,
+            child: Text('Copy Selection'),
+          ),
+        if (_hasText)
+          const PopupMenuItem<_MessageAction>(
+            value: _MessageAction.copyText,
+            child: Text('Copy Text'),
+          ),
+        if (_canQuoteMessage)
+          const PopupMenuItem<_MessageAction>(
+            value: _MessageAction.quote,
+            child: Text('Quote'),
+          ),
         if (_canEditMessage)
           const PopupMenuItem<_MessageAction>(
             value: _MessageAction.edit,
@@ -293,6 +332,15 @@ class _MessageTileState extends State<_MessageTile> {
     );
 
     switch (selected) {
+      case _MessageAction.copySelection:
+        await _copyToClipboard(selection);
+        break;
+      case _MessageAction.copyText:
+        await _copyToClipboard(widget.message.content);
+        break;
+      case _MessageAction.quote:
+        widget.onQuoteMessage?.call(widget.message);
+        break;
       case _MessageAction.edit:
         widget.onEditMessage?.call(widget.message);
         break;
@@ -302,6 +350,19 @@ class _MessageTileState extends State<_MessageTile> {
       case null:
         break;
     }
+  }
+
+  Future<void> _copyToClipboard(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Copied to clipboard'),
+          duration: Duration(milliseconds: 1400),
+        ),
+      );
   }
 
   void _editFromMenu() => widget.onEditMessage?.call(widget.message);
@@ -359,263 +420,282 @@ class _MessageTileState extends State<_MessageTile> {
         : '?';
     final detectedLinks = _extractUrls(message.content);
 
-    return GestureDetector(
+    // A Listener, not onSecondaryTapDown: the selectable message text claims
+    // right-clicks in the gesture arena, and the menu must open there too.
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onDoubleTap: _canEditMessage
-          ? () => widget.onEditMessage?.call(widget.message)
-          : null,
-      onSecondaryTapDown: (_canEditMessage || _canDeleteMessage)
-          ? _showContextMenu
-          : null,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovering = true),
-        onExit: (_) => setState(() => _hovering = false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          padding: EdgeInsets.fromLTRB(
-            12,
-            widget.showHeader ? 10 : 2,
-            12,
-            widget.showHeader ? 5 : 2,
-          ),
-          decoration: BoxDecoration(
-            color: _hovering ? NewChatColors.veil(0.028) : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 46,
-                    child: widget.showHeader
-                        ? Align(
-                            alignment: Alignment.topCenter,
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: NewChatColors.panelAlt,
-                                borderRadius: BorderRadius.circular(13),
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              alignment: Alignment.center,
-                              child: _MessageAvatar(
-                                source: member?.avatarUrl,
-                                fallbackInitial: fallbackInitial,
-                                animate: _hovering,
-                              ),
-                            ),
-                          )
-                        : AnimatedOpacity(
-                            duration: const Duration(milliseconds: 100),
-                            opacity: _hovering ? 1 : 0,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                _formatCompactTime(message.sentAt),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: NewChatColors.textMuted.withValues(
-                                    alpha: 0.72,
-                                  ),
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w600,
+      onPointerDown: _handlePointerDown,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: _canEditMessage
+            ? () => widget.onEditMessage?.call(widget.message)
+            : null,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovering = true),
+          onExit: (_) => setState(() => _hovering = false),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            padding: EdgeInsets.fromLTRB(
+              12,
+              widget.showHeader ? 10 : 2,
+              12,
+              widget.showHeader ? 5 : 2,
+            ),
+            decoration: BoxDecoration(
+              color: _hovering ? NewChatColors.veil(0.028) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 46,
+                      child: widget.showHeader
+                          ? Align(
+                              alignment: Alignment.topCenter,
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: NewChatColors.panelAlt,
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                alignment: Alignment.center,
+                                child: _MessageAvatar(
+                                  source: member?.avatarUrl,
+                                  fallbackInitial: fallbackInitial,
+                                  animate: _hovering,
                                 ),
                               ),
-                            ),
-                          ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.showHeader) ...[
-                          Row(
-                            children: [
-                              Flexible(
+                            )
+                          : AnimatedOpacity(
+                              duration: const Duration(milliseconds: 100),
+                              opacity: _hovering ? 1 : 0,
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 4),
                                 child: Text(
-                                  resolvedName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: YappaFonts.familyFor(
-                                      member?.nameFont,
-                                    ),
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.15,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                time,
-                                style: TextStyle(
-                                  color: NewChatColors.textMuted.withValues(
-                                    alpha: 0.78,
-                                  ),
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                        ],
-                        if (message.content.isNotEmpty)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Expanded(
-                                // Greyed until the server has it.
-                                child: AnimatedOpacity(
-                                  key: ValueKey<String>(
-                                    'message-delivery-${message.id}',
-                                  ),
-                                  duration: const Duration(milliseconds: 120),
-                                  opacity: message.isUnsent ? 0.5 : 1,
-                                  child: _LinkifiedMessageText(
-                                    text: message.content,
-                                    fontFamily: YappaFonts.familyFor(
-                                      member?.messageFont,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (message.isEdited) ...[
-                                const SizedBox(width: 6),
-                                Text(
-                                  '(edited)',
+                                  _formatCompactTime(message.sentAt),
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
                                     color: NewChatColors.textMuted.withValues(
                                       alpha: 0.72,
                                     ),
-                                    fontSize: 10,
-                                    fontStyle: FontStyle.italic,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        if (detectedLinks.isNotEmpty &&
-                            widget.previewLoader != null) ...[
-                          const SizedBox(height: 8),
-                          ...detectedLinks
-                              .take(2)
-                              .map(
-                                (link) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: _LinkPreviewCard(
-                                    url: link.url,
-                                    loadPreview: widget.previewLoader!,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
-                        ],
-                        if (message.deliveryState ==
-                            MessageDeliveryState.failed)
-                          _UnsentMessageNotice(
-                            messageId: message.id,
-                            onRetry: widget.onRetryUnsentMessage == null
-                                ? null
-                                : () => widget.onRetryUnsentMessage!(message),
-                            onDiscard:
-                                message.canDiscard &&
-                                    widget.onDiscardUnsentMessage != null
-                                ? () => widget.onDiscardUnsentMessage!(message)
-                                : null,
-                          ),
-                        if (message.attachments.isNotEmpty) ...[
-                          SizedBox(height: message.content.isEmpty ? 2 : 8),
-                          ...message.attachments.map(
-                            (attachment) => Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: attachment.deletedAt != null
-                                  ? _UnavailableAttachmentTile(
-                                      attachment: attachment,
-                                    )
-                                  : _showsAsImage(
-                                      attachment,
-                                      widget.onPreviewEncryptedAttachment,
-                                    )
-                                  ? _ImageAttachmentTile(
-                                      attachment: attachment,
-                                      onDecrypt:
-                                          widget.onPreviewEncryptedAttachment,
-                                      onSaveEncrypted:
-                                          widget.onDownloadEncryptedAttachment,
-                                      onEditMessage: _canEditMessage
-                                          ? _editFromMenu
-                                          : null,
-                                      onDeleteMessage: _canDeleteMessage
-                                          ? _deleteFromMenu
-                                          : null,
-                                    )
-                                  : _FileAttachmentTile(
-                                      attachment: attachment,
-                                      onDecrypt:
-                                          widget.onPreviewEncryptedAttachment,
-                                      onSaveEncrypted:
-                                          widget.onDownloadEncryptedAttachment,
-                                      onEditMessage: _canEditMessage
-                                          ? _editFromMenu
-                                          : null,
-                                      onDeleteMessage: _canDeleteMessage
-                                          ? _deleteFromMenu
-                                          : null,
-                                    ),
                             ),
-                          ),
-                        ],
-                        if (message.reactions.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: message.reactions
-                                .map(
-                                  (reaction) => ActionChip(
-                                    label: Text(
-                                      '${reaction.emoji} ${reaction.count}',
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (widget.showHeader) ...[
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    resolvedName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: YappaFonts.familyFor(
+                                        member?.nameFont,
+                                      ),
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.15,
                                     ),
-                                    onPressed: widget.onToggleReaction == null
-                                        ? null
-                                        : () => widget.onToggleReaction!(
-                                            message,
-                                            reaction.emoji,
-                                          ),
                                   ),
-                                )
-                                .toList(growable: false),
-                          ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  time,
+                                  style: TextStyle(
+                                    color: NewChatColors.textMuted.withValues(
+                                      alpha: 0.78,
+                                    ),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                          ],
+                          if (message.content.isNotEmpty)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  // Greyed until the server has it.
+                                  child: AnimatedOpacity(
+                                    key: ValueKey<String>(
+                                      'message-delivery-${message.id}',
+                                    ),
+                                    duration: const Duration(milliseconds: 120),
+                                    opacity: message.isUnsent ? 0.5 : 1,
+                                    // Readers can highlight and copy text
+                                    // (Ctrl+C or the right-click menu). The
+                                    // built-in toolbar is off: the message
+                                    // menu offers Copy Selection instead.
+                                    child: SelectionArea(
+                                      contextMenuBuilder: (_, _) =>
+                                          const SizedBox.shrink(),
+                                      onSelectionChanged: (content) =>
+                                          _selectedText =
+                                              content?.plainText ?? '',
+                                      child: _MessageBody(
+                                        text: message.content,
+                                        fontFamily: YappaFonts.familyFor(
+                                          member?.messageFont,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (message.isEdited) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '(edited)',
+                                    style: TextStyle(
+                                      color: NewChatColors.textMuted.withValues(
+                                        alpha: 0.72,
+                                      ),
+                                      fontSize: 10,
+                                      fontStyle: FontStyle.italic,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          if (detectedLinks.isNotEmpty &&
+                              widget.previewLoader != null) ...[
+                            const SizedBox(height: 8),
+                            ...detectedLinks
+                                .take(2)
+                                .map(
+                                  (link) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: _LinkPreviewCard(
+                                      url: link.url,
+                                      loadPreview: widget.previewLoader!,
+                                    ),
+                                  ),
+                                ),
+                          ],
+                          if (message.deliveryState ==
+                              MessageDeliveryState.failed)
+                            _UnsentMessageNotice(
+                              messageId: message.id,
+                              onRetry: widget.onRetryUnsentMessage == null
+                                  ? null
+                                  : () => widget.onRetryUnsentMessage!(message),
+                              onDiscard:
+                                  message.canDiscard &&
+                                      widget.onDiscardUnsentMessage != null
+                                  ? () =>
+                                        widget.onDiscardUnsentMessage!(message)
+                                  : null,
+                            ),
+                          if (message.attachments.isNotEmpty) ...[
+                            SizedBox(height: message.content.isEmpty ? 2 : 8),
+                            ...message.attachments.map(
+                              (attachment) => Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: attachment.deletedAt != null
+                                    ? _UnavailableAttachmentTile(
+                                        attachment: attachment,
+                                      )
+                                    : _showsAsImage(
+                                        attachment,
+                                        widget.onPreviewEncryptedAttachment,
+                                      )
+                                    ? _ImageAttachmentTile(
+                                        attachment: attachment,
+                                        onDecrypt:
+                                            widget.onPreviewEncryptedAttachment,
+                                        onSaveEncrypted: widget
+                                            .onDownloadEncryptedAttachment,
+                                        onEditMessage: _canEditMessage
+                                            ? _editFromMenu
+                                            : null,
+                                        onDeleteMessage: _canDeleteMessage
+                                            ? _deleteFromMenu
+                                            : null,
+                                      )
+                                    : _FileAttachmentTile(
+                                        attachment: attachment,
+                                        onDecrypt:
+                                            widget.onPreviewEncryptedAttachment,
+                                        onSaveEncrypted: widget
+                                            .onDownloadEncryptedAttachment,
+                                        onEditMessage: _canEditMessage
+                                            ? _editFromMenu
+                                            : null,
+                                        onDeleteMessage: _canDeleteMessage
+                                            ? _deleteFromMenu
+                                            : null,
+                                      ),
+                              ),
+                            ),
+                          ],
+                          if (message.reactions.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: message.reactions
+                                  .map(
+                                    (reaction) => ActionChip(
+                                      label: Text(
+                                        '${reaction.emoji} ${reaction.count}',
+                                      ),
+                                      onPressed: widget.onToggleReaction == null
+                                          ? null
+                                          : () => widget.onToggleReaction!(
+                                              message,
+                                              reaction.emoji,
+                                            ),
+                                    ),
+                                  )
+                                  .toList(growable: false),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (_hovering &&
+                    !message.isUnsent &&
+                    (_canEditMessage ||
+                        _canDeleteMessage ||
+                        _canQuoteMessage ||
+                        widget.onToggleReaction != null))
+                  Positioned(
+                    top: -20,
+                    right: 2,
+                    child: _MessageHoverActions(
+                      canEdit: _canEditMessage,
+                      canDelete: _canDeleteMessage,
+                      canReact: widget.onToggleReaction != null,
+                      canQuote: _canQuoteMessage,
+                      onQuote: () =>
+                          widget.onQuoteMessage?.call(widget.message),
+                      onEdit: () => widget.onEditMessage?.call(widget.message),
+                      onDelete: () =>
+                          widget.onDeleteMessage?.call(widget.message),
+                      onReact: _showReactionPicker,
                     ),
                   ),
-                ],
-              ),
-              if (_hovering &&
-                  !message.isUnsent &&
-                  (_canEditMessage ||
-                      _canDeleteMessage ||
-                      widget.onToggleReaction != null))
-                Positioned(
-                  top: -20,
-                  right: 2,
-                  child: _MessageHoverActions(
-                    canEdit: _canEditMessage,
-                    canDelete: _canDeleteMessage,
-                    canReact: widget.onToggleReaction != null,
-                    onEdit: () => widget.onEditMessage?.call(widget.message),
-                    onDelete: () =>
-                        widget.onDeleteMessage?.call(widget.message),
-                    onReact: _showReactionPicker,
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -761,14 +841,18 @@ class _MessageHoverActions extends StatelessWidget {
   final bool canEdit;
   final bool canDelete;
   final bool canReact;
+  final bool canQuote;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onReact;
+  final VoidCallback onQuote;
 
   const _MessageHoverActions({
     required this.canEdit,
     required this.canDelete,
     required this.canReact,
+    required this.canQuote,
+    required this.onQuote,
     required this.onEdit,
     required this.onDelete,
     required this.onReact,
@@ -798,6 +882,12 @@ class _MessageHoverActions extends StatelessWidget {
                 icon: Icons.add_reaction_outlined,
                 tooltip: 'Add reaction',
                 onTap: onReact,
+              ),
+            if (canQuote)
+              _MessageHoverButton(
+                icon: Icons.format_quote_rounded,
+                tooltip: 'Quote',
+                onTap: onQuote,
               ),
             if (canEdit)
               _MessageHoverButton(
@@ -917,13 +1007,112 @@ Future<void> _launchExternalUrl(String url) async {
   await launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
+/// One run of a message: plain lines, or "> " lines shown as a quote.
+class MessageBodyBlock {
+  final bool isQuote;
+  final String text;
+
+  const MessageBodyBlock(this.isQuote, this.text);
+}
+
+final RegExp _quoteLinePrefix = RegExp(r'^>[ \t]?');
+
+/// Splits a message into plain and quoted runs, the way a quote made with
+/// Quote is written: every quoted line starts with "> ".
+List<MessageBodyBlock> splitMessageQuotes(String text) {
+  final blocks = <MessageBodyBlock>[];
+  bool? currentIsQuote;
+  final current = <String>[];
+  void flush() {
+    if (currentIsQuote != null) {
+      blocks.add(MessageBodyBlock(currentIsQuote, current.join('\n')));
+    }
+    current.clear();
+  }
+
+  for (final line in text.split('\n')) {
+    final isQuote = line.startsWith('>');
+    if (currentIsQuote != isQuote) {
+      flush();
+      currentIsQuote = isQuote;
+    }
+    current.add(isQuote ? line.replaceFirst(_quoteLinePrefix, '') : line);
+  }
+  flush();
+  return blocks;
+}
+
+/// Writes [text] as a quote for the message box: "> " before every line.
+String quoteMessageText(String text) {
+  final lines = text.trimRight().split('\n');
+  return lines.map((line) => line.isEmpty ? '>' : '> $line').join('\n');
+}
+
+class _MessageBody extends StatelessWidget {
+  final String text;
+  final String? fontFamily;
+
+  const _MessageBody({required this.text, this.fontFamily});
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = splitMessageQuotes(text);
+    if (blocks.length == 1 && !blocks.first.isQuote) {
+      return _LinkifiedMessageText(text: text, fontFamily: fontFamily);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < blocks.length; i += 1)
+          if (blocks[i].isQuote)
+            Padding(
+              padding: EdgeInsets.only(
+                top: i == 0 ? 2 : 4,
+                bottom: i == blocks.length - 1 ? 2 : 4,
+              ),
+              child: Container(
+                key: const ValueKey<String>('message-quote'),
+                padding: const EdgeInsets.only(left: 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(
+                      color: NewChatColors.textMuted.withValues(alpha: 0.55),
+                      width: 3,
+                    ),
+                  ),
+                ),
+                child: _LinkifiedMessageText(
+                  text: blocks[i].text,
+                  fontFamily: fontFamily,
+                  muted: true,
+                ),
+              ),
+            )
+          else if (blocks[i].text.trim().isNotEmpty)
+            _LinkifiedMessageText(
+              text: blocks[i].text.replaceFirst(RegExp(r'^\n+'), ''),
+              fontFamily: fontFamily,
+            ),
+      ],
+    );
+  }
+}
+
 class _LinkifiedMessageText extends StatefulWidget {
   final String text;
 
   /// The author's chosen message font family, or null for the reader's font.
   final String? fontFamily;
 
-  const _LinkifiedMessageText({required this.text, this.fontFamily});
+  /// Quoted text is drawn a little quieter than the message's own words.
+  final bool muted;
+
+  const _LinkifiedMessageText({
+    required this.text,
+    this.fontFamily,
+    this.muted = false,
+  });
 
   @override
   State<_LinkifiedMessageText> createState() => _LinkifiedMessageTextState();
@@ -1002,7 +1191,9 @@ class _LinkifiedMessageTextState extends State<_LinkifiedMessageText> {
     return Text.rich(
       TextSpan(
         style: TextStyle(
-          color: NewChatColors.foreground,
+          color: widget.muted
+              ? NewChatColors.foreground.withValues(alpha: 0.78)
+              : NewChatColors.foreground,
           fontSize: 16,
           height: 1.35,
           fontFamily: widget.fontFamily,

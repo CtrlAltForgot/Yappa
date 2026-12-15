@@ -39,6 +39,13 @@ const CLIP_TTL_MS = 3 * 60 * 1000;
 const CLIP_CACHE_BYTES = 48 * 1024 * 1024;
 const CATALOG_TTL_MS = 12 * 60 * 60 * 1000;
 const SPEAKER_MEMORY_MS = 10 * 60 * 1000;
+// How long a message in a custom voice may wait for the cloning engine to
+// load its model or finish another clip before the built-in voice reads it.
+const CLONE_WAIT_MS = boundedInt(process.env.YAPPA_TTS_CLONE_WAIT_MS, 30 * 1000, 0, 120 * 1000);
+const CLONE_POLL_MS = 1000;
+// A loaded engine that reports the GPU as busy is waited for only briefly.
+const CLONE_WARM_BUSY_WAIT_MS = 8 * 1000;
+const FALLBACK_NOTICE_MS = 60 * 1000;
 const PREVIEW_TEXT = 'Hello! This is how I sound when I read your messages out loud.';
 
 function nowIso() {
@@ -218,6 +225,10 @@ class TtsRuntime {
     this.catalog = null;
     this.catalogAt = 0;
     this.sequence = 0;
+    this.cloneWaitMs = CLONE_WAIT_MS;
+    this.clonePollMs = CLONE_POLL_MS;
+    this.cloneWarmBusyWaitMs = CLONE_WARM_BUSY_WAIT_MS;
+    this.fallbackNoticeAt = new Map();
   }
 
   async checkTools() {
@@ -416,38 +427,90 @@ class TtsRuntime {
     return found;
   }
 
-  async render({ row, speaker, words, custom = null }) {
+  async render({ row, speaker, words, custom = null, userId = null }) {
     if (custom) {
       try {
         return await this.renderCustom({ custom, words, quick: true });
       } catch (error) {
         if (!row) throw error;
-        // Busy, still loading or gone: this clip is read by the built-in voice.
-        if (!error?.clone || error.clone === 'failed') this.log('custom voice fell back', error?.message);
+        // Not set up, out of GPU memory, still loading after the wait, or
+        // failed: this clip is read by the built-in voice, and the person
+        // is told why so a missing voice is not a mystery.
+        this.log('custom voice fell back', error?.clone || '', error?.message);
+        this.noticeFallback(userId, error);
       }
     }
     const wav = await this.engine.synthesize({ model: this.modelPath(row), text: words, speaker });
     return this.finishClip(wav, words);
   }
 
+  noticeFallback(userId, error) {
+    if (userId == null || !this.voice?.socketIdsForUser) return;
+    const now = Date.now();
+    if (now - (this.fallbackNoticeAt.get(userId) || 0) < FALLBACK_NOTICE_MS) return;
+    this.fallbackNoticeAt.set(userId, now);
+    const why = String(error?.message || '').replace(/\.$/, '');
+    const message = error?.clone === 'unconfigured'
+      ? 'Your custom voice is not used yet: this server has no voice cloning engine set up, so the built-in voice read your message.'
+      : `Your custom voice could not read your message${why ? ` (${why})` : ''}, so the built-in voice did.`;
+    for (const socketId of this.voice.socketIdsForUser(userId)) {
+      this.io?.to(socketId).emit('tts:notice', { message });
+    }
+  }
+
   /**
-   * Speaks in a cloned voice. With `quick`, a worker that is busy or has
-   * not loaded its model yet is not waited for: it is told to get ready and
-   * the caller falls back, so a message is never held up by a cold start.
+   * Waits until the cloning engine has its model loaded and room to work,
+   * telling a cold engine to load. A message is held for at most
+   * `cloneWaitMs`; an engine that cannot load at all (no GPU memory, not
+   * reachable) is not waited for.
+   */
+  async awaitCloneReady(deadline) {
+    let status = await this.clone.status();
+    let nudged = false;
+    let warmBusySince = null;
+    for (;;) {
+      if (status.available && status.warm) return;
+      if (!status.warm && !status.busy && !status.available) {
+        throw cloneUnready('busy', status.reason || 'the voice cloning engine is not ready');
+      }
+      if (!status.warm && !nudged) {
+        nudged = true;
+        void this.clone.activity(true);
+      }
+      if (status.warm && !status.busy) {
+        warmBusySince ??= Date.now();
+        if (Date.now() - warmBusySince >= this.cloneWarmBusyWaitMs) {
+          throw cloneUnready('busy', status.reason || 'the voice cloning engine is busy');
+        }
+      }
+      if (Date.now() >= deadline) {
+        throw status.warm
+          ? cloneUnready('busy', 'the voice cloning engine stayed busy')
+          : cloneUnready('cold', 'the voice cloning engine is still loading its model');
+      }
+      await sleep(this.clonePollMs);
+      status = await this.clone.status({ fresh: true });
+    }
+  }
+
+  /**
+   * Speaks in a cloned voice. With `quick` (a message in a call), a cold or
+   * busy engine is told to get ready and waited for up to `cloneWaitMs`
+   * before the caller falls back to the built-in voice.
    */
   async renderCustom({ custom, words, quick = false }) {
-    if (!this.clone?.configured) throw Object.assign(new Error('No voice cloning engine is set up.'), { clone: 'unconfigured' });
-    if (quick) {
-      const status = await this.clone.status();
-      if (!status.available) throw Object.assign(new Error(status.reason || 'engine not ready'), { clone: 'busy' });
-      if (!status.warm) {
-        this.clone.statusAt = 0;
-        void this.clone.activity(true);
-        throw Object.assign(new Error('engine is loading'), { clone: 'cold' });
+    if (!this.clone?.configured) throw cloneUnready('unconfigured', 'no voice cloning engine is set up');
+    const deadline = Date.now() + this.cloneWaitMs;
+    for (let attempt = 0; ; attempt += 1) {
+      if (quick) await this.awaitCloneReady(deadline);
+      try {
+        const wav = await this.clone.synthesize({ text: words, voiceId: custom.id, referencePath: custom.referencePath });
+        return this.finishClip(wav, words);
+      } catch (error) {
+        if (!quick || error?.clone !== 'busy' || attempt >= 3 || Date.now() >= deadline) throw error;
+        await sleep(this.clonePollMs);
       }
     }
-    const wav = await this.clone.synthesize({ text: words, voiceId: custom.id, referencePath: custom.referencePath });
-    return this.finishClip(wav, words);
   }
 
   async finishClip(wav, words) {
@@ -501,6 +564,12 @@ class TtsRuntime {
     if (!words) return { spoken: false, reason: 'nothing_to_say' };
     const chosen = this.voiceFor(user.id, settings);
     if (!chosen) return { spoken: false, reason: 'no_voice' };
+    if (!chosen.custom && this.custom?.chosenId(user.id) && this.custom.active(settings)) {
+      // They picked a custom voice in the Voices tab, but it cannot be used.
+      this.noticeFallback(user.id, this.clone?.configured
+        ? cloneUnready('missing', 'its recording is missing on the server')
+        : cloneUnready('unconfigured', 'no voice cloning engine is set up'));
+    }
 
     const state = this.channelState(channelId);
     const remembered = Date.now() - state.lastAt < SPEAKER_MEMORY_MS ? state.lastUserId : null;
@@ -535,7 +604,9 @@ class TtsRuntime {
         if (listeners.length === 0) continue;
         const started = Date.now();
         try {
-          const clip = await this.render({ row: job.chosen.row, speaker: job.chosen.speaker, words: job.words, custom: job.chosen.custom });
+          const clip = await this.render({
+            row: job.chosen.row, speaker: job.chosen.speaker, words: job.words, custom: job.chosen.custom, userId: job.userId,
+          });
           const payload = {
             id: `${job.messageId}:${job.index}`,
             sequence: ++this.sequence,
@@ -761,6 +832,17 @@ class TtsRuntime {
     this.db.prepare('UPDATE tts_voices SET enabled = ? WHERE key = ?').run(enabled ? 1 : 0, row.key);
     this.syncVoices();
   }
+}
+
+function boundedInt(raw, fallback, min, max) {
+  const value = Number.parseInt(String(raw ?? ''), 10);
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function cloneUnready(kind, message) {
+  return Object.assign(new Error(message), { clone: kind });
 }
 
 function registerTtsRoutes({
