@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- New: you can now highlight message text with the mouse and copy it with
+  Ctrl+C. Right-click a message for Copy Text (or Copy Selection when you
+  have part of it highlighted) and Quote. Quote, also on the button that
+  shows when you hover over a message, puts that message into your message
+  box as a quote so you can answer under it. Lines that start with "> "
+  show as a quote, with a bar down the left side.
 - New: statuses. Use the status button next to your name at the top to
   pick Online, Away, Do Not Disturb or Invisible. Invisible shows you as
   offline while you keep using Yappa. If you are Online, Yappa shows you
