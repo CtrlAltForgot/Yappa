@@ -42,6 +42,7 @@ class ShellBarControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final member = appState.currentUserMemberForSelectedServer;
     final name = appState.currentDisplayName;
+    final presence = appState.presenceNotifications;
     final initial = (name.isNotEmpty ? name.characters.first : '?')
         .toUpperCase();
     // The reconnect banner right below already says the server is away.
@@ -71,50 +72,58 @@ class ShellBarControls extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 14),
-              _BarButton(
-                key: const ValueKey('bar-user'),
-                label: 'Your profile',
-                onTap: () => ShellBarActions.openUserSettings?.call(),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(7),
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        color: NewChatColors.panelAlt,
-                        alignment: Alignment.center,
-                        child: AvatarImage(
-                          source: member?.avatarUrl,
-                          fallbackInitial: initial,
-                          size: 22,
+              // Opens the status menu (with Profile Settings under it).
+              Builder(
+                builder: (buttonContext) => _BarButton(
+                  key: const ValueKey('bar-user'),
+                  label: 'Your profile and status',
+                  onTap: () {
+                    final open = ShellBarActions.openStatusMenu;
+                    final box = buttonContext.findRenderObject() as RenderBox?;
+                    if (open == null || box == null) {
+                      ShellBarActions.openUserSettings?.call();
+                      return;
+                    }
+                    open(box.localToGlobal(Offset.zero) & box.size);
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AvatarWithPresence(
+                        presence: presence.shownStatus.wireName,
+                        dotSize: 10,
+                        avatar: ClipRRect(
+                          borderRadius: BorderRadius.circular(7),
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            color: NewChatColors.panelAlt,
+                            alignment: Alignment.center,
+                            child: AvatarImage(
+                              source: member?.avatarUrl,
+                              fallbackInitial: initial,
+                              size: 22,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 160),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 2),
-                  ],
+                      const SizedBox(width: 2),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              PresenceStatusButton(
-                controller: appState.presenceNotifications,
-                compact: true,
-                onOpenMenu: (anchor) async =>
-                    ShellBarActions.openStatusMenu?.call(anchor),
               ),
               const SizedBox(width: 4),
               _BarButton(

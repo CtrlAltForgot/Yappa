@@ -9,8 +9,11 @@ Added 2026-12-15 (backend schema 22). Code: `server/src/presence-notifications.j
 
 ## Status
 
-- A member picks Online, Away, Do Not Disturb or Invisible from the status
-  button in the title bar (or App Settings > Notifications). It is shared
+- A member picks Online, Away, Do Not Disturb or Invisible from the
+  profile button (avatar and name) at the top left: its menu lists the four
+  statuses, a divider, then Profile Settings. A status dot overlaps the
+  avatar's bottom-right corner, like Discord. Also in App Settings >
+  Notifications. It is shared
   state: `users.presence_status` (NULL = online), set with
   `PUT /api/users/me/status {status}` on every signed-in server at once.
 - Every member payload carries `presence`: `online`, `away`, `dnd` or
