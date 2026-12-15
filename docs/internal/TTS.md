@@ -210,18 +210,36 @@ kept, and are read by the built-in voice.
 
 `src/voice-worker/` is Synopti's worker (`server.py`, `voice_cache.py`,
 `activity.py`, `speech_settings.py`) with one change: the address it
-listens on comes from `VOICE_BIND`. `setup.sh` there, run once as root in
+listens on comes from `VOICE_BIND`. `setup.sh` there, run as root in
 the server folder, builds the image `yappa-voice-worker:local` (on top of
 Synopti's worker image when that is on the machine, so nothing large is
 downloaded), writes `docker-compose.override.yml` with a `yappa-voice`
 service (NVIDIA runtime, read-only root, no capabilities, no published
 port), creates `voice-worker-token.txt`, sets the two `.env` lines and
 restarts the backend. Docker Compose reads the override file by itself and
-the updater does not touch it, so Server Updates keep working; the worker
-image is rebuilt only by running `setup.sh` again. `setup.sh --remove`
-undoes it. The model files are not downloaded by Yappa: `--models DIR`
-names a folder holding `v3` and `v3-pkuseg` (default: Synopti's
+the updater does not touch it, so Server Updates keep working. `setup.sh
+--remove` undoes it. The model files are not downloaded by Yappa: `--models
+DIR`, or `YAPPA_VOICE_MODELS=DIR` in `.env`, names a folder holding `v3`
+and `v3-pkuseg` (default: Synopti's
 `/mnt/cache/appdata/synoptibot-v3-models`).
+
+Since 2026-12-15 nobody has to run it by hand. `setup.sh --auto` runs at
+the end of `start-yappa.sh` (new installs) and, through
+`backend-updater.sh` (helper version 5), once a minute on servers with
+Server Updates. It sets the worker up when Docker has the NVIDIA runtime
+and the model folder exists, rebuilds the image and recreates the
+container when an update changed the worker's files (a fingerprint of
+them, the model folder and the base image is kept in
+`voice-worker-state.txt` beside `.env`), and otherwise exits at once.
+Machines without a GPU or the models are recorded as `skipped` with the
+reason and looked at again once an hour; a failed build is retried once an
+hour too. It never replaces an override file it did not write, and after
+`setup.sh --remove` it stays out until `setup.sh` is run by hand again.
+Its output goes to `backend-updater/voice-worker.log`. The helper scripts
+are refreshed after a successful update, so a server on helper version 4
+picks this up in the first minute after updating to the release that
+carries it. Checked by `server/test/voice_worker_setup.js` with a stand-in
+Docker.
 
 Synopti's own worker cannot be shared as it is: it listens on the host's
 loopback address, which the backend container cannot reach. Both workers

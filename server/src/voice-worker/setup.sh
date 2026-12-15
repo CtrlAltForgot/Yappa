@@ -7,6 +7,16 @@
 #   bash src/voice-worker/setup.sh --models DIR    use model files in DIR
 #   bash src/voice-worker/setup.sh --full-build    do not reuse another image
 #   bash src/voice-worker/setup.sh --remove        take it out again
+#   bash src/voice-worker/setup.sh --auto          set up only when this
+#                                                  machine can run it, and
+#                                                  only when something changed
+#
+# --auto is what new installs (start-yappa.sh) and the Server Updates helper
+# (backend-updater.sh, once a minute) run, so owners do not have to. It
+# never fails: a machine without an NVIDIA GPU in Docker or without the
+# model files is skipped with a note in voice-worker-state.txt, and the
+# image is rebuilt only when the worker's files or the model folder change.
+# The model folder can be set once with YAPPA_VOICE_MODELS=DIR in .env.
 #
 # It builds the worker image, writes docker-compose.override.yml beside
 # docker-compose.yml (Docker Compose reads that file by itself, and Yappa's
@@ -26,24 +36,42 @@ IMAGE="yappa-voice-worker:local"
 OVERRIDE="docker-compose.override.yml"
 MARKER="# Managed by src/voice-worker/setup.sh"
 TOKEN_FILE="voice-worker-token.txt"
+STATE_FILE="voice-worker-state.txt"
 FULL_BUILD=0
 REMOVE=0
+AUTO=0
+MODELS_FROM_ARGS=0
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
 
 while (($# > 0)); do
   case "$1" in
-    --models) MODELS_DIR="${2:-}"; shift 2 ;;
+    --models) MODELS_DIR="${2:-}"; MODELS_FROM_ARGS=1; shift 2 ;;
+    --auto) AUTO=1; shift ;;
     --full-build) FULL_BUILD=1; shift ;;
     --remove) REMOVE=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
 
+# In --auto mode a reason to stop is recorded, not an error.
+skip() {
+  if ((AUTO)); then
+    printf 'skipped %s %s %s\n' "${FINGERPRINT:-none}" "$(date +%s)" "$*" > "$STATE_FILE" 2>/dev/null || true
+    printf 'Voice cloning worker not set up: %s\n' "$*"
+    exit 0
+  fi
+  die "$*"
+}
+
 cd "$DEPLOY_DIR"
 [[ -f docker-compose.yml && -f .env ]] || die "$DEPLOY_DIR is not a Yappa server folder."
-command -v docker >/dev/null 2>&1 || die "Docker is not installed."
+command -v docker >/dev/null 2>&1 || skip "Docker is not installed."
+if ((MODELS_FROM_ARGS == 0)); then
+  configured_models="$(sed -n 's/^YAPPA_VOICE_MODELS=//p' .env | tail -n 1 | tr -d '"'"'"'\r')"
+  [[ -n "$configured_models" ]] && MODELS_DIR="$configured_models"
+fi
 if docker compose version >/dev/null 2>&1; then
   compose() { docker compose "$@"; }
 elif command -v docker-compose >/dev/null 2>&1; then
@@ -77,17 +105,52 @@ if ((REMOVE)); then
   set_env YAPPA_TTS_CLONE_URL ""
   set_env YAPPA_TTS_CLONE_TOKEN ""
   rm -f -- "$TOKEN_FILE"
+  # Remembered, so the automatic setup does not put it back.
+  printf 'removed none %s\n' "$(date +%s)" > "$STATE_FILE"
   restart_backend
   say "The voice cloning worker is removed. Custom voices fall back to the built-in voices."
   exit 0
 fi
 
-if [[ -f "$OVERRIDE" ]] && ! grep -qF "$MARKER" "$OVERRIDE"; then
-  die "$OVERRIDE already exists and was not written by this script. Move it away or add the yappa-voice service to it by hand."
+# What the worker is built from; --auto does nothing while it is unchanged.
+FINGERPRINT="$(
+  {
+    for file in Dockerfile Dockerfile.reuse server.py voice_cache.py activity.py speech_settings.py setup.sh; do
+      cat -- "$SCRIPT_DIR/$file" 2>/dev/null || true
+    done
+    printf '%s\n%s\n' "$MODELS_DIR" "$REUSE_IMAGE"
+  } | sha256sum | cut -c 1-16
+)"
+if ((AUTO)) && [[ -f "$STATE_FILE" ]]; then
+  read -r last_state last_fingerprint last_at _ < "$STATE_FILE" || true
+  # The owner took it out with --remove; only running setup.sh again by
+  # hand brings it back.
+  [[ "$last_state" == "removed" ]] && exit 0
+  if [[ "$last_fingerprint" == "$FINGERPRINT" ]]; then
+    # Set up and unchanged: nothing to do while the worker is there.
+    if [[ "$last_state" == "ready" && -f "$OVERRIDE" ]] \
+      && docker inspect yappa-voice >/dev/null 2>&1; then
+      exit 0
+    fi
+    # Skipped or failed: look again once an hour, not every minute.
+    if [[ "$last_state" != "ready" && "$last_at" =~ ^[0-9]+$ ]] \
+      && (( $(date +%s) - last_at < 3600 )); then
+      exit 0
+    fi
+  fi
 fi
-[[ -d "$MODELS_DIR/v3" ]] || die "no model files found in $MODELS_DIR (expected a \"v3\" folder). Pass --models DIR."
+
+if [[ -f "$OVERRIDE" ]] && ! grep -qF "$MARKER" "$OVERRIDE"; then
+  skip "$OVERRIDE already exists and was not written by this script. Move it away or add the yappa-voice service to it by hand."
+fi
+[[ -d "$MODELS_DIR/v3" ]] || skip "no model files found in $MODELS_DIR (expected a \"v3\" folder). Pass --models DIR, or set YAPPA_VOICE_MODELS=DIR in .env."
 docker info 2>/dev/null | grep -qi 'nvidia' \
-  || die "Docker has no NVIDIA runtime. Install the NVIDIA driver and container toolkit first (on Unraid: the Nvidia-Driver plugin)."
+  || skip "Docker has no NVIDIA runtime. Install the NVIDIA driver and container toolkit first (on Unraid: the Nvidia-Driver plugin)."
+if ((AUTO)); then
+  # Recorded before the long build so an interrupted run is retried later,
+  # not every minute.
+  printf 'failed %s %s interrupted or failed; see the log\n' "$FINGERPRINT" "$(date +%s)" > "$STATE_FILE"
+fi
 
 RUNTIME_UID="$(stat -c '%u' data 2>/dev/null || echo 1000)"
 RUNTIME_GID="$(stat -c '%g' data 2>/dev/null || echo 1000)"
@@ -157,4 +220,5 @@ if [[ "$(docker inspect --format '{{.State.Running}}' yappa-voice 2>/dev/null ||
   die "the worker did not stay running. Its last log lines are above."
 fi
 say "The voice cloning worker is running."
+printf 'ready %s %s\n' "$FINGERPRINT" "$(date +%s)" > "$STATE_FILE"
 echo "Switch on custom voices in Yappa: Server Admin > TTS > Custom voices."
