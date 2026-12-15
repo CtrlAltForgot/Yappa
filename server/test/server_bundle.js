@@ -73,6 +73,7 @@ try {
     'yappa-server-0.1.0-dev/BUILD-METADATA.json',
     'yappa-server-0.1.0-dev/install-manifest.json',
     'yappa-server-0.1.0-dev/install-yappa.sh',
+    'yappa-server-0.1.0-dev/livekit-config.sh',
     'yappa-server-0.1.0-dev/restore-yappa-backup.sh',
     'yappa-server-0.1.0-dev/rollback-yappa.sh',
     'yappa-server-0.1.0-dev/upgrade-yappa.sh',

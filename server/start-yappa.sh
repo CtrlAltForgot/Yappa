@@ -234,41 +234,18 @@ if [[ "$YAPPA_SITE_ADDRESS" != http://* && "$LIVEKIT_SITE_ADDRESS" != http://* ]
   fi
 fi
 
-# One UDP port for all calls (LIVEKIT_UDP_PORT) suits routers that cannot
-# forward a port range; otherwise LiveKit uses the range. LiveKit ignores the
-# single port while a range is also set, so only one is written.
+# LiveKit's configuration comes only from .env (livekit-config.sh, which the
+# backend updater also runs so fixes there reach existing servers).
 if [[ -n "${LIVEKIT_UDP_PORT:-}" ]]; then
-  if ! [[ "$LIVEKIT_UDP_PORT" =~ ^[0-9]+$ ]] || ((10#$LIVEKIT_UDP_PORT < 1 || 10#$LIVEKIT_UDP_PORT > 65535)); then
-    echo "LIVEKIT_UDP_PORT must be a single port number."
-    exit 1
-  fi
-  LIVEKIT_MEDIA_UDP_CONFIG="  udp_port: ${LIVEKIT_UDP_PORT}"
   LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT}"
 else
-  LIVEKIT_MEDIA_UDP_CONFIG="  port_range_start: ${LIVEKIT_UDP_PORT_RANGE_START:-50000}
-  port_range_end: ${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
   LIVEKIT_MEDIA_UDP_FORWARD="${LIVEKIT_UDP_PORT_RANGE_START:-50000}-${LIVEKIT_UDP_PORT_RANGE_END:-50100}"
 fi
-
-cat > livekit.yaml <<EOF2
-port: ${LIVEKIT_SIGNAL_PORT:-7880}
-bind_addresses:
-  - 0.0.0.0
-log_level: info
-
-rtc:
-  node_ip: ${LIVEKIT_PUBLIC_HOST:-127.0.0.1}
-  tcp_port: ${LIVEKIT_TCP_PORT:-7881}
-${LIVEKIT_MEDIA_UDP_CONFIG}
-  use_external_ip: ${LIVEKIT_USE_EXTERNAL_IP:-false}
-
-turn:
-  enabled: true
-  udp_port: ${LIVEKIT_TURN_UDP_PORT:-443}
-
-keys:
-  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
-EOF2
+if ! bash "$ROOT_DIR/livekit-config.sh" .env "$LAN_ADDRESS" > livekit.yaml.new; then
+  rm -f livekit.yaml.new
+  exit 1
+fi
+mv -f livekit.yaml.new livekit.yaml
 chmod 640 livekit.yaml
 
 echo "Wrote livekit.yaml from .env."

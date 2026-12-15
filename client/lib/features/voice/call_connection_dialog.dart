@@ -194,6 +194,8 @@ class _LineCard extends StatelessWidget {
       ('Route', callRouteLabel(rates.route)),
       ('Ping', _n(rates.roundTripMs, 'ms')),
       ('Lost', _n(rates.lossPercent, '%', digits: 1)),
+      if (sending)
+        ('Listeners lost', _n(rates.listenerLossPercent, '%', digits: 1)),
       if (!sending) ('Patched', _n(rates.concealedPercent, '%', digits: 1)),
       if (!sending) ('Jitter', _n(rates.jitterMs, 'ms')),
       if (!sending) ('Buffer', _n(rates.jitterBufferMs, 'ms')),

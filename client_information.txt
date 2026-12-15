@@ -9,6 +9,13 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Joining a call now says why it failed instead of showing only
+  "LiveKit [ConnectException]", and tries once more by itself when the
+  voice server did not answer (for example after a network blink). Failed
+  joins are also written to the error log below.
+- The call connection readout now shows "Listeners lost" for your
+  microphone: the worst packet loss among the people hearing you. When
+  that is high, the problem is on their side of the server, not yours.
 - Security update for encrypted chats: Yappa now uses a newer version of
   the encryption library behind them, which fixes two reported weaknesses
   in its underlying math. Your existing encrypted chats keep working, and

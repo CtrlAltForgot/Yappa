@@ -113,9 +113,20 @@ schedule. Set `YAPPA_DEPLOY_DIR` if the deployment is not
   back on failure) since 2026-12-09, because the DJ app's tools live in the
   image. Updaters installed before then skip it until their helper scripts
   refresh after one successful update.
-- Changes to `docker-compose.yml`, `Caddyfile`, `.env` or
-  `livekit.yaml` are never applied by this path; they still need the manual
-  procedure in `docs/internal/PROJECT_PLAN.md`.
+- Since 2026-12-15 `livekit.yaml` is rebuilt from `.env` with the
+  release's `server/livekit-config.sh` (the same generator `start-yappa.sh`
+  uses). `.env` is read as data, never sourced, and every value is checked
+  before it reaches the YAML. If the result differs, the old file is kept as
+  `livekit.yaml.previous`, the new one is written in place (owner and mode
+  kept), `yappa-livekit` is restarted, and the old file is put back unless
+  LiveKit is still running with no further restarts after
+  `YAPPA_UPDATE_LIVEKIT_SETTLE_SECONDS` (default 15). A LiveKit problem never
+  fails the backend update. Because the helper runs its installed copy of
+  `update-in-place.sh`, this takes effect from the second update after a
+  helper older than 2026-12-15.
+- Changes to `docker-compose.yml`, `Caddyfile` or `.env` are never applied
+  by this path; they still need the manual procedure in
+  `docs/internal/PROJECT_PLAN.md`.
 
 ## Verification
 

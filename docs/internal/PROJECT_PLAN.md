@@ -805,9 +805,10 @@ It downloads the requested revision, builds the new image while the current
 backend keeps running, stops the backend, copies `data/` and the previous code
 to `/mnt/user/appdata/yappa-update-backups/<timestamp>`, starts the new
 backend, and restores the previous code and data if the container does not
-become healthy. It never changes `.env`, `livekit.yaml`, `docker-compose.yml`,
-`Caddyfile`, or the `Dockerfile`; changes to those still need the manual
-procedure below. Added 2026-12-08 and exercised only against a simulated
+become healthy. It never changes `.env`, `docker-compose.yml` or `Caddyfile`;
+changes to those still need the manual procedure below. Since 2026-12-15 it
+rebuilds `livekit.yaml` from `.env` with the release's `livekit-config.sh`
+and keeps the new file only if LiveKit stays up (see BACKEND_UPDATES.md). Added 2026-12-08 and exercised only against a simulated
 deployment with a stand-in Docker command (success, build failure, unhealthy
 rollback, already-current); it has not yet been run on the Unraid host.
 
@@ -834,7 +835,8 @@ are described in BACKEND_UPDATES.md.
    ```
 
 3. Transfer only required source/config templates. Never overwrite production
-   `.env`, `livekit.yaml`, or `data/` with repository copies.
+   `.env`, `livekit.yaml`, or `data/` with repository copies (`livekit.yaml`
+   is regenerated from `.env` by `livekit-config.sh`).
 4. Rebuild and recreate:
 
    ```bash
@@ -870,8 +872,20 @@ are described in BACKEND_UPDATES.md.
   `.env` switches to one UDP mux port (2026-12-11, for the owner's router,
   which cannot forward ranges; the range had never been forwarded, so remote
   members fell back to ICE/TCP and stuttered). An earlier single-port attempt
-  failed on this Unraid host for an unrecorded reason; LiveKit ignores
-  `udp_port` while `port_range_*` is also set, which may have been it.
+  failed on this Unraid host for an unrecorded reason. On 2026-12-15
+  `yappa-livekit` was found restart-looping every minute on
+  `listen udp <LAN IP>:7885: bind: address already in use`, so every call
+  join failed with an empty `ConnectException` (Caddy answered LiveKit's
+  token check with no body). Cause: with `udp_port` LiveKit binds the port
+  once per address on every interface without skipping repeats, and
+  Unraid's `shim-br0` (host access to custom networks) carries `br0`'s
+  address, so LiveKit's second bind hit its first. `start-yappa.sh` now
+  writes `rtc.interfaces.includes` with the interface that holds the LAN
+  address (override: `LIVEKIT_RTC_INTERFACE`), and refuses a media port
+  equal to `LIVEKIT_TURN_UDP_PORT`. The owner applied the interface filter by
+  hand on 2026-12-15. The generator now lives in `livekit-config.sh` and the
+  backend updater runs it too, so later LiveKit configuration fixes arrive
+  through Server Updates.
 - LiveKit binds to `0.0.0.0` and advertises the private LAN address for LAN use.
 - The Unraid deployment has working public TLS certificates for its internal
   IP-derived API and LiveKit transport names. Direct LAN HTTP/WS listeners

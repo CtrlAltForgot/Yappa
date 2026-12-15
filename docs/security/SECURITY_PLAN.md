@@ -1974,6 +1974,14 @@ anchor also covers root code on the host. Automatic tests cover the
 request/status contract, authorization, symlink refusal, ignored request
 contents, tag/commit mismatch refusal, success and rollback with stand-in
 `curl` and `docker`; it has not yet been run on the Unraid host.
+Since 2026-12-15 the helper also rebuilds `livekit.yaml` (which holds the
+LiveKit API secret) from `.env` with the verified release's
+`livekit-config.sh` and restarts `yappa-livekit` when it changed. `.env` is
+read as data and never sourced as root, every value is checked against a
+narrow pattern before it is written into the YAML, the file is rewritten in
+place so its `0640` mode and owner are kept, and the previous file is
+restored unless LiveKit stays up. This adds no input from the backend
+container: it reads only `.env` and the same verified release.
 
 - Define encrypted backup and filesystem guidance for self-hosters.
 - The server bundle now includes an `age`-based encrypted backup command. It

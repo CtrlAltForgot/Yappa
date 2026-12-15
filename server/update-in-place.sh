@@ -12,8 +12,10 @@
 #
 # It replaces only src/, package.json, package-lock.json and the Dockerfile
 # (the backend image recipe, which carries tools such as the DJ app's FFmpeg
-# and yt-dlp). It never touches .env, livekit.yaml, data/,
-# docker-compose.yml or the Caddyfile.
+# and yt-dlp). It never touches .env, data/, docker-compose.yml or the
+# Caddyfile. livekit.yaml is rebuilt from .env with the release's
+# livekit-config.sh; if that changes it, LiveKit is restarted and the
+# previous file is put back unless LiveKit then stays up.
 # The new image is built before the running backend is stopped, the data
 # folder is copied while the backend is stopped, and the previous code and
 # data are put back automatically if the new backend does not become healthy.
@@ -31,6 +33,8 @@ main() {
   REPOSITORY="CtrlAltForgot/Yappa"
   BACKEND_CONTAINER="newchat-node"
   PROXY_CONTAINER="yappa-proxy"
+  LIVEKIT_CONTAINER="yappa-livekit"
+  LIVEKIT_SETTLE_SECONDS="${YAPPA_UPDATE_LIVEKIT_SETTLE_SECONDS:-15}"
   SOURCE_URL="${YAPPA_UPDATE_SOURCE_URL:-https://codeload.github.com/$REPOSITORY/tar.gz/$REF}"
   HEALTH_ATTEMPTS="${YAPPA_UPDATE_HEALTH_ATTEMPTS:-60}"
   HEALTH_DELAY="${YAPPA_UPDATE_HEALTH_DELAY:-3}"
@@ -39,7 +43,8 @@ main() {
   die() { printf '\nYappa update stopped: %s\n' "$*" >&2; exit 1; }
 
   [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || die "the revision name is not valid."
-  [[ "$HEALTH_ATTEMPTS" =~ ^[1-9][0-9]{0,3}$ && "$HEALTH_DELAY" =~ ^[0-9]{1,3}$ ]] \
+  [[ "$HEALTH_ATTEMPTS" =~ ^[1-9][0-9]{0,3}$ && "$HEALTH_DELAY" =~ ^[0-9]{1,3}$ \
+    && "$LIVEKIT_SETTLE_SECONDS" =~ ^[0-9]{1,3}$ ]] \
     || die "the health check settings are not valid."
   for tool in curl tar docker diff cmp cp mv du df mktemp date; do
     command -v "$tool" >/dev/null 2>&1 || die "this server has no '$tool' command."
@@ -96,6 +101,52 @@ main() {
     && (( target_schema < current_schema )); then
     die "this version is older than the one the server runs (database version $target_schema, the server is on $current_schema). Nothing was changed."
   fi
+
+  # LiveKit restarted with the new file and did not restart again within
+  # the settle time ("address already in use" fails within a second).
+  livekit_steady() {
+    local state restarts now waited
+    state="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' \
+      "$LIVEKIT_CONTAINER" 2>/dev/null || true)"
+    [[ "$state" == "true "* ]] || return 1
+    restarts="${state#true }"
+    for ((waited = 0; waited < LIVEKIT_SETTLE_SECONDS; waited++)); do
+      sleep 1
+      now="$(docker inspect --format '{{.State.Running}} {{.RestartCount}}' \
+        "$LIVEKIT_CONTAINER" 2>/dev/null || true)"
+      [[ "$now" == "true $restarts" ]] || return 1
+    done
+    return 0
+  }
+
+  # livekit.yaml is built only from .env, so the release's generator can
+  # rebuild it. This is how a LiveKit configuration fix reaches a server that
+  # only presses the Server Updates button. A problem here never stops the
+  # backend update.
+  refresh_livekit_config() {
+    local generator="$NEW/livekit-config.sh" current="$DEPLOY_DIR/livekit.yaml"
+    [[ -f "$generator" && -f "$current" && ! -L "$current" ]] || return 0
+    if ! bash "$generator" "$DEPLOY_DIR/.env" > "$WORK/livekit.yaml" 2> "$WORK/livekit-config.err"; then
+      echo "Note: LiveKit's configuration was left as it is: $(head -n 1 "$WORK/livekit-config.err")"
+      return 0
+    fi
+    cmp -s "$WORK/livekit.yaml" "$current" && return 0
+    say "Updating LiveKit's configuration"
+    cp -p "$current" "$DEPLOY_DIR/livekit.yaml.previous"
+    # Written in place, so the file keeps its owner and mode.
+    cat "$WORK/livekit.yaml" > "$current"
+    docker restart "$LIVEKIT_CONTAINER" >/dev/null 2>&1 || true
+    if livekit_steady; then
+      echo "LiveKit restarted with the new configuration; the previous one is in livekit.yaml.previous."
+      return 0
+    fi
+    cat "$DEPLOY_DIR/livekit.yaml.previous" > "$current"
+    docker restart "$LIVEKIT_CONTAINER" >/dev/null 2>&1 || true
+    echo "Note: LiveKit did not stay up with the new configuration, so the previous one was put back."
+    docker logs --tail 5 "$LIVEKIT_CONTAINER" 2>&1 | grep -vi key || true
+  }
+
+  refresh_livekit_config
 
   if diff -rq "$NEW/src" src >/dev/null 2>&1 \
     && cmp -s "$NEW/package.json" package.json \

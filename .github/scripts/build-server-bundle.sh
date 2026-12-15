@@ -72,6 +72,7 @@ RUNTIME_FILES=(
   "install-manifest.json"
   "install-manifest.schema.json"
   "install-yappa.sh"
+  "livekit-config.sh"
   "package-lock.json"
   "package.json"
   "restore-yappa-backup.sh"
@@ -138,6 +139,7 @@ for executable_name in \
   install-yappa.sh \
   firewall-yappa.sh \
   start-yappa.sh \
+  livekit-config.sh \
   setup-domain.sh \
   backup-yappa.sh \
   restore-yappa-backup.sh \

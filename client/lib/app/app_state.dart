@@ -16,6 +16,7 @@ import '../data/audio_preferences.dart';
 import '../data/stored_avatar_cache.dart';
 import '../data/coalescing_runner.dart';
 import '../data/decrypted_attachment_cache.dart';
+import '../data/error_log.dart';
 import '../data/mic_send_plan.dart';
 import '../data/noise_suppression_controller.dart';
 import '../data/agents_controller.dart';
@@ -2124,11 +2125,31 @@ class AppState extends ChangeNotifier {
         channelId: channelId,
         realtime: realtime,
       );
-      await _startVoiceTransportForCurrentDeck(
-        serverId: serverId,
-        channelId: result.channelId,
-        encryptionKey: encryptionKey,
-      );
+      try {
+        await _startVoiceTransportForCurrentDeck(
+          serverId: serverId,
+          channelId: result.channelId,
+          encryptionKey: encryptionKey,
+        );
+      } catch (error, stack) {
+        ErrorLog.record(error, stack, context: 'voice join, first try');
+        if (!voiceJoinErrorIsTransient(error)) rethrow;
+        // The voice server did not answer (often a LiveKit restart or a
+        // network blink): wait a moment and try once more with a fresh
+        // token, so a single hiccup does not cost the person the call.
+        await Future<void>.delayed(const Duration(seconds: 2));
+        _ensureVoiceJoinCurrent(
+          joinGeneration,
+          serverId: serverId,
+          channelId: channelId,
+          realtime: realtime,
+        );
+        await _startVoiceTransportForCurrentDeck(
+          serverId: serverId,
+          channelId: result.channelId,
+          encryptionKey: _mediaE2ee.sessionKey ?? encryptionKey,
+        );
+      }
       _ensureVoiceJoinCurrent(
         joinGeneration,
         serverId: serverId,
@@ -2140,7 +2161,7 @@ class AppState extends ChangeNotifier {
       _mediaE2ee.reinstallCurrentKey();
       _lastError = null;
       notifyListeners();
-    } catch (error) {
+    } catch (error, stack) {
       if (joinGeneration != _voiceJoinGeneration) {
         return;
       }
@@ -2155,7 +2176,8 @@ class AppState extends ChangeNotifier {
       );
       await _stopVoiceTransport();
       await stopMicInputCapture();
-      _lastError = error.toString().replaceFirst('Exception: ', '');
+      ErrorLog.record(error, stack, context: 'voice join failed');
+      _lastError = describeVoiceJoinError(error);
       notifyListeners();
       rethrow;
     } finally {
