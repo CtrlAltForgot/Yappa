@@ -1336,6 +1336,14 @@ are described in BACKEND_UPDATES.md.
   verified and what was not: `docs/platform/VOICE_PROCESSING.md`. Not yet
   heard in a real call; no Windows build has run with it. Client only, no
   backend change.
+- Noise suppression close to Krisp, 2026-12-15 (owner: "get as close to
+  Discord's Krisp as we can"). Krisp's SDK is enterprise-contract only and
+  closed, so not usable. High now runs DPDFNet (Apache-2.0, 50 ms) and falls
+  back to DeepFilterNet3 on a PC that cannot keep up. DeepFilterNet3 had
+  been running with `deep-filter-rt`'s default thresholds, which scored
+  worse than no suppression; fixed. Input sensitivity shows in dB. Scores
+  and details: `docs/platform/VOICE_PROCESSING.md`, "Choosing the model".
+  Client only.
 - Voice lag, 2026-12-10 (owner's friend: "Skype style lag every few
   seconds" on the owner's voice, same with any noise suppression mode).
   Likely cause found in code, not reproduced: voice activity and push to

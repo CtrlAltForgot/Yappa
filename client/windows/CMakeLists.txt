@@ -90,12 +90,13 @@ add_custom_target(yappa_mls_native ALL
 )
 add_dependencies(${BINARY_NAME} yappa_mls_native)
 
-# Build the native microphone noise suppressor (DeepFilterNet3). The WebRTC
+# Build the native microphone noise suppressor (DPDFNet and DeepFilterNet3). The WebRTC
 # plugin loads yappa_denoise.dll at run time from the application directory.
 set(YAPPA_DENOISE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/yappa_denoise")
 set(YAPPA_DENOISE_TARGET_DIR "${YAPPA_CARGO_TARGET_ROOT}/yappa_denoise")
 file(GLOB_RECURSE YAPPA_DENOISE_SOURCES CONFIGURE_DEPENDS
   "${YAPPA_DENOISE_DIR}/src/*.rs"
+  "${YAPPA_DENOISE_DIR}/models/*.onnx"
 )
 add_custom_target(yappa_denoise_native ALL
   COMMAND "${CMAKE_COMMAND}" -E env

@@ -122,6 +122,7 @@ void FlutterWebRTC::HandleMethodCall(
     map[EncodableValue("modelAverageUs")] =
         EncodableValue(status.model_average_us);
     map[EncodableValue("modelMaxUs")] = EncodableValue(status.model_max_us);
+    map[EncodableValue("model")] = EncodableValue(status.model);
     result->Success(EncodableValue(map));
   } else if (method_call.method_name().compare("getDesktopSources") == 0) {
     // types: ["screen", "window"]

@@ -30,7 +30,7 @@ String noiseSuppressionModeDescription(
             'instead.';
       }
       return 'Removes keyboards, fans, traffic, and other background noise '
-          'so only your voice gets through. Adds 30 ms of delay. Steps '
+          'so only your voice gets through. Adds 80 ms of delay. Steps '
           'down to Standard by itself while you sing along with the DJ.';
   }
 }
@@ -530,6 +530,13 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                       ),
                 onThresholdChangeEnd: _dragEnded,
               ),
+              const SizedBox(height: 4),
+              _MicScaleLabels(
+                sensitivity: automatic
+                    ? threshold
+                    : YappaAudioPreferences.manualSensitivity,
+                automatic: automatic,
+              ),
               if (micError.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(
@@ -544,7 +551,7 @@ class _VoiceAudioSettingsPageState extends State<VoiceAudioSettingsPage> {
                     ? 'Yappa works out how loud your room is and adjusts by '
                           'itself.'
                     : 'Off. You set it with the handle above '
-                          '(${(YappaAudioPreferences.manualSensitivity * 100).round()}%).',
+                          '(${YappaAudioPreferences.describeSensitivity(YappaAudioPreferences.manualSensitivity)}).',
                 trailing: Switch(
                   key: const ValueKey('mic-sensitivity-auto'),
                   value: automatic,
@@ -1162,6 +1169,41 @@ class SettingsStatusPill extends StatelessWidget {
   }
 }
 
+/// The dB scale under the level meter: its ends, and where the
+/// sensitivity sits, like Discord's input sensitivity slider.
+class _MicScaleLabels extends StatelessWidget {
+  final double sensitivity;
+  final bool automatic;
+
+  const _MicScaleLabels({required this.sensitivity, required this.automatic});
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = TextStyle(color: NewChatColors.textMuted, fontSize: 12);
+    final value = YappaAudioPreferences.describeSensitivity(sensitivity);
+    return Row(
+      children: [
+        Text(YappaAudioPreferences.describeSensitivity(0), style: muted),
+        Expanded(
+          child: Text(
+            automatic
+                ? 'Sensitivity: $value (automatic)'
+                : 'Sensitivity: $value',
+            key: const ValueKey('mic-sensitivity-db'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: NewChatColors.foreground,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        Text(YappaAudioPreferences.describeSensitivity(1), style: muted),
+      ],
+    );
+  }
+}
+
 /// The live microphone level. Quiet sound below the [threshold] is drawn
 /// dim because it is not sent; sound above it is green. With
 /// [onThresholdChanged] the threshold is a handle that can be dragged.
@@ -1316,7 +1358,7 @@ class _MicLevelMeterState extends State<MicLevelMeter>
         return Semantics(
           slider: true,
           label: 'Microphone sensitivity',
-          value: '${(widget.threshold * 100).round()}%',
+          value: YappaAudioPreferences.describeSensitivity(widget.threshold),
           child: MouseRegion(
             cursor: SystemMouseCursors.resizeLeftRight,
             child: GestureDetector(

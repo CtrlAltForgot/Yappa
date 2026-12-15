@@ -12,6 +12,13 @@ a complete semantic-versioning policy.
   with Standard). High now adds 60 ms instead of 30 ms. If the model cannot
   keep up, the microphone is sent uncleaned instead of stuttering. The call
   connection readout shows how fast the model runs.
+- High noise suppression runs DPDFNet (`dpdfnet2_48khz_hr`, Apache-2.0)
+  instead of DeepFilterNet3, and falls back to DeepFilterNet3 when the PC
+  cannot keep up. DeepFilterNet3 now uses the official local-SNR thresholds;
+  the `deep-filter-rt` defaults scored worse than no suppression (PESQ 1.4
+  against 2.2 on a 5 dB mix; DPDFNet 2.7). High adds 80 ms (60 ms on the
+  light model). The yappa_denoise C ABI is now version 2.
+- Microphone sensitivity is shown in dB (-60 to 0) instead of percent.
 - Opening App Settings, User Settings or Server Admin for the first time no
   longer hitches: the client warms every bundled font (and, on Linux, the
   desktop fallback-font lookups that came with each) in idle time 2 s after

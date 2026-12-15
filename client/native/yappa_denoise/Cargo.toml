@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
-description = "Yappa's microphone noise suppressor: DeepFilterNet3 behind a small C ABI"
+description = "Yappa's microphone noise suppressor: DPDFNet and DeepFilterNet3 behind a small C ABI"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -15,6 +15,10 @@ crate-type = ["cdylib", "rlib"]
 # Rikorose/DeepFilterNet v0.5.6 models/DeepFilterNet3_onnx.tar.gz.
 deep-filter-rt = "=0.2.0"
 ndarray = "0.17"
+# DPDFNet (Apache-2.0, models/LICENSE-DPDFNet) runs on the same tract that
+# deep-filter-rt uses, so these add no new crates to the build.
+tract-onnx = "=0.23.11"
+realfft = "3.5"
 
 # The model is about ten times slower without optimization, which would make
 # debug client builds drop microphone audio.

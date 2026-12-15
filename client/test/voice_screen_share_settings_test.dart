@@ -213,9 +213,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(YappaAudioPreferences.manualSensitivity, before);
 
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('mic-sensitivity-auto')),
+      // In the middle of the page, clear of the floating button in the
+      // bottom corner.
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const ValueKey('mic-sensitivity-auto'))),
+        alignment: 0.5,
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('mic-sensitivity-auto')));
       await tester.pumpAndSettle();
       expect(YappaAudioPreferences.automaticSensitivity, isFalse);
@@ -225,6 +229,13 @@ void main() {
       await tester.tapAt(tester.getCenter(meter));
       await tester.pumpAndSettle();
       expect(YappaAudioPreferences.manualSensitivity, closeTo(0.5, 0.02));
+      // Shown in dB, like Discord's input sensitivity.
+      final db = YappaAudioPreferences.describeSensitivity(
+        YappaAudioPreferences.manualSensitivity,
+      );
+      expect(db, matches(RegExp(r'^-(29|30|31) dB$')));
+      expect(find.text('Sensitivity: $db'), findsOneWidget);
+      expect(find.textContaining('handle above ($db)'), findsOneWidget);
 
       // Far right stops at the highest allowed value.
       final rect = tester.getRect(meter);
@@ -318,6 +329,15 @@ void main() {
     final percent = (YappaAudioPreferences.duckLevel * 100).round();
     expect(percent % 5, isNot(0));
     expect(find.text('$percent%'), findsOneWidget);
+  });
+
+  test('sensitivity reads in dB from -60 to 0', () {
+    expect(YappaAudioPreferences.sensitivityDb(0), -60);
+    expect(YappaAudioPreferences.sensitivityDb(1), 0);
+    expect(YappaAudioPreferences.describeSensitivity(0.12), '-53 dB');
+    expect(YappaAudioPreferences.describeSensitivity(0.5), '-30 dB');
+    expect(YappaAudioPreferences.describeSensitivity(1), '0 dB');
+    expect(YappaAudioPreferences.describeSensitivity(2), '0 dB');
   });
 
   test('microphone volume stays between 50% and 150%', () async {

@@ -67,11 +67,18 @@ independent review justify that claim.
   up", and a row of the same emoji is said once.
 - Custom voices should no longer add words you did not type at the end of
   a message.
-- Fixed: High noise suppression no longer makes your microphone sound
-  laggy. The noise filter now runs on its own, so a slow moment on your PC
-  no longer holds up your voice. If your PC can't keep up with it at all,
-  Yappa sends your microphone unfiltered instead of choppy. The call
-  connection readout shows how fast the filter runs on your PC.
+- Much better High noise suppression. High now uses a newer speech model
+  that removes noticeably more background noise while keeping your voice
+  clearer, and a mistake in how the old model was set up, which could make
+  voices sound worse instead of better, is fixed. It also no longer makes
+  your microphone sound laggy: the filter runs on its own, so a slow moment
+  on your PC doesn't hold up your voice. On a slower PC Yappa switches to
+  the lighter model by itself, and if even that can't keep up it sends your
+  microphone unfiltered instead of choppy. High adds about 80 ms of delay.
+  The call connection readout shows which model runs and how fast.
+- Microphone sensitivity is now shown in dB, like Discord (for example
+  -50 dB), under the mic test bar in App Settings > Voice & audio, with
+  "Set sensitivity automatically" right below it.
 - Custom voices from the Voices tab are now actually used. Before, the
   first messages after the voice engine had been idle, and any message
   sent while it was busy, were quietly read in the built-in voice, so

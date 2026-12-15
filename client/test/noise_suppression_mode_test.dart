@@ -72,7 +72,7 @@ void main() {
     final status = YappaNoiseSuppressionStatus.fromMap(<Object?, Object?>{
       'available': true,
       'enabled': true,
-      'delayMs': 60,
+      'delayMs': 80,
       'lateFrames': 3,
       'overloaded': false,
       'modelAverageUs': 640,
@@ -82,11 +82,26 @@ void main() {
     expect(status.overloaded, isFalse);
     expect(status.modelAverageUs, 640);
     expect(status.modelMaxUs, 3700);
+    expect(status.model, YappaNoiseSuppressionModel.best);
     expect(
       describeNoiseSuppression(status),
-      'Noise suppression (High): 0.6 ms average, 3.7 ms slowest per 10 ms of '
-      'audio, 3 late frames',
+      'Noise suppression (High, DPDFNet): 0.6 ms average, 3.7 ms slowest per '
+      '10 ms of audio, 3 late frames',
     );
+  });
+
+  test('the readout says when the lighter model took over', () {
+    final status = YappaNoiseSuppressionStatus.fromMap(<Object?, Object?>{
+      'available': true,
+      'enabled': true,
+      'delayMs': 60,
+      'model': 1,
+      'modelAverageUs': 800,
+      'modelMaxUs': 1500,
+    });
+    expect(status.model, YappaNoiseSuppressionModel.light);
+    expect(describeNoiseSuppression(status), contains('DeepFilterNet3'));
+    expect(describeNoiseSuppression(status), contains('could not keep up'));
   });
 
   test(
@@ -129,7 +144,7 @@ void main() {
         highAvailable: true,
         checked: true,
       ),
-      contains('30 ms'),
+      contains('80 ms'),
     );
     expect(
       noiseSuppressionModeDescription(
