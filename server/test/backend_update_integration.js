@@ -371,9 +371,15 @@ function checkHostHelper() {
   const victim = path.join(env.host, 'victim');
   fs.writeFileSync(victim, 'untouched\n');
   fs.symlinkSync(victim, path.join(env.deploy, 'data', STATUS_FILE));
+  fs.symlinkSync(victim, path.join(env.deploy, 'data', 'host-timezone'));
   let status = runHelper(env);
   assert.equal(fs.readFileSync(victim, 'utf8'), 'untouched\n');
   assert.ok(!fs.lstatSync(path.join(env.deploy, 'data', STATUS_FILE)).isSymbolicLink());
+  // Every run records the host's time zone for the server calendar, also
+  // through a rename rather than the link.
+  const hostZonePath = path.join(env.deploy, 'data', 'host-timezone');
+  assert.ok(!fs.lstatSync(hostZonePath).isSymbolicLink());
+  assert.match(fs.readFileSync(hostZonePath, 'utf8'), /^[A-Za-z0-9_+\-/]+\n$/);
   assert.equal(status.state, 'idle');
   assert.equal(status.installedTag, null);
   assert.ok(Date.now() - Date.parse(status.heartbeatAt) < 60000);

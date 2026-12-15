@@ -269,6 +269,35 @@ void main() {
       expect(hidden.timezone, 'UTC');
       expect(hidden.today, isNull);
     });
+
+    test('server calendar reads whether it follows the host time zone', () {
+      final followsHost = ServerCalendar.fromJson({
+        'enabled': true,
+        'timezone': 'Europe/Berlin',
+        'timezoneMode': 'host',
+        'hostTimezone': 'Europe/Berlin',
+        'canManage': true,
+      });
+      expect(followsHost.followsHostTimezone, isTrue);
+      expect(followsHost.hostTimezone, 'Europe/Berlin');
+
+      final picked = ServerCalendar.fromJson({
+        'timezone': 'America/Chicago',
+        'timezoneMode': 'custom',
+        'hostTimezone': 'Europe/Berlin',
+      });
+      expect(picked.followsHostTimezone, isFalse);
+      expect(picked.timezone, 'America/Chicago');
+
+      // Older servers and non-managers send neither field.
+      final older = ServerCalendar.fromJson({
+        'timezone': 'UTC',
+        'timezoneMode': 'sometimes',
+      });
+      expect(older.timezoneMode, isNull);
+      expect(older.hostTimezone, isNull);
+      expect(older.followsHostTimezone, isFalse);
+    });
   });
 
   group('calendar month panel', () {

@@ -18,7 +18,11 @@ WORK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/yappa-openmls-vectors.XXXXXX")"
 trap 'rm -rf -- "$WORK_ROOT"' EXIT
 SOURCE_ROOT="$WORK_ROOT/openmls"
 
-git -c advice.detachedHead=false clone --quiet --depth 1 \
+# core.autocrlf=false: Windows runners default to CRLF checkouts, and the
+# workspace edits below match LF line endings. Without it the members stay in
+# the workspace and the pinned lockfile no longer matches (Windows build,
+# 2026-12-15).
+git -c advice.detachedHead=false -c core.autocrlf=false clone --quiet --depth 1 \
   --branch "$OPENMLS_TAG" https://github.com/openmls/openmls.git "$SOURCE_ROOT"
 ACTUAL_COMMIT="$(git -C "$SOURCE_ROOT" rev-parse HEAD)"
 if [[ "$ACTUAL_COMMIT" != "$OPENMLS_COMMIT" ]]; then

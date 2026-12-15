@@ -2630,6 +2630,26 @@ First slice implemented on 2026-12-09 (backend schema 7, client UI):
   calendar's own clock and the server converts them, so the client needs no
   time-zone database. A wall time that occurs twice resolves to its first
   occurrence; one that never occurs moves forward by the gap.
+- Time zone (schema 21, 2026-12-15): the calendar follows the time zone of
+  the machine hosting the server unless the owner picks one
+  (`calendar_settings.timezone_mode` = `host` or `custom`; the picked zone
+  stays in `timezone` so switching back restores it). The backend container
+  runs in UTC, so the host's zone comes from `YAPPA_HOST_TIMEZONE` in `.env`
+  when an operator sets it, else `data/host-timezone`, a one-line
+  file written by `start-yappa.sh`, `update-in-place.sh` and every
+  once-a-minute run of `backend-updater.sh` (timedatectl, the
+  `/etc/localtime` link, `/etc/timezone`, Unraid's `/boot/config/ident.cfg`,
+  then matching `/etc/localtime` against the zone files). Fallbacks:
+  `TZ`, the process zone, `UTC`. The backend re-reads
+  it every 30 s and sends `calendar:changed` when a host-following calendar's
+  zone changes. Managers see `timezoneMode` and `hostTimezone` in
+  `GET /api/calendar`; `PATCH /api/calendar/settings` takes
+  `timezoneMode` (`host`/`custom`), and a `timezone` implies `custom`. The
+  schema 20→21 migration treats a stored `UTC` (the old default) as never
+  chosen, so it follows the host; any other stored zone stays custom.
+  Existing servers get the file once the updated backend-updater helper (or
+  a manual `update-in-place.sh`) has run on the host; until then they keep
+  the process zone, which is UTC in Docker.
 - Realtime: `calendar:changed` carries no content. Event changes are sent only
   to sockets whose account can currently view the calendar; settings changes
   are sent to everyone because they grant or remove access. Clients refetch.
@@ -3234,4 +3254,13 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   server over its LAN address where the public one is unreachable from
   inside (2026-12-10, after the owner's first invite was refused).
 - New permission `manageAgents` (owner and admins).
+- One room per game or project (2026-12-15): agents are told to call
+  `set_channel` with the project's name, which reuses that project's room
+  (names match ignoring case, spaces, hyphens, underscores) or creates it;
+  the helper also sends the session's project folder as `X-Yappa-Project`
+  so calls land in its room. Server-only change, shipped through Server
+  Updates. Details in AGENTS_AREA.md.
+- Deleting agent-room messages (2026-12-15): admins (`manageAgents`) can
+  delete any message from people or agents; others their own. Needs the
+  server update and a new client build for the Delete button.
 - Not yet tried with a real agent CLI or on Unraid as of 2026-12-10.

@@ -14,7 +14,7 @@ const {
   seedChannelLayout,
 } = require('./channel-layout');
 
-const CURRENT_SCHEMA_VERSION = 20;
+const CURRENT_SCHEMA_VERSION = 21;
 
 function ensureDirForFile(filePath) {
   const dir = path.dirname(filePath);
@@ -402,6 +402,8 @@ function createBaseTables(db) {
   // Schema 18: text to speech for voice channels (tts.js); schema 19 adds
   // its custom voice tables (tts-custom.js).
   createTtsTables(db);
+  // Schema 21 adds calendar_settings.timezone_mode inside
+  // createCalendarTables (the calendar follows the host time zone by default).
   // Schema 20: the Agents area (agents.js): agent accounts, invitations,
   // rooms, messages, tasks and claims. Kept apart from users and channels.
   createAgentTables(db);

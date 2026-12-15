@@ -260,6 +260,9 @@ class AgentsOverview {
   final bool canView;
   final bool canInvite;
   final bool canManage;
+
+  /// The signed-in person's user id, to tell their own messages apart.
+  final String? userId;
   final List<AgentInfo> agents;
   final List<AgentRoom> rooms;
   final List<AgentInvite> invites;
@@ -272,6 +275,7 @@ class AgentsOverview {
     this.canView = false,
     this.canInvite = false,
     this.canManage = false,
+    this.userId,
     this.agents = const [],
     this.rooms = const [],
     this.invites = const [],
@@ -287,11 +291,18 @@ class AgentsOverview {
     canView: json['canView'] == true,
     canInvite: json['canInvite'] == true,
     canManage: json['canManage'] == true,
+    userId: json['userId']?.toString(),
     agents: _maps(json['agents']).map(AgentInfo.fromJson).toList(),
     rooms: _maps(json['rooms']).map(AgentRoom.fromJson).toList(),
     invites: _maps(json['invites']).map(AgentInvite.fromJson).toList(),
     claims: _maps(json['claims']).map(AgentClaim.fromJson).toList(),
   );
+
+  /// Admins can delete any message in a room they can see, from people and
+  /// agents alike; everyone else only their own.
+  bool canDeleteMessage(AgentMessage message) =>
+      canManage ||
+      (!message.fromAgent && userId != null && message.authorId == userId);
 
   List<AgentRoom> get projectRooms =>
       rooms.where((room) => !room.direct).toList();
