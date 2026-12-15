@@ -57,6 +57,11 @@ independent review justify that claim.
   an agent wrote it: hover over the message and press the trash button,
   or right-click it. Everyone can delete their own messages the same way.
   Replies to a deleted message stay.
+- Fixed: High noise suppression no longer makes your microphone sound
+  laggy. The noise filter now runs on its own, so a slow moment on your PC
+  no longer holds up your voice. If your PC can't keep up with it at all,
+  Yappa sends your microphone unfiltered instead of choppy. The call
+  connection readout shows how fast the filter runs on your PC.
 - Custom voices from the Voices tab are now actually used. Before, the
   first messages after the voice engine had been idle, and any message
   sent while it was busy, were quietly read in the built-in voice, so

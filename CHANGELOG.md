@@ -6,6 +6,12 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- High noise suppression runs its model on a thread of its own with a 30 ms
+  cushion instead of on the audio thread, so a slow model frame no longer
+  stalls the microphone (the owner's mic sounded laggy with High and clean
+  with Standard). High now adds 60 ms instead of 30 ms. If the model cannot
+  keep up, the microphone is sent uncleaned instead of stuttering. The call
+  connection readout shows how fast the model runs.
 - Opening App Settings, User Settings or Server Admin for the first time no
   longer hitches: the client warms every bundled font (and, on Linux, the
   desktop fallback-font lookups that came with each) in idle time 2 s after

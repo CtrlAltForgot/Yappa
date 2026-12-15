@@ -1,7 +1,7 @@
 # Voice Processing
 
 How Yappa cleans up and encodes the microphone on the Linux and Windows
-desktop clients. Last updated 2026-12-09.
+desktop clients. Last updated 2026-12-15.
 
 ## Pipeline
 
@@ -44,7 +44,7 @@ Now `planMicSend` (`client/lib/data/mic_send_plan.dart`) separates the two:
   (`YappaNoiseSuppressor::SetGateOpen`, plugin method `yappaSetMicGate`). The
   microphone is then sent as digital silence with a 5 ms fade, and opening
   takes effect on the next 10 ms frame. The gate sits after the ML model, so
-  in High mode it opens on audio from 30 ms before the decision.
+  in High mode it opens on audio from 60 ms before the decision.
 
 The microphone joins a call behind a closed gate and the app opens it once it
 has applied the mute state and input mode. On platforms where the plugin has
@@ -76,16 +76,19 @@ Voice processing:
 | --- | --- | --- | --- |
 | Off | nothing | 0 ms | a studio microphone, music |
 | Standard | WebRTC noise suppression | 0 ms | singing, instruments |
-| High (default) | WebRTC noise suppression, then DeepFilterNet3 | 30 ms | talking |
+| High (default) | WebRTC noise suppression, then DeepFilterNet3 | 60 ms | talking |
 
 Settings saved before modes existed map the old switch to High (on) or Off.
 Switching between Standard and High applies immediately, also during a call.
 Switching to or from Off, like echo cancellation and gain control, applies at
 the next join.
 
+High's 60 ms is the model's 30 ms plus a 30 ms cushion for its own thread
+(see "The model thread" below).
+
 `YappaNoiseSuppressionController.addedMicrophoneDelayMs`
 (`client/lib/data/noise_suppression_controller.dart`) is the delay the current
-mode adds (30 or 0), for features that line the voice up with other audio.
+mode adds (60 or 0), for features that line the voice up with other audio.
 Sing along uses it: `VoiceTransportService.publishSendDelayMs` adds it to the
 sending delay each device reports, so the music still lines up with a singer
 who left High on.
@@ -125,6 +128,41 @@ settings text points singers to Standard.
   used instead.
 - libwebrtc hands the post-processor only the first channel. The microphone is
   published mono, so that is the whole signal.
+
+## The model thread
+
+Until 2026-12-15 the model ran inside `Process()`, on libwebrtc's audio
+thread. The owner's microphone sounded laggy to a friend with High on and
+clean with Standard, while the network readout showed no loss, so a slow
+model frame was stalling the whole capture path on his PC. The model now runs
+on a thread of its own (`YappaNoiseSuppressor::ModelThread`):
+
+- `Process()` copies each 10 ms frame into one of 32 slots, publishes its
+  number, wakes the model thread, and sends the frame cleaned three frames
+  (`kCushionFrames`, 30 ms) earlier. It never waits.
+- The model thread cleans the slots in order and publishes each number.
+  Windows raises it to `THREAD_PRIORITY_HIGHEST`.
+- A frame the model has not finished in time goes out as 10 ms of silence and
+  is counted in `lateFrames`. A model frame can take up to about 40 ms once in
+  a while without any audio being lost.
+- If more than 20 of 200 frames are late, or the model falls 28 frames behind,
+  it is set aside (`overloaded`) and the microphone passes through uncleaned
+  until High is applied again. A stuttering microphone is worse than a noisy
+  one.
+- When the model is switched on, frames from before are skipped, the model is
+  flushed with silence, and the first 30 ms are silence while the cushion
+  fills.
+- The call connection readout (and its Copy text) has a line with the
+  model's average and slowest time per 10 ms frame since the previous read,
+  late frames, or that it could not keep up (`describeNoiseSuppression`).
+
+Verified on 2026-12-15 in the build sandbox (4-core 2.1 GHz Xeon) with a C++
+harness that calls `Process()` every 10 ms: the real model averaged 0.6 to
+0.9 ms per frame, slowest 3.8 ms, with no late frames, and ThreadSanitizer
+reported nothing. A fake model that sleeps 25 ms on every 50th frame gave no
+late frames and the audio thread never took more than 2 ms. A fake that needs
+14 ms per frame was set aside after 0.7 s. Not yet verified on the owner's
+PC.
 
 ## Verified, and not verified
 
