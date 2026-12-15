@@ -3119,6 +3119,34 @@ seconds to appear. Client only; no backend or schema change.
   Linux, and an OS-vault write for the receive cursor.
 - Not measured against the deployed server or with two real clients.
 
+## Settings Open Latency
+
+Added 2026-12-15 after the owner saw a lag spike opening any of the three
+settings menus. Client only; no backend or schema change.
+
+- Cause (measured in a Linux profile build under Xvfb, with the VM timeline):
+  almost all of the opening frame was text layout of the font samples. App
+  Settings > Appearance, User Settings > Fonts and Server Admin > Branding
+  each draw every bundled font. The first time the engine meets a font
+  family it looks up the style's whole family list, and on Linux Flutter's
+  default text styles (Typography "Helsinki") carry six desktop fallback
+  fonts (Ubuntu, Adwaita Sans, Cantarell, DejaVu Sans, Liberation Sans,
+  Arial). That lookup cost about 9 to 10 ms per bundled font and per new
+  weight of the interface font. Loading a font file itself is under 1 ms.
+  Windows' default styles carry no fallback list, so it is cheaper there.
+- Fix: `FontWarmup` (`client/lib/app/font_warmup.dart`), started 2 s after
+  the first frame from `YappaApp`, lays out and draws a sample of every
+  bundled font (regular, bold, and the server-name sizes) and the interface
+  font in weights 400 to 900, merged into the theme's `bodyMedium` so the
+  lookups match the settings pages'. One style per idle task with 30 ms
+  between them; about 1.3 s in total on the sandbox, once per launch.
+- Opening frame's build time on first open, before → after: App Settings
+  (Appearance) 133 → 19 ms, Server Admin (Branding) 189 → 12 ms, User
+  Settings (Fonts) 150 → 7 ms, User Settings (Profile) 41 → 6 ms. Later
+  opens were already 3 to 12 ms. Raster time (software GL in the sandbox)
+  did not change measurably; not measured on a real graphics card or on
+  Windows.
+
 ## Idle Cost
 
 Yappa is meant to sit behind a game. Rules that keep it near zero CPU there

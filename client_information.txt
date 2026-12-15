@@ -60,6 +60,9 @@ independent review justify that claim.
   out of memory). Your server needs this Yappa update for it. Server
   owners with an NVIDIA graphics card no longer run the voice engine setup
   by hand: the server sets it up by itself after the update.
+- Fixed: App Settings, User Settings and Server Admin no longer stutter
+  the first time you open them. Yappa now gets its fonts ready quietly
+  in the background just after it starts.
 - Joining a call now says why it failed instead of showing only
   "LiveKit [ConnectException]", and tries once more by itself when the
   voice server did not answer (for example after a network blink). Failed
