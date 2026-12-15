@@ -87,3 +87,22 @@ class YappaNoiseSuppressionController {
     return status.value;
   }
 }
+
+/// One line about the ML noise suppressor for the call connection readout,
+/// or null when it is not running. Shows whether the model keeps up on this
+/// machine: it has 10 ms for each 10 ms of microphone audio.
+String? describeNoiseSuppression(YappaNoiseSuppressionStatus status) {
+  String ms(int us) => (us / 1000).toStringAsFixed(1);
+  if (status.overloaded) {
+    return 'Noise suppression (High): this computer could not keep up, so '
+        'it is sending your microphone uncleaned '
+        '(${status.lateFrames} late frames)';
+  }
+  if (!status.enabled) return null;
+  if (status.modelAverageUs <= 0) {
+    return 'Noise suppression (High): on, waiting for microphone audio';
+  }
+  return 'Noise suppression (High): ${ms(status.modelAverageUs)} ms average, '
+      '${ms(status.modelMaxUs)} ms slowest per 10 ms of audio, '
+      '${status.lateFrames} late frames';
+}

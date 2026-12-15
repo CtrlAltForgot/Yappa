@@ -2,8 +2,11 @@
 #define YAPPA_NOISE_SUPPRESSOR_HXX
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <thread>
+#include <vector>
 
 #include "rtc_audio_processing.h"
 
@@ -17,6 +20,13 @@ namespace flutter_webrtc_plugin {
 // loaded on first use; when that library is missing or a frame is not 48 kHz
 // the audio passes through untouched.
 //
+// The model runs on its own thread, not on WebRTC's audio thread. The audio
+// thread hands each frame over and takes back the frame cleaned
+// kCushionFrames earlier, so a slow frame (a busy or power-saving CPU) is
+// absorbed instead of stalling the whole microphone. A frame that is still not
+// ready in time is sent as silence and counted as late. If the model cannot
+// keep up at all, the audio passes through uncleaned and the status says so.
+//
 // The instance is never destroyed: WebRTC keeps a raw pointer to it.
 class YappaNoiseSuppressor
     : public libwebrtc::RTCAudioProcessing::CustomProcessing {
@@ -29,7 +39,19 @@ class YappaNoiseSuppressor
     int64_t processed_frames = 0;
     int64_t bypassed_frames = 0;
     int64_t failed_frames = 0;
+    // Frames the model thread had not finished in time (sent as silence).
+    int64_t late_frames = 0;
+    // The model could not keep up and was set aside until it is configured
+    // again; the microphone passes through uncleaned.
+    bool overloaded = false;
+    // Time the model took per 10 ms frame since the previous status read, in
+    // microseconds. 0 when no frame ran.
+    int64_t model_average_us = 0;
+    int64_t model_max_us = 0;
   };
+
+  // Frames of headroom between the audio thread and the model thread.
+  static constexpr int kCushionFrames = 3;
 
   static YappaNoiseSuppressor* Instance();
 
@@ -39,7 +61,8 @@ class YappaNoiseSuppressor
   // audio thread.
   Status Configure(bool enabled, float attenuation_limit_db);
 
-  Status GetStatus() const;
+  // Reading resets the model timing window.
+  Status GetStatus();
 
   // The microphone gate: while closed, the microphone is sent as silence
   // (faded over a few milliseconds). Voice activity detection and push to
@@ -68,6 +91,8 @@ class YappaNoiseSuppressor
 
   bool EnsureLoaded();
   void Denoise(int num_frames, float* buffer);
+  void ModelThread();
+  void RunModel(void* denoiser, int frame_size, int64_t index);
   void ApplyGain(int num_frames, float* buffer);
   void ApplyGate(int num_frames, float* buffer);
 
@@ -97,11 +122,38 @@ class YappaNoiseSuppressor
   std::atomic<int64_t> processed_frames_{0};
   std::atomic<int64_t> bypassed_frames_{0};
   std::atomic<int64_t> failed_frames_{0};
+  std::atomic<int64_t> late_frames_{0};
+  std::atomic<bool> overloaded_{false};
+  std::atomic<bool> broken_{false};
+  std::atomic<int64_t> model_total_us_{0};
+  std::atomic<int64_t> model_runs_{0};
+  std::atomic<int64_t> model_max_us_{0};
+
+  // Frames passed between the audio thread and the model thread. Slot i holds
+  // frame number i modulo kSlots. The audio thread writes a slot's input and
+  // then publishes its number in submitted_; the model thread cleans it in
+  // place and publishes the number in cleaned_. The audio thread reads it back
+  // kCushionFrames later, long before the slot is reused.
+  static constexpr int kSlots = 32;
+  std::vector<float> slots_;
+  // Frame number where the current run of the model began; the model is
+  // flushed with silence before that frame.
+  std::atomic<int64_t> run_start_{0};
+  std::atomic<int64_t> submitted_{-1};
+  std::atomic<int64_t> cleaned_{-1};
+  std::mutex wake_mutex_;
+  std::condition_variable wake_;
+  std::thread model_thread_;
+
+  // Model thread only.
+  int64_t model_run_start_ = -1;
+  float applied_attenuation_limit_db_ = 100.0f;
 
   // Audio thread only.
   bool running_ = false;
-  bool broken_ = false;
-  float applied_attenuation_limit_db_ = 100.0f;
+  int64_t next_frame_ = 0;
+  int recent_frames_ = 0;
+  int recent_late_ = 0;
   float gate_gain_ = 1.0f;
   float applied_input_gain_ = 1.0f;
 };

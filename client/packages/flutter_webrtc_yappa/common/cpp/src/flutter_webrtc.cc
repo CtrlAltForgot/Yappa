@@ -117,6 +117,11 @@ void FlutterWebRTC::HandleMethodCall(
     map[EncodableValue("bypassedFrames")] =
         EncodableValue(status.bypassed_frames);
     map[EncodableValue("failedFrames")] = EncodableValue(status.failed_frames);
+    map[EncodableValue("lateFrames")] = EncodableValue(status.late_frames);
+    map[EncodableValue("overloaded")] = EncodableValue(status.overloaded);
+    map[EncodableValue("modelAverageUs")] =
+        EncodableValue(status.model_average_us);
+    map[EncodableValue("modelMaxUs")] = EncodableValue(status.model_max_us);
     result->Success(EncodableValue(map));
   } else if (method_call.method_name().compare("getDesktopSources") == 0) {
     // types: ["screen", "window"]

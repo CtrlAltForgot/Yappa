@@ -1,5 +1,6 @@
 #include "yappa_noise_suppressor.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -26,6 +27,11 @@ constexpr float kMaxInputGain = 4.0f;
 // The limiter leaves everything below about -2.5 dBFS alone.
 constexpr float kLimiterKnee = 0.75f * kFullScale;
 constexpr float kLimiterRoom = kFullScale - 1.0f - kLimiterKnee;
+// The model is set aside when more than this many of the last
+// kOverloadWindowFrames frames were late: it cannot keep up on this machine,
+// and an uncleaned microphone beats a stuttering one.
+constexpr int kOverloadWindowFrames = 200;
+constexpr int kOverloadLateFrames = 20;
 
 #if defined(_WIN32)
 using LibraryHandle = HMODULE;
@@ -111,9 +117,16 @@ bool YappaNoiseSuppressor::EnsureLoaded() {
     return false;
   }
   api_ = api;
-  frame_size_.store(static_cast<int>(api.frame_size(denoiser)));
+  const int frame_size = static_cast<int>(api.frame_size(denoiser));
+  frame_size_.store(frame_size);
   delay_samples_.store(static_cast<int>(api.delay_samples(denoiser)));
-  // Published last: the audio thread uses api_ only once it sees the pointer.
+  slots_.assign(static_cast<size_t>(kSlots) * static_cast<size_t>(frame_size),
+                0.0f);
+  model_thread_ = std::thread([this] { ModelThread(); });
+  // The instance lives as long as the process.
+  model_thread_.detach();
+  // Published last: the audio thread uses api_ and the slots only once it
+  // sees the pointer.
   denoiser_.store(denoiser);
   return true;
 }
@@ -125,19 +138,30 @@ YappaNoiseSuppressor::Status YappaNoiseSuppressor::Configure(
     attenuation_limit_db = 100.0f;
   }
   attenuation_limit_db_.store(attenuation_limit_db);
+  if (enabled) {
+    // A new chance after the model was set aside for falling behind.
+    overloaded_.store(false);
+  }
   enabled_.store(enabled && EnsureLoaded());
   return GetStatus();
 }
 
-YappaNoiseSuppressor::Status YappaNoiseSuppressor::GetStatus() const {
+YappaNoiseSuppressor::Status YappaNoiseSuppressor::GetStatus() {
   Status status;
   status.available = denoiser_.load() != nullptr;
   status.enabled = enabled_.load();
   status.sample_rate_hz = sample_rate_hz_.load();
-  status.delay_ms = delay_samples_.load() * 1000 / kModelSampleRateHz;
+  status.delay_ms = delay_samples_.load() * 1000 / kModelSampleRateHz +
+                    kCushionFrames * 10;
   status.processed_frames = processed_frames_.load();
   status.bypassed_frames = bypassed_frames_.load();
   status.failed_frames = failed_frames_.load();
+  status.late_frames = late_frames_.load();
+  status.overloaded = overloaded_.load();
+  const int64_t runs = model_runs_.exchange(0);
+  const int64_t total_us = model_total_us_.exchange(0);
+  status.model_average_us = runs > 0 ? total_us / runs : 0;
+  status.model_max_us = model_max_us_.exchange(0);
   return status;
 }
 
@@ -235,20 +259,122 @@ void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
   }
   void* denoiser = denoiser_.load(std::memory_order_acquire);
   const int frame_size = frame_size_.load(std::memory_order_relaxed);
-  if (denoiser == nullptr || broken_ || num_frames != frame_size) {
+  if (denoiser == nullptr || broken_.load(std::memory_order_relaxed) ||
+      num_frames != frame_size) {
     // Not 10 ms at 48 kHz, or the model failed earlier: leave the audio as
     // WebRTC produced it.
     running_ = false;
     bypassed_frames_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
+  if (overloaded_.load(std::memory_order_relaxed)) {
+    running_ = false;
+    return;
+  }
 
+  const int64_t frame = next_frame_++;
+  if (!running_) {
+    // The model thread skips anything older and flushes the model first.
+    run_start_.store(frame, std::memory_order_relaxed);
+    running_ = true;
+    recent_frames_ = 0;
+    recent_late_ = 0;
+  }
+  if (frame - cleaned_.load(std::memory_order_acquire) >=
+      kSlots - kCushionFrames - 1) {
+    // So far behind that the slot about to be written may still be in use.
+    overloaded_.store(true);
+    running_ = false;
+    return;
+  }
+
+  const size_t frame_bytes = sizeof(float) * static_cast<size_t>(frame_size);
+  auto slot = [&](int64_t number) {
+    return slots_.data() +
+           static_cast<size_t>(number % kSlots) * static_cast<size_t>(frame_size);
+  };
+  std::memcpy(slot(frame), buffer, frame_bytes);
+  submitted_.store(frame, std::memory_order_release);
+  wake_.notify_one();
+
+  const int64_t wanted = frame - kCushionFrames;
+  if (wanted < run_start_.load(std::memory_order_relaxed)) {
+    // The first few frames of a run, before the cushion has filled.
+    std::memset(buffer, 0, frame_bytes);
+    return;
+  }
+  if (cleaned_.load(std::memory_order_acquire) >= wanted) {
+    std::memcpy(buffer, slot(wanted), frame_bytes);
+  } else {
+    // The model thread is still on it: a short gap beats a stalled
+    // microphone.
+    std::memset(buffer, 0, frame_bytes);
+    late_frames_.fetch_add(1, std::memory_order_relaxed);
+    ++recent_late_;
+  }
+  if (++recent_frames_ >= kOverloadWindowFrames) {
+    if (recent_late_ > kOverloadLateFrames) {
+      overloaded_.store(true);
+      running_ = false;
+    }
+    recent_frames_ = 0;
+    recent_late_ = 0;
+  }
+}
+
+void YappaNoiseSuppressor::ModelThread() {
+#if defined(_WIN32)
+  // Audio work: ask for the same treatment as other time-critical threads.
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#endif
+  void* denoiser = nullptr;
+  while (denoiser == nullptr) {
+    // EnsureLoaded starts this thread just before it publishes the model.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    denoiser = denoiser_.load(std::memory_order_acquire);
+  }
+  const int frame_size = frame_size_.load();
+  int64_t next = 0;
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lock(wake_mutex_);
+      // The audio thread notifies without the lock, so a wake-up can be
+      // missed; the short timeout bounds what that costs.
+      wake_.wait_for(lock, std::chrono::milliseconds(2), [&] {
+        return submitted_.load(std::memory_order_acquire) >= next;
+      });
+    }
+    const int64_t submitted = submitted_.load(std::memory_order_acquire);
+    while (next <= submitted) {
+      const int64_t start = run_start_.load(std::memory_order_relaxed);
+      if (next < start) {
+        // From before the model was last switched off: nobody wants it.
+        next = start;
+        continue;
+      }
+      RunModel(denoiser, frame_size, next);
+      cleaned_.store(next, std::memory_order_release);
+      ++next;
+    }
+  }
+}
+
+void YappaNoiseSuppressor::RunModel(void* denoiser,
+                                    int frame_size,
+                                    int64_t index) {
+  float* samples = slots_.data() + static_cast<size_t>(index % kSlots) *
+                                       static_cast<size_t>(frame_size);
+  if (broken_.load(std::memory_order_relaxed)) {
+    return;
+  }
+  const int64_t start = run_start_.load(std::memory_order_relaxed);
   const float limit = attenuation_limit_db_.load(std::memory_order_relaxed);
-  if (!running_ || limit != applied_attenuation_limit_db_) {
+  const bool new_run = model_run_start_ != start;
+  if (new_run || limit != applied_attenuation_limit_db_) {
     api_.set_attenuation_limit_db(denoiser, limit);
     applied_attenuation_limit_db_ = limit;
   }
-  if (!running_) {
+  if (new_run) {
     // The model still holds the last frames from before it was switched off.
     // Push silence through so they are not played into this call.
     std::vector<float> silence(static_cast<size_t>(frame_size), 0.0f);
@@ -257,14 +383,28 @@ void YappaNoiseSuppressor::Denoise(int num_frames, float* buffer) {
       api_.process(denoiser, silence.data(),
                    static_cast<uint32_t>(frame_size), kFullScale);
     }
-    running_ = true;
+    model_run_start_ = start;
   }
 
-  if (api_.process(denoiser, buffer, static_cast<uint32_t>(num_frames),
-                   kFullScale) != 0) {
+  const auto began = std::chrono::steady_clock::now();
+  const int32_t result = api_.process(
+      denoiser, samples, static_cast<uint32_t>(frame_size), kFullScale);
+  const int64_t took_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now() - began)
+          .count();
+  model_total_us_.fetch_add(took_us, std::memory_order_relaxed);
+  model_runs_.fetch_add(1, std::memory_order_relaxed);
+  int64_t max_us = model_max_us_.load(std::memory_order_relaxed);
+  while (took_us > max_us &&
+         !model_max_us_.compare_exchange_weak(max_us, took_us,
+                                              std::memory_order_relaxed)) {
+  }
+  if (result != 0) {
     // Keep the call audible rather than risk a stream of bad frames.
-    broken_ = true;
+    broken_.store(true);
     failed_frames_.fetch_add(1, std::memory_order_relaxed);
+    std::memset(samples, 0, sizeof(float) * static_cast<size_t>(frame_size));
     return;
   }
   processed_frames_.fetch_add(1, std::memory_order_relaxed);
