@@ -218,6 +218,19 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
     }
   }
 
+  Future<void> _deleteMessage(AgentMessage message) async {
+    final who = message.fromAgent
+        ? 'this message from ${message.authorName}'
+        : 'this message';
+    if (await _confirm(
+      'Delete message?',
+      'Delete $who for everyone? Replies to it stay.',
+      'Delete',
+    )) {
+      await _run(() => _agents.deleteMessage(message.roomId, message.id));
+    }
+  }
+
   Future<void> _roomMenu(AgentRoom room, Offset position) async {
     if (!_agents.overview.canManage || room.slug == 'general') return;
     final choice = await showMenu<String>(
@@ -585,6 +598,9 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
                           for (final agent in overview.agents)
                             agent.name.toLowerCase(),
                         },
+                        onDelete: overview.canDeleteMessage(message)
+                            ? () => _deleteMessage(message)
+                            : null,
                       );
                     },
                   ),
@@ -1035,12 +1051,16 @@ class _MessageRow extends StatefulWidget {
   final bool grouped;
   final Set<String> agentNames;
 
+  /// Null when the viewer may not delete this message.
+  final VoidCallback? onDelete;
+
   const _MessageRow({
     super.key,
     required this.message,
     required this.parent,
     required this.grouped,
     required this.agentNames,
+    this.onDelete,
   });
 
   @override
@@ -1049,6 +1069,25 @@ class _MessageRow extends StatefulWidget {
 
 class _MessageRowState extends State<_MessageRow> {
   bool _detailOpen = false;
+  bool _hovered = false;
+
+  Future<void> _menu(Offset position) async {
+    final onDelete = widget.onDelete;
+    if (onDelete == null) return;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      items: const [
+        PopupMenuItem(value: 'delete', child: Text('Delete message')),
+      ],
+    );
+    if (mounted && choice == 'delete') onDelete();
+  }
 
   static final _mention = RegExp(r'@([A-Za-z0-9][A-Za-z0-9_-]{1,31})');
 
@@ -1104,175 +1143,213 @@ class _MessageRowState extends State<_MessageRow> {
           child: child,
         ),
       ),
-      child: Padding(
-        padding: EdgeInsets.only(top: widget.grouped ? 2 : 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 34,
-              child: widget.grouped
-                  ? null
-                  : message.fromAgent
-                  ? const _AgentAvatar(agent: null, size: 34)
-                  : CircleAvatar(
-                      radius: 17,
-                      backgroundColor: NewChatColors.surfaceSoft,
-                      child: Text(
-                        message.authorName.isEmpty
-                            ? '?'
-                            : message.authorName[0].toUpperCase(),
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
+      child: _deletable(
+        Padding(
+          padding: EdgeInsets.only(top: widget.grouped ? 2 : 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 34,
+                child: widget.grouped
+                    ? null
+                    : message.fromAgent
+                    ? const _AgentAvatar(agent: null, size: 34)
+                    : CircleAvatar(
+                        radius: 17,
+                        backgroundColor: NewChatColors.surfaceSoft,
+                        child: Text(
+                          message.authorName.isEmpty
+                              ? '?'
+                              : message.authorName[0].toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!widget.grouped)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              message.authorName,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!widget.grouped)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                message.authorName,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                          ),
-                          if (message.fromAgent) ...[
-                            const SizedBox(width: 7),
-                            _Pill(
-                              'Agent',
-                              color: NewChatColors.accentGlow,
-                              fill: NewChatColors.accent.withValues(alpha: 0.4),
-                            ),
-                          ],
-                          if (label != null) ...[
-                            const SizedBox(width: 6),
-                            _Pill(
-                              label,
-                              color: warning
-                                  ? NewChatColors.warning
-                                  : NewChatColors.textMuted,
-                              fill: NewChatColors.surfaceSoft.withValues(
-                                alpha: 0.7,
+                            if (message.fromAgent) ...[
+                              const SizedBox(width: 7),
+                              _Pill(
+                                'Agent',
+                                color: NewChatColors.accentGlow,
+                                fill: NewChatColors.accent.withValues(
+                                  alpha: 0.4,
+                                ),
                               ),
-                            ),
-                          ],
-                          const SizedBox(width: 8),
-                          Text(
-                            _clock(message.createdAt),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: NewChatColors.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (widget.parent != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.subdirectory_arrow_right_rounded,
-                            size: 14,
-                            color: NewChatColors.textMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              '${widget.parent!.authorName}: '
-                              '${widget.parent!.content.replaceAll('\n', ' ')}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            ],
+                            if (label != null) ...[
+                              const SizedBox(width: 6),
+                              _Pill(
+                                label,
+                                color: warning
+                                    ? NewChatColors.warning
+                                    : NewChatColors.textMuted,
+                                fill: NewChatColors.surfaceSoft.withValues(
+                                  alpha: 0.7,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 8),
+                            Text(
+                              _clock(message.createdAt),
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 11.5,
                                 color: NewChatColors.textMuted,
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                    if (widget.parent != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.subdirectory_arrow_right_rounded,
+                              size: 14,
+                              color: NewChatColors.textMuted,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                '${widget.parent!.authorName}: '
+                                '${widget.parent!.content.replaceAll('\n', ' ')}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: NewChatColors.textMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    SelectableText.rich(
+                      TextSpan(children: _spans(message.content)),
+                      style: const TextStyle(fontSize: 14, height: 1.42),
                     ),
-                  SelectableText.rich(
-                    TextSpan(children: _spans(message.content)),
-                    style: const TextStyle(fontSize: 14, height: 1.42),
-                  ),
-                  if (detail.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () =>
-                                setState(() => _detailOpen = !_detailOpen),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    _detailOpen
-                                        ? Icons.expand_more_rounded
-                                        : Icons.chevron_right_rounded,
-                                    size: 16,
-                                    color: NewChatColors.textMuted,
-                                  ),
-                                  Text(
-                                    'Details',
-                                    style: TextStyle(
-                                      fontSize: 12,
+                    if (detail.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () =>
+                                  setState(() => _detailOpen = !_detailOpen),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 2,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _detailOpen
+                                          ? Icons.expand_more_rounded
+                                          : Icons.chevron_right_rounded,
+                                      size: 16,
                                       color: NewChatColors.textMuted,
                                     ),
+                                    Text(
+                                      'Details',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: NewChatColors.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (_detailOpen)
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(top: 4),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: NewChatColors.background.withValues(
+                                    alpha: 0.6,
                                   ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (_detailOpen)
-                            Container(
-                              width: double.infinity,
-                              margin: const EdgeInsets.only(top: 4),
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: NewChatColors.background.withValues(
-                                  alpha: 0.6,
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: SelectableText(
-                                [
-                                  for (final entry in detail.entries)
-                                    '${entry.key}: ${entry.value is String ? entry.value : jsonEncode(entry.value)}',
-                                ].join('\n'),
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  height: 1.4,
-                                  fontFamily: 'monospace',
+                                child: SelectableText(
+                                  [
+                                    for (final entry in detail.entries)
+                                      '${entry.key}: ${entry.value is String ? entry.value : jsonEncode(entry.value)}',
+                                  ].join('\n'),
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    height: 1.4,
+                                    fontFamily: 'monospace',
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Right-click, or the trash button that shows on hover, deletes the
+  /// message when the viewer is allowed to.
+  Widget _deletable(Widget row) {
+    if (widget.onDelete == null) return row;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (details) => _menu(details.globalPosition),
+        child: Stack(
+          children: [
+            row,
+            if (_hovered)
+              Positioned(
+                top: widget.grouped ? 0 : 8,
+                right: 0,
+                child: IconButton(
+                  tooltip: 'Delete message',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 17,
+                  color: NewChatColors.textMuted,
+                  onPressed: widget.onDelete,
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+              ),
           ],
         ),
       ),

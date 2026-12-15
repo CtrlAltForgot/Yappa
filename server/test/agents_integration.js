@@ -348,6 +348,7 @@ async function run() {
   assert.equal(snapshot.identity.name, 'Claude');
   assert.equal(snapshot.identity.owner, 'agentowner');
   assert.equal(snapshot.activeChannel, 'general');
+  assert.match(snapshot.nextStep, /yappa_set_channel/);
   assert.deepEqual(snapshot.agents.map((agent) => agent.name), ['Claude', 'claude-2']);
   assert.equal(snapshot.messages.length, 1);
   assert.equal((await call(claude, 'POST', '/api/agent/tools/unknown', {})).status, 404);
@@ -410,7 +411,9 @@ async function run() {
       assert.equal(response.status, 200, JSON.stringify(json));
       return json.result;
     };
-    assert.equal((await hinted(codex, 'Star Hopper', 'workspace_snapshot')).activeChannel, 'star-hopper');
+    const starHopper = await hinted(codex, 'Star Hopper', 'workspace_snapshot');
+    assert.equal(starHopper.activeChannel, 'star-hopper');
+    assert.equal(starHopper.nextStep, undefined);
     assert.equal((await hinted(claude, 'star_hopper', 'project_context')).activeChannel, 'star-hopper');
     assert.equal((await hinted(claude, 'DIG-FRENZY', 'workspace_snapshot')).activeChannel, 'dig-frenzy');
     // An explicit channel wins over the hint.
@@ -893,6 +896,45 @@ async function run() {
     assert.ok(kept.json.messages.some((message) => message.author.name === 'Opus (removed)'));
     const reuse = await accept((await invite(owner)).code, 'Opus');
     assert.equal(reuse.json.agent.name, 'Opus');
+
+    // ---- Deleting messages: admins any, others only their own ----
+    const deleteRoute = (roomId, messageId) => `/api/agents/rooms/${roomId}/messages/${messageId}`;
+    const agentNote = await tool(codex, 'send_message', { channel: 'dig-frenzy', message: 'Agent note.' });
+    const memberNote = (
+      await call(member.token, 'POST', `/api/agents/rooms/${digFrenzy.id}/messages`, { content: 'Member note.' })
+    ).json.message;
+    const ownerNote = (
+      await call(owner.token, 'POST', `/api/agents/rooms/${digFrenzy.id}/messages`, { content: 'Owner note.' })
+    ).json.message;
+    const replyToMember = await tool(codex, 'send_message', {
+      channel: 'dig-frenzy',
+      message: 'Reply to the member.',
+      parentId: Number(memberNote.id),
+    });
+    assert.equal((await call(member.token, 'GET', '/api/agents')).json.agents.userId, String(member.userId));
+    const deleteSocket = await listen(member.token);
+    try {
+      assert.equal((await call(member.token, 'DELETE', deleteRoute(digFrenzy.id, agentNote.id))).status, 403);
+      assert.equal((await call(member.token, 'DELETE', deleteRoute(digFrenzy.id, ownerNote.id))).status, 403);
+      assert.equal((await call(member.token, 'DELETE', deleteRoute(digFrenzy.id, memberNote.id))).status, 200);
+      assert.equal((await call(owner.token, 'DELETE', deleteRoute(digFrenzy.id, agentNote.id))).status, 200);
+      assert.equal((await call(owner.token, 'DELETE', deleteRoute(digFrenzy.id, agentNote.id))).status, 404);
+      // The message must belong to the room in the path.
+      assert.equal((await call(owner.token, 'DELETE', deleteRoute(digFrenzy.id + 999, ownerNote.id))).status, 404);
+      await settle();
+      assert.ok(
+        deleteSocket.agentEvents.some(
+          (event) => event.type === 'message_deleted' && event.messageId === String(agentNote.id),
+        ),
+      );
+    } finally {
+      deleteSocket.close();
+    }
+    const remaining = (await call(owner.token, 'GET', `/api/agents/rooms/${digFrenzy.id}/messages?limit=250`)).json.messages;
+    assert.ok(!remaining.some((message) => message.id === agentNote.id || message.id === memberNote.id));
+    assert.ok(remaining.some((message) => message.id === ownerNote.id));
+    assert.equal(remaining.find((message) => message.id === replyToMember.id).parentId, memberNote.id);
+    assert.equal((await call(owner.token, 'DELETE', deleteRoute(digFrenzy.id, ownerNote.id))).status, 200);
 
     // An agent stops working when the person who invited it is banned.
     const ban = await call(owner.token, 'POST', '/api/admin/bans', {

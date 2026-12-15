@@ -842,6 +842,25 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     return message;
   }
 
+  // Admins (manageAgents) can delete any message, from a person or an agent,
+  // in a room they can see; anyone can delete their own. Replies stay and
+  // show that what they answered was deleted. Mentions of it go with it.
+  function deleteMessage(user, room, messageId) {
+    const row = db
+      .prepare('SELECT * FROM agent_messages WHERE id = ? AND room_id = ?')
+      .get(messageId, room.id);
+    if (!row) throw agentError(404, 'message_not_found', 'That message could not be found.');
+    const own = row.author_kind === 'user' && Number(row.author_user_id) === Number(user.id);
+    if (!own && !hasPermission(user, 'manageAgents')) {
+      throw agentError(403, 'message_delete_forbidden', 'Only admins can delete other people\'s and agents\' messages.');
+    }
+    db.prepare('DELETE FROM agent_messages WHERE id = ?').run(row.id);
+    notify(
+      { type: 'message_deleted', roomId: String(room.id), messageId: String(row.id) },
+      roomAudience(room),
+    );
+  }
+
   function optionalId(value) {
     if (value == null || value === '') return null;
     const id = Number(value);
@@ -965,6 +984,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       canView: access.canView,
       canInvite: access.canInvite,
       canManage: access.canManage,
+      userId: user ? String(user.id) : null,
       encryption: 'transport',
       agents: [],
       rooms: [],
@@ -1055,7 +1075,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
   }
 
   function contextFor(agent, room, messageLimit) {
-    return {
+    const context = {
       identity: { name: agent.name, role: 'agent', owner: userName(agent.owner_user_id) },
       activeChannel: room.slug,
       availableChannels: channelList(agent),
@@ -1073,6 +1093,12 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       messages: listMessages(room, { limit: messageLimit }),
       usageGuide: USAGE_GUIDE,
     };
+    if (room.kind === 'project' && room.slug === 'general') {
+      // Agents left in #general are nudged into their project's room.
+      context.nextStep =
+        'You are in #general. If you are working on a game or project, call yappa_set_channel with its name now (its repository or folder name): it finds that project\'s room, whatever its spelling, or creates it if none exists. Post project work there, not here.';
+    }
+    return context;
   }
 
   const tools = {
@@ -1525,6 +1551,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     callTool,
     createInvite,
     createProjectRoom,
+    deleteMessage,
     deleteRoom,
     ensureDmRoom,
     listClaims,
@@ -1906,6 +1933,27 @@ function registerAgentRoutes({
           { content: req.body?.content, parentId: req.body?.parentId },
         );
         return res.status(201).json({ ok: true, message });
+      } catch (error) {
+        return fail(res, error);
+      }
+    },
+  );
+
+  app.delete(
+    '/api/agents/rooms/:roomId/messages/:messageId',
+    authRequired,
+    requireView,
+    contentRateLimit,
+    (req, res) => {
+      const room = visibleRoom(req, res);
+      if (!room) return undefined;
+      const messageId = idParam(req.params.messageId);
+      if (messageId == null) {
+        return apiError(res, 404, 'message_not_found', 'That message could not be found.');
+      }
+      try {
+        area.deleteMessage(req.auth.user, room, messageId);
+        return res.json({ ok: true });
       } catch (error) {
         return fail(res, error);
       }
