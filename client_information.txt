@@ -15,6 +15,9 @@ independent review justify that claim.
 - If you try to make a new account on a computer that already has one on
   that server, Yappa now tells you which username to sign in with instead
   of "This YUID is already bound to another account on this node."
+- Fixed Windows Yappa sometimes losing its saved sign-ins and call
+  encryption keys when it saved several things at once. Losing those keys
+  could leave you hearing nothing from others in a call.
 - Fixed Yappa refusing to start with "FormatException: Unexpected
   character" after it was closed or the PC shut off while it was saving
   settings. Yappa now keeps a backup of your settings, puts it back when
