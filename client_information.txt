@@ -9,6 +9,12 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Fixed Kick, joining a call and other buttons failing with "Connection
+  refused" after the server restarted, while chat kept working, until you
+  restarted Yappa. This hit people on the same home network as the server.
+- If you try to make a new account on a computer that already has one on
+  that server, Yappa now tells you which username to sign in with instead
+  of "This YUID is already bound to another account on this node."
 - Fixed Yappa refusing to start with "FormatException: Unexpected
   character" after it was closed or the PC shut off while it was saving
   settings. Yappa now keeps a backup of your settings, puts it back when

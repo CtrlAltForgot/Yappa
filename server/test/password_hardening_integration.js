@@ -57,14 +57,14 @@ async function waitForServer() {
   throw new Error(`Disposable server did not start.\n${serverErrors}`);
 }
 
-async function authenticate(candidatePassword) {
+async function authenticate(candidatePassword, asUsername = username) {
   const challengeResponse = await fetch(
     `${baseUrl}/api/auth/yuid/challenge`,
   );
   assert.equal(challengeResponse.status, 200);
   const challenge = (await challengeResponse.json()).challenge;
   const message = Buffer.from(
-    `yappa-auth-v1|${challenge.serverId}|${username}|${challenge.nonce}`,
+    `yappa-auth-v1|${challenge.serverId}|${asUsername}|${challenge.nonce}`,
     'utf8',
   );
   const signature = nacl.sign.detached(
@@ -74,7 +74,7 @@ async function authenticate(candidatePassword) {
   const mediaSignature = nacl.sign.detached(
     new Uint8Array(
       Buffer.from(
-        `yappa-media-device-v1|${challenge.serverId}|${username}|` +
+        `yappa-media-device-v1|${challenge.serverId}|${asUsername}|` +
           `${challenge.nonce}|${mediaPublicKey}|${mediaDeviceId}`,
         'utf8',
       ),
@@ -86,7 +86,7 @@ async function authenticate(candidatePassword) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      username,
+      username: asUsername,
       password: candidatePassword,
       yuidPublicKey: Buffer.from(keyPair.publicKey).toString('base64url'),
       yuidSignature: Buffer.from(signature).toString('base64url'),
@@ -141,6 +141,14 @@ async function run() {
   assert.equal(bcrypt.getRounds(upgraded.password_hash), 12);
   assert.equal(await bcrypt.compare(password, upgraded.password_hash), true);
   db.close();
+
+  // A computer that already has an account here and tries a new username is
+  // told which username to sign in with.
+  const secondAccount = await authenticate(password, 'passwordtest2');
+  assert.equal(secondAccount.status, 409);
+  const secondAccountBody = await secondAccount.json();
+  assert.equal(secondAccountBody.error?.code, 'yuid_already_bound');
+  assert.match(secondAccountBody.error?.message, /Sign in as passwordtest\b/);
 
   process.stdout.write('Password hardening integration test passed.\n');
 }

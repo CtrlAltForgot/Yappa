@@ -4030,12 +4030,16 @@ class AppState extends ChangeNotifier {
     for (final candidate in candidates) {
       try {
         final normalizedCandidate = _api.normalizeBaseUrl(candidate);
-        _api.clearLanRoute(normalizedCandidate);
+        // Probe the address itself without dropping the LAN route first:
+        // requests made meanwhile (a kick, joining a call) keep working, and
+        // a failed probe can't leave them dialing an address that refuses.
         final identity = await _api.verifyServerIdentity(
           baseUrl: normalizedCandidate,
           expectedServerId: server.id,
           expectedPublicKey: server.identityPublicKey,
+          direct: true,
         );
+        _api.clearLanRoute(normalizedCandidate);
         final updated = server.copyWith(
           address: normalizedCandidate,
           publicAddress: server.publicAddress.trim().isEmpty
@@ -4076,8 +4080,12 @@ class AppState extends ChangeNotifier {
         await _persist();
         return updated;
       } catch (error) {
+        // Keep the saved LAN route. The realtime socket keeps reconnecting
+        // over it on its own, so when the server was only restarting, HTTP
+        // requests must keep using it too or every request dials the public
+        // address (which home routers often refuse from inside) until Yappa
+        // is restarted. Discovery below replaces it if the server moved.
         lastError = error;
-        _api.clearLanRoute(secureBaseUrl);
       }
     }
 
