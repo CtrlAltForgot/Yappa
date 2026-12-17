@@ -1648,6 +1648,15 @@ function safeJsonParse(value, fallback) {
 
 const DISPLAY_NAME_MAX_LENGTH = 32;
 
+// The device proved it holds this YUID, so naming the account it already
+// belongs to only tells its owner which username to sign in with.
+function yuidAlreadyBoundMessage(existingUser) {
+  const username = String(existingUser?.username || '').trim();
+  return username
+    ? `This computer already has an account on this server: ${username}. Sign in as ${username} instead.`
+    : 'This computer already has an account on this server under another username. Sign in with that username instead.';
+}
+
 function apiError(res, status, code, message, extra = {}) {
   return res.status(status).json({
     ok: false,
@@ -3883,7 +3892,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
         res,
         409,
         'yuid_already_bound',
-        'This YUID is already bound to another account on this node.',
+        yuidAlreadyBoundMessage(existingYuidUser),
       );
     }
 
@@ -3948,7 +3957,7 @@ if (yuidClaim && yuidClaim !== yuidVerification.yuid) {
           res,
           409,
           'yuid_already_bound',
-          'This YUID is already bound to another account on this node.',
+          yuidAlreadyBoundMessage(existingYuidUser),
         );
       }
 

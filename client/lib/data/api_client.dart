@@ -877,6 +877,7 @@ class ApiClient {
     required String baseUrl,
     required String expectedServerId,
     String expectedPublicKey = '',
+    bool direct = false,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
     final random = Random.secure();
@@ -886,6 +887,7 @@ class ApiClient {
     final json = await _requestJson(
       'GET',
       '$normalized/api/server/identity?nonce=${Uri.encodeQueryComponent(nonce)}',
+      direct: direct,
     );
     final identity = Map<String, dynamic>.from(
       json['identity'] as Map? ?? const {},
@@ -3540,6 +3542,7 @@ class ApiClient {
     String? token,
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 6),
+    bool direct = false,
   }) async {
     final headers = <String, String>{'Accept': 'application/json'};
 
@@ -3548,7 +3551,7 @@ class ApiClient {
     }
 
     final uri = Uri.parse(url);
-    final client = _clientFor(uri);
+    final client = direct ? _directClientFor(uri) : _clientFor(uri);
     late final Future<http.Response> responseFuture;
     switch (method.toUpperCase()) {
       case 'GET':
@@ -3709,6 +3712,17 @@ class ApiClient {
       () => _newClientFor(uri),
     );
     return _KeptOpenClient(shared);
+  }
+
+  /// A one-off client that dials [uri] itself, ignoring any LAN route, so a
+  /// probe of the public address can run without taking the LAN route away
+  /// from requests made at the same time. Callers close it.
+  http.Client _directClientFor(Uri uri) {
+    final clientFactory = _clientFactory;
+    if (clientFactory != null) return clientFactory(uri);
+    final ioClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6);
+    return IOClient(ioClient);
   }
 
   void _dropSharedClient(String origin) {

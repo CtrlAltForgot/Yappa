@@ -106,6 +106,32 @@ void main() {
     expect(custom.joinAddress, 'https://chat.example.com');
   });
 
+  test('probing the public address directly keeps the LAN route', () async {
+    // Find a port nothing listens on, so the direct probe is refused at once,
+    // like a home router refusing its own public address from inside.
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final closedPort = probe.port;
+    await probe.close();
+    final publicBaseUrl = 'https://127.0.0.1:$closedPort';
+
+    final api = ApiClient();
+    api.setLanRoute(
+      publicBaseUrl: publicBaseUrl,
+      lanHost: '192.168.1.254',
+      lanTlsPort: 4443,
+    );
+
+    await expectLater(
+      api.verifyServerIdentity(
+        baseUrl: publicBaseUrl,
+        expectedServerId: 'srv',
+        direct: true,
+      ),
+      throwsA(anything),
+    );
+    expect(api.hasLanRoute(publicBaseUrl), isTrue);
+  });
+
   test('network assets use the API client transport', () async {
     late Uri requestedUri;
     final api = ApiClient(

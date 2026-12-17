@@ -153,6 +153,15 @@ deployed to Unraid on 2026-07-24 and a workstation broadcast received the
 correct signed response from the private LAN host. The real release client then
 removed its saved plaintext private-LAN route and persisted the secure
 public transport origin.
+On 2026-12-17 a server restart left the production LAN client unable to kick
+or join calls ("Connection refused" to the public IP) while chat kept working,
+until Yappa was restarted. The session check after the restart cleared the LAN
+route before probing the public address and cleared it again when the LAN
+probe failed mid-restart, while the realtime socket kept its own LAN dialer and
+reconnected. The client now probes the public address on a one-off direct
+connection, drops the LAN route only after that probe succeeds, and keeps the
+saved LAN route when every probe fails (discovery still replaces it if the
+server moved).
 Legacy saved nodes that still name the retired raw LAN backend on port `4100`
 now use the signed response's advertised address to derive the secure public
 origin before installing the LAN TLS dial override. The migration preserves
