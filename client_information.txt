@@ -9,6 +9,9 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Fixed Windows Yappa sometimes losing its saved sign-ins and call
+  encryption keys when it saved several things at once. Losing those keys
+  could leave you hearing nothing from others in a call.
 - Fixed Yappa refusing to start with "FormatException: Unexpected
   character" after it was closed or the PC shut off while it was saving
   settings. Yappa now keeps a backup of your settings, puts it back when
