@@ -431,6 +431,17 @@ undecryptable (backoff to about 13 s, at most 30 per key), the call's
 encryption badge says "Can't decrypt N people · Rejoin", and the start and
 end of each failure go to the local error log. No key material is logged.
 
+Windows secret storage, 2026-12-17: flutter_secure_storage_windows 4.1.0
+keeps every secret in one DPAPI file (flutter_secure_storage.dat) and each
+read, write or delete loads and rewrites the whole file with no locking.
+Overlapping calls lost each other's writes, and a read that caught a
+half-written file treated it as corrupt and deleted it, taking sign-ins, the
+YUID identity and the media device key pair with it. A tester's log showed
+repeated "Cannot delete file ... flutter_secure_storage.dat ... used by
+another process" on the day their calls went silent. `OsSecretStorage` now
+runs every call one at a time within the process. Two Yappa processes at
+once are still not coordinated.
+
 Roles, 2026-12-09: authorization is by permission, not role name
 (`server/src/roles.js`). Roles are `owner`, `admin` and `member`; admins hold
 the management permissions (server settings, channels, members, messages,
