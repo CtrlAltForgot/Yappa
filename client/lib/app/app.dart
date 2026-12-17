@@ -3,6 +3,8 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 
+import '../data/error_log.dart';
+import '../data/prefs_file_guard.dart';
 import '../data/window_chrome.dart';
 import '../data/window_restart.dart';
 import '../shared/embedded_web.dart';
@@ -70,8 +72,16 @@ class _YappaAppState extends State<YappaApp> with WidgetsBindingObserver {
   }
 
   Future<AppState> _bootstrap() async {
+    // Must run before anything reads shared_preferences.
+    await PrefsFileGuard.repair();
+    final repair = PrefsFileGuard.lastRepair;
+    if (repair != null) {
+      ErrorLog.record(repair, null, context: 'settings file');
+    }
     await YappaAppearance.load();
-    return AppState.load();
+    final state = await AppState.load();
+    unawaited(PrefsFileGuard.backUp());
+    return state;
   }
 
   @override

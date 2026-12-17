@@ -422,6 +422,15 @@ attempts per key. This is a behaviour change in a security boundary that has
 automated truth-table coverage but no native two-client, wrong-key, or
 packet-level validation yet.
 
+Remote decrypt failures, 2026-12-17: because the cryptor reports a state only
+when it changes, the six "attempts" above could stall at one reinstall per
+failure event, after which a listener heard the person as silence with no
+warning (their speaking ring still lit, since the server sees the unencrypted
+audio-level header). Reinstalls now repeat on their own while anyone stays
+undecryptable (backoff to about 13 s, at most 30 per key), the call's
+encryption badge says "Can't decrypt N people · Rejoin", and the start and
+end of each failure go to the local error log. No key material is logged.
+
 Roles, 2026-12-09: authorization is by permission, not role name
 (`server/src/roles.js`). Roles are `owner`, `admin` and `member`; admins hold
 the management permissions (server settings, channels, members, messages,
