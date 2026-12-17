@@ -9,6 +9,15 @@ surveillance. Security work is now the project’s highest release priority.
 Yappa will not claim end-to-end encryption until its keys, protocol, tests, and
 independent review justify that claim.
 
+- Fixed Yappa refusing to start with "FormatException: Unexpected
+  character" after it was closed or the PC shut off while it was saving
+  settings. Yappa now keeps a backup of your settings, puts it back when
+  the file is damaged, and starts normally.
+- When your Yappa can't decrypt someone in a call, you would hear nothing
+  from them while their speaking ring still lit up, with no warning. The
+  lock at the top right of the call now says "Can't decrypt 1 person ·
+  Rejoin", Yappa keeps retrying on its own, and rejoining fetches a fresh
+  key.
 - New: emojis in the message box. Press the smiley next to Send to open
   an emoji menu: search by name, jump between groups, and find the ones
   you used lately at the top. Hold Shift while clicking to pick several.

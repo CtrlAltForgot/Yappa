@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/media_e2ee_coordinator.dart';
 import 'package:yappa/features/chat/chat_area.dart';
+import 'package:yappa/data/voice_transport_service.dart';
 import 'package:yappa/models/channel_model.dart';
 import 'package:yappa/models/member_model.dart';
 import 'package:yappa/models/voice_models.dart';
@@ -54,6 +55,7 @@ void main() {
       MediaE2eeStatus status = MediaE2eeStatus.encrypted,
       String? failureReason,
       Future<void> Function()? onRejoin,
+      Map<String, VoiceTransportPeerState> peers = const {},
     }) async {
       await tester.binding.setSurfaceSize(size);
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -76,6 +78,7 @@ void main() {
               mediaE2eeStatus: status,
               mediaE2eeFailureReason: failureReason,
               onRejoinVoiceDeck: onRejoin,
+              voiceTransportPeers: peers,
               onSend: (_) {},
             ),
           ),
@@ -133,39 +136,40 @@ void main() {
       }
     });
 
-    testWidgets('clicking someone makes them large and clicking again undoes it', (
-      tester,
-    ) async {
-      await pumpDeck(tester, [
-        _member('1', 'mishka'),
-        _member('2', 'Ajax'),
-        _member('3', 'Lexi'),
-      ]);
-      expect(grid, findsOneWidget);
+    testWidgets(
+      'clicking someone makes them large and clicking again undoes it',
+      (tester) async {
+        await pumpDeck(tester, [
+          _member('1', 'mishka'),
+          _member('2', 'Ajax'),
+          _member('3', 'Lexi'),
+        ]);
+        expect(grid, findsOneWidget);
 
-      await tester.tap(tile('2'));
-      await tester.pumpAndSettle();
-      expect(spotlight, findsOneWidget);
-      expect(grid, findsNothing);
-      final big = tester.getRect(tile('2'));
-      final small = tester.getRect(tile('1'));
-      expect(big.height, greaterThan(small.height * 3));
-      expect(small.top, greaterThan(big.bottom));
+        await tester.tap(tile('2'));
+        await tester.pumpAndSettle();
+        expect(spotlight, findsOneWidget);
+        expect(grid, findsNothing);
+        final big = tester.getRect(tile('2'));
+        final small = tester.getRect(tile('1'));
+        expect(big.height, greaterThan(small.height * 3));
+        expect(small.top, greaterThan(big.bottom));
 
-      // Clicking someone in the strip swaps them in.
-      await tester.tap(tile('3'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.getRect(tile('3')).height,
-        greaterThan(tester.getRect(tile('2')).height * 3),
-      );
+        // Clicking someone in the strip swaps them in.
+        await tester.tap(tile('3'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(tile('3')).height,
+          greaterThan(tester.getRect(tile('2')).height * 3),
+        );
 
-      await tester.tap(tile('3'));
-      await tester.pumpAndSettle();
-      expect(grid, findsOneWidget);
-      expect(spotlight, findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+        await tester.tap(tile('3'));
+        await tester.pumpAndSettle();
+        expect(grid, findsOneWidget);
+        expect(spotlight, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('someone alone in a deck cannot be pinned', (tester) async {
       await pumpDeck(tester, [_member('1', 'mishka')]);
@@ -206,7 +210,10 @@ void main() {
       await pumpDeck(tester, [_member('1', 'mishka'), _member('2', 'Ajax')]);
       expect(find.byIcon(Icons.lock_rounded), findsOneWidget);
       expect(find.text('End-to-end encrypted'), findsNothing);
-      expect(find.byKey(const ValueKey('media-encryption-rejoin')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('media-encryption-rejoin')),
+        findsNothing,
+      );
     });
 
     testWidgets('failed encryption offers a rejoin', (tester) async {
@@ -223,6 +230,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(rejoins, 1);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('someone who cannot be decrypted is called out with a rejoin', (
+      tester,
+    ) async {
+      var rejoins = 0;
+      await pumpDeck(
+        tester,
+        [_member('1', 'mishka'), _member('2', 'Ajax')],
+        peers: const {
+          '2': VoiceTransportPeerState(
+            peerId: '2',
+            hasRemoteAudio: true,
+            connected: true,
+            connectionState: 'active',
+            iceState: 'good',
+            error: cannotDecryptPeerError,
+          ),
+        },
+        onRejoin: () async => rejoins += 1,
+      );
+      expect(find.text("Can't decrypt 1 person · Rejoin"), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('media-encryption-rejoin')));
+      await tester.pumpAndSettle();
+      expect(rejoins, 1);
     });
   });
 }

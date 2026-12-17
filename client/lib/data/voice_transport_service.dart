@@ -10,6 +10,7 @@ import 'package:livekit_client/livekit_client.dart' as livekit;
 
 import '../models/voice_channel_settings.dart';
 import 'audio_preferences.dart';
+import 'error_log.dart';
 import 'call_connection_stats.dart';
 import 'media_e2ee_coordinator.dart';
 import 'noise_suppression_controller.dart';
@@ -160,6 +161,10 @@ bool mediaPublicationAllowed({
 }) => localE2eeReady && !e2eeFailed;
 
 /// Eases one person's playback gain toward where it should be.
+/// [VoiceTransportPeerState.error] for someone whose audio arrives but cannot
+/// be decrypted on this device, so it plays as silence.
+const cannotDecryptPeerError = "Can't decrypt their audio.";
+
 class PeerGainFade {
   static const stepMs = 30;
 
@@ -1259,6 +1264,12 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
       case livekit.E2EEState.kKeyRatcheted:
         if (!isLocal) {
           if (_undecryptableParticipantIds.remove(identity)) {
+            ErrorLog.record(
+              'Decrypting $identity works again (${event.state.name}).',
+              null,
+              context: 'call encryption',
+            );
+            _refreshSnapshotFromRoom();
             notifyListeners();
           }
           return;
@@ -1282,7 +1293,17 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           // about what this device sends, so keep publishing and ask for
           // the room key to be installed for them again.
           final added = _undecryptableParticipantIds.add(identity);
-          if (added) notifyListeners();
+          if (added) {
+            // Their speaking ring still lights up (the server sees their
+            // level), but nothing plays here: say so, in the call and the log.
+            ErrorLog.record(
+              'Cannot decrypt $identity (${event.state.name}).',
+              null,
+              context: 'call encryption',
+            );
+            _refreshSnapshotFromRoom();
+            notifyListeners();
+          }
           onRemoteDecryptionFailure?.call(identity);
           return;
         }
@@ -1550,7 +1571,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
         connected: connected,
         connectionState: participant.state.name,
         iceState: participant.connectionQuality.name,
-        error: participant.connectionQuality == livekit.ConnectionQuality.lost
+        error: _undecryptableParticipantIds.contains(participant.identity)
+            ? cannotDecryptPeerError
+            : participant.connectionQuality == livekit.ConnectionQuality.lost
             ? 'Connection quality lost.'
             : null,
       );
@@ -1668,15 +1691,19 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
         }
       }
 
-      await room.setAudioOutputDevice(
-        selectedDevice ??
-            livekit.MediaDevice(
-              preferredOutputDeviceId,
-              'Preferred output',
-              'audiooutput',
-              null,
-            ),
-      );
+      if (selectedDevice == null) {
+        // The saved speaker or headset is not plugged in (or Windows gave it
+        // a new id). Pointing calls at it anyway left them silent while
+        // everything else still played, so stay on the system default.
+        ErrorLog.record(
+          'Saved audio output $preferredOutputDeviceId not found among '
+          '${outputs.length} outputs; using the system default.',
+          null,
+          context: 'call audio output',
+        );
+        return;
+      }
+      await room.setAudioOutputDevice(selectedDevice);
     } catch (_) {}
   }
 

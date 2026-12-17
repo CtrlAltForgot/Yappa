@@ -344,7 +344,7 @@ class AppState extends ChangeNotifier {
   String? _mediaE2eeFailureReason;
   Timer? _remoteDecryptRetryTimer;
   int _remoteDecryptRetryCount = 0;
-  static const int _maxRemoteDecryptRetries = 6;
+  static const int _maxRemoteDecryptRetries = 30;
   String? _selectedChannelId;
   String? _lastError;
   bool _isBusy = false;
@@ -441,13 +441,23 @@ class AppState extends ChangeNotifier {
 
   /// Another participant's media stopped decrypting, usually because a key
   /// change reached the two devices at slightly different moments. Install
-  /// the room key for everyone again, a few times with growing gaps.
+  /// the room key for everyone again, with growing gaps, for as long as
+  /// someone still cannot be decrypted: the native cryptor reports a state
+  /// only when it changes, so a failed attempt brings no new event.
   void _handleRemoteDecryptionFailure(String participantId) {
     if (_remoteDecryptRetryTimer?.isActive == true) return;
-    if (_remoteDecryptRetryCount >= _maxRemoteDecryptRetries) return;
-    final delay = Duration(milliseconds: 400 * (1 << _remoteDecryptRetryCount));
+    final delay = Duration(
+      milliseconds:
+          400 *
+          (1 << (_remoteDecryptRetryCount < 5 ? _remoteDecryptRetryCount : 5)),
+    );
     _remoteDecryptRetryCount += 1;
-    _remoteDecryptRetryTimer = Timer(delay, _mediaE2ee.reinstallCurrentKey);
+    _remoteDecryptRetryTimer = Timer(delay, () {
+      if (_voiceTransport.undecryptableParticipantIds.isEmpty) return;
+      _mediaE2ee.reinstallCurrentKey();
+      if (_remoteDecryptRetryCount >= _maxRemoteDecryptRetries) return;
+      _handleRemoteDecryptionFailure(participantId);
+    });
   }
 
   factory AppState.empty({

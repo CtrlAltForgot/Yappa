@@ -2271,6 +2271,9 @@ class _VoiceDeckRoom extends StatelessWidget {
                 right: 10,
                 child: _MediaEncryptionBadge(
                   status: mediaE2eeStatus,
+                  undecryptable: voiceTransportPeers.values
+                      .where((peer) => peer.error == cannotDecryptPeerError)
+                      .length,
                   enhanced: channel.enhancedEncryption,
                   failureReason: mediaE2eeFailureReason,
                   onRejoin: onRejoinVoiceDeck,
@@ -2394,8 +2397,12 @@ class _MediaEncryptionBadge extends StatelessWidget {
   final String? failureReason;
   final Future<void> Function()? onRejoin;
 
+  /// How many people in the call this device cannot decrypt.
+  final int undecryptable;
+
   const _MediaEncryptionBadge({
     required this.status,
+    this.undecryptable = 0,
     this.enhanced = false,
     this.failureReason,
     this.onRejoin,
@@ -2403,32 +2410,48 @@ class _MediaEncryptionBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, icon, color) = switch (status) {
-      MediaE2eeStatus.encrypted => (
-        enhanced
-            ? 'End-to-end encrypted • new key on every join'
-            : 'End-to-end encrypted',
-        enhanced ? Icons.shield_rounded : Icons.lock_rounded,
-        const Color(0xFF54D17A),
-      ),
-      MediaE2eeStatus.establishing => (
-        'Establishing encryption',
-        Icons.lock_clock_rounded,
-        const Color(0xFFFFC857),
-      ),
-      MediaE2eeStatus.failed => (
-        'Encryption failed',
-        Icons.gpp_bad_rounded,
-        const Color(0xFFFF667E),
-      ),
-      MediaE2eeStatus.idle => (
-        'Encryption inactive',
-        Icons.lock_open_rounded,
-        NewChatColors.textMuted,
-      ),
-    };
-    final rejoin = status == MediaE2eeStatus.failed ? onRejoin : null;
-    final reason = failureReason?.trim() ?? '';
+    final cannotDecrypt =
+        undecryptable > 0 && status == MediaE2eeStatus.encrypted;
+    final (label, icon, color) = cannotDecrypt
+        ? (
+            undecryptable == 1
+                ? "Can't decrypt 1 person"
+                : "Can't decrypt $undecryptable people",
+            Icons.gpp_maybe_rounded,
+            const Color(0xFFFFC857),
+          )
+        : switch (status) {
+            MediaE2eeStatus.encrypted => (
+              enhanced
+                  ? 'End-to-end encrypted • new key on every join'
+                  : 'End-to-end encrypted',
+              enhanced ? Icons.shield_rounded : Icons.lock_rounded,
+              const Color(0xFF54D17A),
+            ),
+            MediaE2eeStatus.establishing => (
+              'Establishing encryption',
+              Icons.lock_clock_rounded,
+              const Color(0xFFFFC857),
+            ),
+            MediaE2eeStatus.failed => (
+              'Encryption failed',
+              Icons.gpp_bad_rounded,
+              const Color(0xFFFF667E),
+            ),
+            MediaE2eeStatus.idle => (
+              'Encryption inactive',
+              Icons.lock_open_rounded,
+              NewChatColors.textMuted,
+            ),
+          };
+    final rejoin = status == MediaE2eeStatus.failed || cannotDecrypt
+        ? onRejoin
+        : null;
+    final reason = cannotDecrypt
+        ? "Their audio reaches you but can't be decrypted, so it plays as "
+              'silence even while their speaking ring lights up. Yappa keeps '
+              'retrying; rejoining fetches a fresh key.'
+        : failureReason?.trim() ?? '';
     final badge = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
@@ -2445,7 +2468,7 @@ class _MediaEncryptionBadge extends StatelessWidget {
           Icon(icon, size: 14, color: color),
           // A working call only needs the lock; the words appear when there
           // is something to say.
-          if (status != MediaE2eeStatus.encrypted) ...[
+          if (status != MediaE2eeStatus.encrypted || cannotDecrypt) ...[
             const SizedBox(width: 6),
             Text(
               rejoin == null ? label : '$label · Rejoin',
@@ -2470,10 +2493,10 @@ class _MediaEncryptionBadge extends StatelessWidget {
               child: badge,
             ),
           );
-    if (status == MediaE2eeStatus.encrypted) {
+    if (status == MediaE2eeStatus.encrypted && !cannotDecrypt) {
       return Tooltip(message: label, child: tappable);
     }
-    if (status != MediaE2eeStatus.failed || reason.isEmpty) return tappable;
+    if (reason.isEmpty) return tappable;
     return Tooltip(message: reason, child: tappable);
   }
 }
