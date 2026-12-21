@@ -341,6 +341,9 @@ class AppState extends ChangeNotifier {
   String? _selectedServerId;
   String? _unreachableServerId;
   DateTime? _lastSessionCheckAt;
+  Timer? _sessionRetryTimer;
+  int _sessionRetryCount = 0;
+  String? _lastRecordedRestoreError;
   String? _mediaE2eeFailureReason;
   Timer? _remoteDecryptRetryTimer;
   int _remoteDecryptRetryCount = 0;
@@ -3823,6 +3826,9 @@ class AppState extends ChangeNotifier {
     presenceNotifications.dispose();
     _voiceMemberVolumePersistTimer?.cancel();
     _voiceActivityReleaseTimer?.cancel();
+    // Also tells a retry that is waiting on the server to leave it be.
+    _unreachableServerId = null;
+    _stopSessionRetry();
     _disconnectRealtime();
     _micInput.removeListener(_handleMicInputChanged);
     _micInput.meter.removeListener(_syncVoiceActivityFromMic);
@@ -3854,6 +3860,7 @@ class AppState extends ChangeNotifier {
     String serverId, {
     required bool reconnectRealtime,
     bool notify = true,
+    bool Function()? stillWanted,
   }) async {
     var server = _serverById(serverId);
     var token = _tokensByServerId[serverId];
@@ -3903,6 +3910,7 @@ class AppState extends ChangeNotifier {
         code: 'server_identity_changed',
       );
     }
+    if (stillWanted != null && !stillWanted()) return;
 
     _upsertServer(me.server.copyWith(identityPublicKey: identity.publicKey));
     _replaceChannelsForServer(me.server.id, me.channels);
@@ -3940,6 +3948,7 @@ class AppState extends ChangeNotifier {
 
     _lastError = null;
     _unreachableServerId = null;
+    _stopSessionRetry();
 
     if (notify) {
       notifyListeners();
@@ -4166,6 +4175,14 @@ class AppState extends ChangeNotifier {
   }
 
   void _handleSessionRestoreFailure(String serverId, Object error) {
+    _sessionRetryTimer?.cancel();
+    // The banner can't tell a timeout from a refused connection or a bad
+    // certificate, so keep the real reason. Repeats are written once.
+    final description = '$serverId: $error';
+    if (description != _lastRecordedRestoreError) {
+      _lastRecordedRestoreError = description;
+      ErrorLog.record(error, null, context: 'server connection failed');
+    }
     final identityRejected =
         error is ApiException &&
         (error.code == 'server_identity_changed' ||
@@ -4212,7 +4229,61 @@ class AppState extends ChangeNotifier {
     }
     _unreachableServerId = serverId;
     _lastError =
-        'This server is unreachable right now. Check the connection and try again.';
+        'This server is unreachable right now. Yappa will keep trying, or you can retry now.';
+    _scheduleSessionRetry(serverId);
+  }
+
+  static const List<int> _sessionRetryDelaysSeconds = [2, 5, 10, 20, 30];
+
+  /// Tries a failed session check again by itself. The realtime socket only
+  /// reconnects on its own once it has been opened, which happens after the
+  /// check passes, so without this a server that was down for a moment while
+  /// Yappa started stayed "unreachable" until someone pressed Retry.
+  void _scheduleSessionRetry(String serverId) {
+    _sessionRetryTimer?.cancel();
+    final step = _sessionRetryCount.clamp(
+      0,
+      _sessionRetryDelaysSeconds.length - 1,
+    );
+    _sessionRetryCount += 1;
+    _sessionRetryTimer = Timer(
+      Duration(seconds: _sessionRetryDelaysSeconds[step]),
+      () => unawaited(_retrySession(serverId)),
+    );
+  }
+
+  void _stopSessionRetry() {
+    _sessionRetryTimer?.cancel();
+    _sessionRetryCount = 0;
+    _lastRecordedRestoreError = null;
+  }
+
+  Future<void> _retrySession(String serverId) async {
+    bool stillWanted() =>
+        _unreachableServerId == serverId &&
+        selectedServerId == serverId &&
+        _tokensByServerId.containsKey(serverId);
+    if (!stillWanted()) {
+      _stopSessionRetry();
+      return;
+    }
+    if (_isBusy) {
+      // A manual retry or a sign-in is already talking to the server.
+      _scheduleSessionRetry(serverId);
+      return;
+    }
+    try {
+      await _restoreSession(
+        serverId,
+        reconnectRealtime: true,
+        stillWanted: stillWanted,
+      );
+    } catch (error) {
+      if (!stillWanted()) return;
+      _handleSessionRestoreFailure(serverId, error);
+      notifyListeners();
+      await _persist();
+    }
   }
 
   Future<String?> updateCurrentUserProfile({
@@ -5241,6 +5312,7 @@ class AppState extends ChangeNotifier {
         if (_activeServerId != serverId) return;
         _unreachableServerId = null;
         _lastError = null;
+        _stopSessionRetry();
         notifyListeners();
         _resumeVoiceDeckAfterReconnect(serverId);
         unawaited(refreshSelectedServerCalendar());

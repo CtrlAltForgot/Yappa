@@ -162,6 +162,13 @@ reconnected. The client now probes the public address on a one-off direct
 connection, drops the LAN route only after that probe succeeds, and keeps the
 saved LAN route when every probe fails (discovery still replaces it if the
 server moved).
+On 2026-12-21 an off-LAN Windows client showed the server as unreachable while
+the LAN client stayed connected; it later came back and the cause was not
+recorded. The realtime socket is only opened after the session check passes, so
+a check that failed at startup was never retried. A failed session check now
+retries by itself after 2, 5, 10, 20 and then every 30 seconds while that server
+stays selected (not after an identity or sign-in rejection), and the underlying
+error of failed checks and lost realtime connections goes to `yappa-errors.log`.
 Legacy saved nodes that still name the retired raw LAN backend on port `4100`
 now use the signed response's advertised address to derive the secure public
 origin before installing the LAN TLS dial override. The migration preserves
