@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:record/record.dart';
 import 'package:yappa/data/mic_input_service.dart';
@@ -6,6 +7,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('microphone readings reach the meter without waking the whole app', () {
+    // Creating the service calls the microphone plugin, which has no native
+    // side in tests. Unanswered, that call failed just after the test had
+    // finished, which sometimes failed the whole run without naming the test.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.llfbandit.record/messages'),
+          (_) async => null,
+        );
     final service = MicInputService();
     var appWakeups = 0;
     var meterUpdates = 0;
