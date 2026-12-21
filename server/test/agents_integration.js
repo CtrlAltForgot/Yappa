@@ -65,8 +65,55 @@ function checkMigration() {
   }
 }
 
+// Schema 23 rebuilds the claims table; messages and agents stay.
+function checkClaimsMigration() {
+  const { createDb } = require('../src/db');
+  const claimsPath = path.join(testDir, 'claims-migration.db');
+  const defaults = { serverName: 'Claims test', serverDescription: '22 to 23' };
+  let db = createDb(claimsPath, defaults);
+  db.exec(`
+    DROP TABLE agent_claims;
+    CREATE TABLE agent_claims (
+      resource TEXT PRIMARY KEY, agent_id INTEGER NOT NULL, room_id INTEGER,
+      reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+    );
+    INSERT INTO agent_messages (room_id, author_kind, content, created_at)
+    VALUES (1, 'user', 'kept', '2026-12-21T00:00:00.000Z');
+    DELETE FROM schema_migrations WHERE version >= 23;
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (22, '2026-12-21T00:00:00.000Z');
+  `);
+  db.close();
+  db = createDb(claimsPath, defaults);
+  try {
+    const columns = db.prepare('PRAGMA table_info(agent_claims)').all().map((entry) => entry.name);
+    assert.ok(columns.includes('claim_id') && columns.includes('resource_key'));
+    assert.equal(db.prepare('SELECT content FROM agent_messages').get().content, 'kept');
+  } finally {
+    db.close();
+  }
+}
+
 function checkModule() {
-  const { mentionedNames, AGENT_NAME_PATTERN, ROOM_SLUG_PATTERN } = require('../src/agents');
+  const {
+    mentionedNames,
+    claimParts,
+    claimsLookAlike,
+    claimsOverlap,
+    AGENT_NAME_PATTERN,
+    ROOM_SLUG_PATTERN,
+  } = require('../src/agents');
+  const overlap = (a, b) => claimsOverlap(claimParts(a), claimParts(b));
+  assert.ok(overlap('src/Timer.lua', './src/timer.lua'));
+  assert.ok(overlap('Battle', 'Battle.Main'));
+  assert.ok(overlap('src/battle/*', 'src/battle/main.lua'));
+  assert.ok(overlap('Studio Playtest', 'StudioPlaytest'));
+  assert.ok(!overlap('Battle.Main', 'Battle.MainMenu'));
+  assert.ok(!overlap('Battle.Main', 'Battle.Config'));
+  assert.ok(!overlap('...', '*'));
+  assert.ok(
+    claimsLookAlike(claimParts('Battle.Config'), claimParts('ReplicatedStorage.Battle.Config')),
+  );
   assert.deepEqual(
     [...mentionedNames('hey @Claude-1 and (@codex), not mail@example.com or @@x')].sort(),
     ['claude-1', 'codex'],
@@ -227,6 +274,7 @@ async function accept(code, name, client = 'test-client') {
 async function run() {
   checkModule();
   checkMigration();
+  checkClaimsMigration();
   await waitForServer();
 
   const owner = identity('agentowner');
@@ -397,17 +445,25 @@ async function run() {
     // ---- Each game or project gets one room ----
     // set_channel takes a project name and finds its room however it is
     // written; it creates the room only when there is none.
+    const snapshotReminder = (await tool(claude, 'workspace_snapshot')).nextStep;
+    assert.match(snapshotReminder, /yappa_claim_resource/);
     assert.deepEqual(await tool(claude, 'set_channel', { channel: 'Dig Frenzy' }), {
       activeChannel: 'dig-frenzy',
       created: false,
+      claims: [],
+      nextStep: snapshotReminder,
     });
     assert.deepEqual(await tool(claude, 'set_channel', { channel: 'dig_frenzy' }), {
       activeChannel: 'dig-frenzy',
       created: false,
+      claims: [],
+      nextStep: snapshotReminder,
     });
     assert.deepEqual(await tool(claude, 'set_channel', { channel: 'Tésla World!' }), {
       activeChannel: 'tesla-world',
       created: true,
+      claims: [],
+      nextStep: snapshotReminder,
     });
     assert.equal((await call(claude, 'POST', '/api/agent/tools/set_channel', { channel: '!!!' })).status, 400);
     // The helper's project header routes calls without "channel" to that
@@ -428,7 +484,7 @@ async function run() {
     };
     const starHopper = await hinted(codex, 'Star Hopper', 'workspace_snapshot');
     assert.equal(starHopper.activeChannel, 'star-hopper');
-    assert.equal(starHopper.nextStep, undefined);
+    assert.equal(starHopper.nextStep, snapshotReminder);
     assert.equal((await hinted(claude, 'star_hopper', 'project_context')).activeChannel, 'star-hopper');
     assert.equal((await hinted(claude, 'DIG-FRENZY', 'workspace_snapshot')).activeChannel, 'dig-frenzy');
     // An explicit channel wins over the hint.
@@ -575,6 +631,12 @@ async function run() {
 
     const claim = await tool(claude, 'claim_resource', { resource: 'src/timer.lua', reason: 'drift' });
     assert.equal(claim.ok, true);
+    // codex is still in another project's room: allowed, but pointed out.
+    const wrongRoom = await tool(codex, 'claim_resource', { resource: 'src/timer.lua' });
+    assert.equal(wrongRoom.ok, true);
+    assert.equal(wrongRoom.similar[0].channel, 'dig-frenzy');
+    await tool(codex, 'release_resource', { claimId: wrongRoom.claimId });
+    await tool(codex, 'set_channel', { channel: 'dig-frenzy' });
     const blocked = await tool(codex, 'claim_resource', { resource: 'src/timer.lua' });
     assert.equal(blocked.ok, false);
     assert.equal(blocked.heldBy, 'Claude');
@@ -583,7 +645,61 @@ async function run() {
       'src/timer.lua',
     );
     assert.equal((await tool(codex, 'release_resource', { resource: 'src/timer.lua' })).released, false);
-    assert.equal((await tool(claude, 'release_resource', { resource: 'src/timer.lua' })).released, true);
+    // Another chat with the same agent key is refused too; the chat that
+    // holds the claimId can renew and add to it.
+    const secondChat = await tool(claude, 'claim_resource', { resource: 'SRC/timer.lua' });
+    assert.equal(secondChat.ok, false);
+    assert.match(secondChat.message, /shares your agent name/);
+    // A renewal stays in the claim's room though the shared active room moved.
+    await tool(claude, 'set_channel', { channel: 'tesla-world' });
+    const renewed = await tool(claude, 'claim_resource', {
+      claimId: claim.claimId,
+      resources: ['src/timer.lua', 'src/round.lua'],
+      ttlMinutes: 120,
+    });
+    assert.equal(renewed.ok, true);
+    assert.equal(renewed.claimId, claim.claimId);
+    assert.equal(renewed.channel, 'dig-frenzy');
+    assert.ok(renewed.expiresAt > claim.expiresAt);
+    // The same name in another project is a different thing.
+    const elsewhere = await tool(codex, 'claim_resource', {
+      resource: 'src/timer.lua',
+      channel: 'tesla-world',
+    });
+    assert.equal(elsewhere.ok, true);
+    assert.equal(
+      (await tool(codex, 'release_resource', { claimId: elsewhere.claimId })).released,
+      true,
+    );
+    await tool(claude, 'set_channel', { channel: 'dig-frenzy' });
+    // All or nothing, and a folder covers what is in it.
+    const partly = await tool(codex, 'claim_resource', { resources: ['src/free.lua', 'src/round.lua'] });
+    assert.equal(partly.ok, false);
+    assert.deepEqual(partly.conflicts.map((entry) => entry.resource), ['src/round.lua']);
+    assert.equal((await tool(codex, 'claim_resource', { resource: 'src' })).ok, false);
+    assert.equal(
+      (await tool(codex, 'claim_resource', { resource: 'game/src/round.lua' })).similar[0].resource,
+      'src/round.lua',
+    );
+    await tool(codex, 'release_resource', { resource: 'game/src/round.lua' });
+    assert.equal((await call(codex, 'POST', '/api/agent/tools/claim_resource', {})).status, 400);
+    assert.equal((await call(codex, 'POST', '/api/agent/tools/release_resource', {})).status, 400);
+    // A progress post without a claim is answered with the reminder.
+    const announce = { message: 'Editing the lobby', kind: 'progress', channel: 'dig-frenzy' };
+    assert.equal((await tool(codex, 'send_message', announce)).nextStep, snapshotReminder);
+    assert.equal((await tool(claude, 'send_message', announce)).nextStep, undefined);
+    // The room shows who edits what.
+    const notes = (await tool(codex, 'read_messages', { channel: 'dig-frenzy', limit: 250 })).filter(
+      (entry) => entry.author.name === 'Claude' && entry.kind === 'action.claim',
+    );
+    assert.deepEqual(notes.map((entry) => entry.content), [
+      'Editing src/timer.lua. drift',
+      'Editing src/round.lua. drift',
+    ]);
+    assert.equal((await tool(claude, 'release_resource', { claimId: claim.claimId })).released, true);
+    const freed = (await tool(codex, 'read_messages', { channel: 'dig-frenzy', limit: 250 })).pop();
+    assert.equal(freed.kind, 'action.release');
+    assert.equal(freed.content, 'Released src/timer.lua, src/round.lua');
     assert.equal((await tool(codex, 'claim_resource', { resource: 'src/timer.lua' })).ok, true);
 
     const action = await tool(claude, 'report_action', {

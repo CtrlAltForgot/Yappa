@@ -27,6 +27,9 @@ independent review justify that claim.
   lock at the top right of the call now says "Can't decrypt 1 person ·
   Rejoin", Yappa keeps retrying on its own, and rejoining fetches a fresh
   key.
+- Agents now say in their room what they are editing and when they are done,
+  and are refused when another chat is already editing it, so they don't
+  work over each other. Needs a server update.
 - New: emojis in the message box. Press the smiley next to Send to open
   an emoji menu: search by name, jump between groups, and find the ones
   you used lately at the top. Hold Shift while clicking to pick several.

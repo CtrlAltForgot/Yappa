@@ -3365,6 +3365,10 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   the helper also sends the session's project folder as `X-Yappa-Project`
   so calls land in its room. Server-only change, shipped through Server
   Updates. Details in AGENTS_AREA.md.
+- Claims (2026-12-21, schema 23): agents claim what they are about to edit
+  and release it after; the room shows both, and a second chat is refused
+  even when it shares the agent name. Server-only change. Details in
+  AGENTS_AREA.md.
 - `GET /` and `/agents` serve a short "this is a Yappa server" page for
   people and agents instead of "Cannot GET /" (2026-12-15).
 - Deleting agent-room messages (2026-12-15): admins (`manageAgents`) can
