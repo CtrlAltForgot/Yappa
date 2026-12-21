@@ -62,6 +62,15 @@ class CallAudioSample {
   final double? remotePacketsLost;
   final double? remoteFractionLost;
 
+  /// Running totals of the sound itself (`totalAudioEnergy` and
+  /// `totalSamplesDuration`): on the receive side what was decoded for
+  /// playback, on the send side the microphone after all processing (noise
+  /// suppression, gate) as it went to the encoder. Their ratio over an
+  /// interval is the average loudness, which tells "nothing is arriving" from
+  /// "silence is arriving".
+  final double? audioEnergy;
+  final double? audioSeconds;
+
   const CallAudioSample({
     required this.atMs,
     this.route = CallRoute.unknown,
@@ -79,6 +88,8 @@ class CallAudioSample {
     this.targetBitrate,
     this.remotePacketsLost,
     this.remoteFractionLost,
+    this.audioEnergy,
+    this.audioSeconds,
   });
 
   factory CallAudioSample.fromEntries(
@@ -140,6 +151,10 @@ class CallAudioSample {
     double? targetBitrate;
     double? remoteLost;
     double? remoteFraction;
+    double? inboundEnergy;
+    double? inboundSeconds;
+    double? sourceEnergy;
+    double? sourceSeconds;
     for (final entry in byId.values) {
       final values = entry.values;
       final kind = values['kind'] ?? values['mediaType'];
@@ -155,6 +170,11 @@ class CallAudioSample {
           bytesReceived = _number(values['bytesReceived']);
           bufferDelay = _number(values['jitterBufferDelay']);
           bufferEmitted = _number(values['jitterBufferEmittedCount']);
+          inboundEnergy = _number(values['totalAudioEnergy']);
+          inboundSeconds = _number(values['totalSamplesDuration']);
+        case 'media-source':
+          sourceEnergy = _number(values['totalAudioEnergy']);
+          sourceSeconds = _number(values['totalSamplesDuration']);
         case 'outbound-rtp':
           at ??= _number(values['timestamp']);
           packetsSent = _number(values['packetsSent']);
@@ -184,6 +204,8 @@ class CallAudioSample {
       targetBitrate: targetBitrate,
       remotePacketsLost: remoteLost,
       remoteFractionLost: remoteFraction,
+      audioEnergy: inboundEnergy ?? sourceEnergy,
+      audioSeconds: inboundEnergy != null ? inboundSeconds : sourceSeconds,
     );
   }
 }
@@ -216,6 +238,11 @@ class CallAudioRates {
   /// Send only: the bitrate the encoder was asked for, in kbit/s.
   final double? targetKbps;
 
+  /// Average loudness over the interval in dBFS (0 is full scale), received
+  /// and decoded or, for this device's microphone, sent to the encoder.
+  /// Around -90 or lower is digital silence.
+  final double? levelDb;
+
   const CallAudioRates({
     this.route = CallRoute.unknown,
     this.roundTripMs,
@@ -226,6 +253,7 @@ class CallAudioRates {
     this.jitterBufferMs,
     this.kbps,
     this.targetKbps,
+    this.levelDb,
   });
 
   static double? _delta(double? now, double? before) =>
@@ -278,7 +306,16 @@ class CallAudioRates {
       buffer = delay / emitted * 1000;
     }
 
+    double? level;
+    final energy = _delta(now.audioEnergy, before.audioEnergy);
+    final duration = _delta(now.audioSeconds, before.audioSeconds);
+    if (energy != null && duration != null && duration > 0) {
+      final power = energy / duration;
+      level = power <= 0 ? -100.0 : max(-100.0, 10 * log(power) / ln10);
+    }
+
     return CallAudioRates(
+      levelDb: level,
       route: now.route,
       roundTripMs: now.roundTripMs,
       lossPercent: loss,
@@ -315,6 +352,12 @@ class CallConnectionLine {
 String _fmt(double? value, String unit, {int digits = 0}) =>
     value == null ? '–' : '${value.toStringAsFixed(digits)}$unit';
 
+String _level(double? db) => db == null
+    ? '–'
+    : db <= -90
+    ? 'silent'
+    : '${db.toStringAsFixed(0)} dB';
+
 /// Text for the readout's Copy button, so it can be pasted into a chat.
 String describeCallConnection(
   List<CallConnectionLine> lines,
@@ -330,7 +373,8 @@ String describeCallConnection(
         'lost ${_fmt(r.lossPercent, '%', digits: 1)}, '
         'listeners lost ${_fmt(r.listenerLossPercent, '%', digits: 1)}, '
         'sending ${_fmt(r.kbps, ' kbit/s')} '
-        '(asked ${_fmt(r.targetKbps, ' kbit/s')})',
+        '(asked ${_fmt(r.targetKbps, ' kbit/s')}), '
+        'level ${_level(r.levelDb)}',
       );
     } else {
       out.writeln(
@@ -340,7 +384,8 @@ String describeCallConnection(
         'patched ${_fmt(r.concealedPercent, '%', digits: 1)}, '
         'jitter ${_fmt(r.jitterMs, ' ms')}, '
         'buffer ${_fmt(r.jitterBufferMs, ' ms')}, '
-        'receiving ${_fmt(r.kbps, ' kbit/s')}',
+        'receiving ${_fmt(r.kbps, ' kbit/s')}, '
+        'level ${_level(r.levelDb)}',
       );
     }
   }

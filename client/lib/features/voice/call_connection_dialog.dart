@@ -234,6 +234,14 @@ class _LineCard extends StatelessWidget {
       if (!sending) ('Buffer', _n(rates.jitterBufferMs, 'ms')),
       (sending ? 'Sending' : 'Receiving', _n(rates.kbps, 'kbit/s')),
       if (sending) ('Encoder asked', _n(rates.targetKbps, 'kbit/s')),
+      (
+        'Level',
+        rates.levelDb == null
+            ? '–'
+            : rates.levelDb! <= -90
+            ? 'silent'
+            : _n(rates.levelDb, 'dB'),
+      ),
     ];
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
