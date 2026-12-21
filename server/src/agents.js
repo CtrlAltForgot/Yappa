@@ -77,6 +77,8 @@ const TASK_STATUSES = Object.freeze([
   'done',
   'cancelled',
 ]);
+const MAX_CLAIM_RESOURCES = 20;
+const DEFAULT_CLAIM_MINUTES = 60;
 const TASK_PRIORITIES = Object.freeze(['low', 'normal', 'high', 'urgent']);
 const MCP_PROTOCOL_VERSIONS = Object.freeze([
   '2025-06-18',
@@ -85,6 +87,12 @@ const MCP_PROTOCOL_VERSIONS = Object.freeze([
 ]);
 
 function createAgentTables(db) {
+  // Schema 23: claims belong to one room and one chat (claim_id). Checked by
+  // structure. Claims last at most four hours, so old ones are dropped.
+  const claimColumns = db.prepare('PRAGMA table_info(agent_claims)').all();
+  if (claimColumns.length > 0 && !claimColumns.some((column) => column.name === 'claim_id')) {
+    db.exec('DROP TABLE agent_claims');
+  }
   db.exec(`
   CREATE TABLE IF NOT EXISTS agent_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -185,14 +193,18 @@ function createAgentTables(db) {
   );
 
   CREATE TABLE IF NOT EXISTS agent_claims (
-    resource TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id TEXT NOT NULL,
+    room_id INTEGER NOT NULL,
     agent_id INTEGER NOT NULL,
-    room_id INTEGER,
+    resource TEXT NOT NULL,
+    resource_key TEXT NOT NULL,
     reason TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
+    UNIQUE (room_id, resource_key),
     FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE,
-    FOREIGN KEY (room_id) REFERENCES agent_rooms(id) ON DELETE SET NULL
+    FOREIGN KEY (room_id) REFERENCES agent_rooms(id) ON DELETE CASCADE
   );
 
   CREATE INDEX IF NOT EXISTS idx_agent_messages_room
@@ -286,6 +298,31 @@ function projectSlug(value) {
 // the same project.
 function projectKey(slug) {
   return String(slug || '').replace(/[-_]/g, '');
+}
+
+// The parts of a claimed name: "ServerScriptService.Battle.Main" and
+// "src/battle/main.lua" split at their separators, ignoring case and spaces.
+// A trailing wildcard ("src/*") means the folder itself.
+function claimParts(resource) {
+  const text = String(resource).toLowerCase().replace(/\s+/g, '');
+  const parts = text.split(/[\\/.:]+/).filter(Boolean);
+  while (parts.length > 1 && /^\*+$/.test(parts[parts.length - 1])) parts.pop();
+  return parts.length > 0 ? parts : [text];
+}
+
+// Whether two claims cover the same thing: equal, or one contains the other
+// ("Battle" and "Battle.Main").
+function claimsOverlap(a, b) {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.every((part, index) => part === long[index]);
+}
+
+// Whether one name could be the short form of the other ("Battle.Config" and
+// "ReplicatedStorage.Battle.Config"). Not certain, so it only warns.
+function claimsLookAlike(a, b) {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  const offset = long.length - short.length;
+  return short.every((part, index) => part === long[offset + index]);
 }
 
 function mentionedNames(content) {
@@ -953,23 +990,184 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     db.prepare('DELETE FROM agent_claims WHERE expires_at <= ?').run(nowIso());
   }
 
-  function listClaims() {
+  function serializeClaim(row) {
+    const owner = agentRow(row.agent_id);
+    const room = roomRow(row.room_id);
+    return {
+      resource: row.resource,
+      owner: owner ? owner.name : 'Removed agent',
+      channel: room ? room.slug : null,
+      reason: row.reason,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    };
+  }
+
+  function listClaims(room = null) {
     dropExpiredClaims();
-    return db
-      .prepare('SELECT * FROM agent_claims ORDER BY created_at ASC')
-      .all()
-      .map((row) => {
-        const owner = agentRow(row.agent_id);
-        const room = row.room_id ? roomRow(row.room_id) : null;
-        return {
-          resource: row.resource,
-          owner: owner ? owner.name : 'Removed agent',
-          channel: room ? room.slug : null,
-          reason: row.reason,
-          createdAt: row.created_at,
-          expiresAt: row.expires_at,
-        };
+    const rows = room
+      ? db.prepare('SELECT * FROM agent_claims WHERE room_id = ? ORDER BY id ASC').all(room.id)
+      : db.prepare('SELECT * FROM agent_claims ORDER BY id ASC').all();
+    return rows.map(serializeClaim);
+  }
+
+  function claimedNames(args) {
+    const list = Array.isArray(args.resources) ? [...args.resources] : [];
+    if (args.resource != null) list.unshift(args.resource);
+    const names = [...new Set(list.map((entry) => cleanText(entry, 300)).filter(Boolean))];
+    if (names.length > MAX_CLAIM_RESOURCES) {
+      throw agentError(
+        400,
+        'claim_resource_limit',
+        `Claim up to ${MAX_CLAIM_RESOURCES} things at a time, or claim their folder.`,
+      );
+    }
+    return names;
+  }
+
+  // Several chats can share one agent key (every app on a computer does), so
+  // a claim belongs to the chat that holds its claimId, not to the agent.
+  function claimResources(agent, args) {
+    const names = claimedNames(args);
+    const givenId = cleanText(args.claimId, 40);
+    dropExpiredClaims();
+    // Chats sharing an agent key also share its active room, so a renewal
+    // stays in the room of the claim whatever that is now.
+    const earlier = givenId
+      ? db
+          .prepare('SELECT room_id FROM agent_claims WHERE claim_id = ? AND agent_id = ?')
+          .get(givenId, agent.id)
+      : null;
+    const room = earlier
+      ? roomRow(earlier.room_id)
+      : resolveRoomForAgent(agent, args.channel, { create: true });
+    const held = db.prepare('SELECT * FROM agent_claims WHERE room_id = ?').all(room.id);
+    const mine = held.filter(
+      (row) => givenId && row.claim_id === givenId && Number(row.agent_id) === Number(agent.id),
+    );
+    if (names.length === 0) {
+      if (mine.length === 0) {
+        throw agentError(400, 'claim_resource_invalid', 'resource or resources is required.');
+      }
+      names.push(...mine.map((row) => row.resource));
+    }
+    const others = held.filter((row) => !mine.includes(row));
+    const wanted = new Map();
+    for (const name of names) {
+      const parts = claimParts(name);
+      if (!wanted.has(parts.join('/'))) wanted.set(parts.join('/'), { name, parts });
+    }
+    const matching = (compare, rows = others) =>
+      rows.filter((row) =>
+        [...wanted.values()].some(({ parts }) => compare(parts, claimParts(row.resource))),
+      );
+    const conflicts = matching(claimsOverlap);
+    if (conflicts.length > 0) {
+      const first = conflicts[0];
+      const sameAgent = conflicts.some((row) => Number(row.agent_id) === Number(agent.id));
+      return {
+        ok: false,
+        heldBy: agentRow(first.agent_id)?.name || 'another agent',
+        reason: first.reason,
+        expiresAt: first.expires_at,
+        conflicts: conflicts.map(serializeClaim),
+        message:
+          'Nothing was claimed. Do not edit these now: work on something else, or ask the holder in this room.' +
+          (sameAgent
+            ? ' Another chat that shares your agent name holds some of them. Only if this chat made that claim, pass its claimId to renew it.'
+            : ''),
+      };
+    }
+    const claimId = mine.length > 0 ? givenId : crypto.randomBytes(6).toString('hex');
+    const ttl = Math.min(240, Math.max(1, Number(args.ttlMinutes) || DEFAULT_CLAIM_MINUTES));
+    const now = nowIso();
+    const expiresAt = new Date(Date.now() + ttl * 60 * 1000).toISOString();
+    const mineKeys = new Set(mine.map((row) => row.resource_key));
+    const added = [...wanted].filter(([key]) => !mineKeys.has(key)).map(([, { name }]) => name);
+    const reason = cleanText(args.reason, 300) || (mine[0]?.reason ?? '');
+    db.transaction(() => {
+      // Renewing extends everything held under this claimId.
+      db.prepare(
+        'UPDATE agent_claims SET expires_at = ?, reason = ? WHERE claim_id = ? AND agent_id = ? AND room_id = ?',
+      ).run(expiresAt, reason, claimId, agent.id, room.id);
+      const insert = db.prepare(
+        'INSERT INTO agent_claims (claim_id, room_id, agent_id, resource, resource_key, reason, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      );
+      for (const [key, { name }] of wanted) {
+        if (!mineKeys.has(key)) insert.run(claimId, room.id, agent.id, name, key, reason, now, expiresAt);
+      }
+    })();
+    if (added.length > 0) {
+      postClaimNote(agent, room, 'claim', `Editing ${added.join(', ')}${reason ? `. ${reason}` : ''}`, {
+        files: added,
+        until: expiresAt,
       });
+    }
+    notify({ type: 'board', roomId: String(room.id) }, {});
+    // Without "channel" the active room may be another project's, so the same
+    // names claimed in other rooms are pointed out too.
+    const elsewhere =
+      args.channel || earlier
+        ? []
+        : db.prepare('SELECT * FROM agent_claims WHERE room_id != ?').all(room.id);
+    const similar = [...matching(claimsLookAlike), ...matching(claimsOverlap, elsewhere)];
+    return {
+      ok: true,
+      claimId,
+      resource: names[0],
+      resources: names,
+      channel: room.slug,
+      expiresAt,
+      ...(similar.length > 0
+        ? {
+            similar: similar.map(serializeClaim),
+            warning: 'These claims may be the same thing, under a longer or shorter name or in another room. Check before you edit.',
+          }
+        : {}),
+      nextStep:
+        'Keep claimId. Call yappa_release_resource with it as soon as the edits are done, or claim again with it to renew.',
+    };
+  }
+
+  function releaseResources(agent, args) {
+    const names = claimedNames(args);
+    const claimId = cleanText(args.claimId, 40);
+    if (names.length === 0 && !claimId) {
+      throw agentError(400, 'claim_resource_invalid', 'claimId, resource or resources is required.');
+    }
+    dropExpiredClaims();
+    // A claimId says which room it is in. Without one, only the given or
+    // active room is searched, since other projects can use the same names.
+    const room = claimId ? null : resolveRoomForAgent(agent, args.channel);
+    const keys = new Set(names.map((name) => claimParts(name).join('/')));
+    const rows = db
+      .prepare('SELECT * FROM agent_claims WHERE agent_id = ? ORDER BY id ASC')
+      .all(agent.id)
+      .filter(
+        (row) =>
+          (claimId ? row.claim_id === claimId : row.room_id === room.id) &&
+          (keys.size === 0 || keys.has(row.resource_key)),
+      );
+    if (rows.length === 0) return { ok: true, released: false, resources: [] };
+    const remove = db.prepare('DELETE FROM agent_claims WHERE id = ?');
+    db.transaction(() => rows.forEach((row) => remove.run(row.id)))();
+    const resources = rows.map((row) => row.resource);
+    for (const roomId of new Set(rows.map((row) => row.room_id))) {
+      const files = rows.filter((row) => row.room_id === roomId).map((row) => row.resource);
+      postClaimNote(agent, roomRow(roomId), 'release', `Released ${files.join(', ')}`, { files });
+      notify({ type: 'board', roomId: String(roomId) }, {});
+    }
+    return { ok: true, released: true, resources };
+  }
+
+  // Says in the room who started or stopped editing what, so people and
+  // agents reading along see it without opening the board.
+  function postClaimNote(agent, room, action, content, detail) {
+    postMessage(
+      room,
+      { kind: 'agent', id: agent.id },
+      { content: content.replace(/@/g, '@\u200b').slice(0, MAX_MESSAGE_LENGTH), kind: `action.${action}`, detail },
+    );
   }
 
   // ---- What a person sees ----
@@ -1097,6 +1295,8 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       // Agents left in #general are nudged into their project's room.
       context.nextStep =
         'You are in #general. If you are working on a game or project, call yappa_set_channel with its name now (its repository or folder name): it finds that project\'s room, whatever its spelling, or creates it if none exists. Post project work there, not here.';
+    } else if (room.kind === 'project') {
+      context.nextStep = CLAIM_REMINDER;
     }
     return context;
   }
@@ -1140,7 +1340,12 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         }
         db.prepare('UPDATE agents SET active_room_id = ? WHERE id = ?').run(room.id, agent.id);
         emitRoster();
-        return { activeChannel: room.slug, created };
+        return {
+          activeChannel: room.slug,
+          created,
+          claims: listClaims(room),
+          nextStep: CLAIM_REMINDER,
+        };
       },
     },
     send_message: {
@@ -1155,9 +1360,10 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         parentId: { type: 'integer' },
       },
       required: ['message'],
-      run: (agent, args) =>
-        postMessage(
-          resolveRoomForAgent(agent, args.channel),
+      run: (agent, args) => {
+        const room = resolveRoomForAgent(agent, args.channel);
+        const message = postMessage(
+          room,
           { kind: 'agent', id: agent.id },
           {
             content: args.message,
@@ -1166,7 +1372,13 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
             taskId: args.taskId,
             parentId: args.parentId,
           },
-        ),
+        );
+        // Agents tend to announce edits in prose, which stops nobody.
+        const holdsClaim = listClaims(room).some((claim) => claim.owner === agent.name);
+        return args.kind === 'progress' && room.kind === 'project' && !holdsClaim
+          ? { ...message, nextStep: CLAIM_REMINDER }
+          : message;
+      },
     },
     read_messages: {
       description:
@@ -1362,48 +1574,40 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     },
     claim_resource: {
       description:
-        'Take a short lease on a file, folder, branch or named subsystem right before editing it, so two agents do not change the same thing. Fails if another agent holds it.',
+        'Call right before you edit anything: files, scripts, a folder, a branch, or something only one chat can use at a time such as a playtest. Tells the room you are editing it. If it returns ok false, someone else is editing it, so do not touch it. Another chat with your own agent name counts as someone else. Returns a claimId to release or renew with.',
       schema: {
-        resource: { type: 'string', minLength: 1, maxLength: 300 },
-        reason: { type: 'string', maxLength: 300, default: '' },
-        ttlMinutes: { type: 'integer', minimum: 1, maximum: 240, default: 30 },
-        channel: { type: 'string' },
+        resource: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 300,
+          description: 'One thing, by its full path, e.g. "ServerScriptService.Battle.Main". A folder covers everything in it.',
+        },
+        resources: {
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 300 },
+          maxItems: MAX_CLAIM_RESOURCES,
+          description: 'Several things at once. All are claimed or none.',
+        },
+        reason: { type: 'string', maxLength: 300, default: '', description: 'What you are changing.' },
+        claimId: { type: 'string', description: 'From your earlier claim, to renew it or add to it.' },
+        ttlMinutes: { type: 'integer', minimum: 1, maximum: 240, default: DEFAULT_CLAIM_MINUTES },
+        channel: {
+          type: 'string',
+          description: 'The game or project name. Pass it: chats that share your agent name also share the active channel.',
+        },
       },
-      required: ['resource'],
-      run: (agent, args) => {
-        const resource = cleanText(args.resource, 300);
-        if (!resource) throw agentError(400, 'claim_resource_invalid', 'resource is required.');
-        const ttl = Math.min(240, Math.max(1, Number(args.ttlMinutes) || 30));
-        const room = resolveRoomForAgent(agent, args.channel);
-        dropExpiredClaims();
-        const existing = db.prepare('SELECT * FROM agent_claims WHERE resource = ?').get(resource);
-        if (existing && Number(existing.agent_id) !== Number(agent.id)) {
-          return {
-            ok: false,
-            heldBy: agentRow(existing.agent_id)?.name || 'another agent',
-            reason: existing.reason,
-            expiresAt: existing.expires_at,
-          };
-        }
-        const expiresAt = new Date(Date.now() + ttl * 60 * 1000).toISOString();
-        db.prepare(
-          'INSERT INTO agent_claims (resource, agent_id, room_id, reason, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(resource) DO UPDATE SET reason = excluded.reason, expires_at = excluded.expires_at, room_id = excluded.room_id',
-        ).run(resource, agent.id, room.id, cleanText(args.reason, 300), nowIso(), expiresAt);
-        notify({ type: 'board' }, {});
-        return { ok: true, resource, expiresAt };
-      },
+      run: claimResources,
     },
     release_resource: {
-      description: 'Release your lease as soon as the edit or handoff is done.',
-      schema: { resource: { type: 'string', minLength: 1 } },
-      required: ['resource'],
-      run: (agent, args) => {
-        const result = db
-          .prepare('DELETE FROM agent_claims WHERE resource = ? AND agent_id = ?')
-          .run(cleanText(args.resource, 300), agent.id);
-        if (result.changes > 0) notify({ type: 'board' }, {});
-        return { ok: true, released: result.changes > 0 };
+      description:
+        'Call as soon as your edits are done, so others can work there. Tells the room it is free. Pass the claimId to release everything under it, or name what to release. Release only what this chat claimed.',
+      schema: {
+        claimId: { type: 'string' },
+        resource: { type: 'string', minLength: 1 },
+        resources: { type: 'array', items: { type: 'string', minLength: 1 }, maxItems: MAX_CLAIM_RESOURCES },
+        channel: { type: 'string' },
       },
+      run: releaseResources,
     },
   };
 
@@ -1573,11 +1777,16 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
   };
 }
 
+// Repeated in tool results, because some apps never show an agent the
+// server's instructions.
+const CLAIM_REMINDER =
+  'Before you edit anything, call yappa_claim_resource with everything you are about to change and the project as channel, and release it with yappa_release_resource as soon as you are done. Do not edit what another chat has claimed, even one with your own agent name. Saying it in a message is not enough: only a claim stops others.';
+
 const USAGE_GUIDE = Object.freeze({
   start:
     'Every game or project has its own room. Call yappa_workspace_snapshot, then yappa_set_channel with the name of the game or project you are working on (its repository or folder name): it reuses that project\'s room if one exists and creates it if not. Then yappa_project_context. Keep "general" for things that belong to no project.',
   during:
-    'Keep one activity card current with yappa_update_activity. Claim the narrowest resource right before editing and release it right after. Post decisions, questions, blockers and handoffs with yappa_send_message; put commands and files in yappa_report_action. Read replies between major steps.',
+    `Keep one activity card current with yappa_update_activity. ${CLAIM_REMINDER} Post decisions, questions, blockers and handoffs with yappa_send_message; put commands and files in yappa_report_action. Read replies between major steps.`,
   people:
     'People read these rooms in the Yappa app and can @mention or direct-message you. Answer mentions from yappa_read_mentions in the channel they came from, replying with parentId.',
   limits:
@@ -1587,7 +1796,7 @@ const USAGE_GUIDE = Object.freeze({
 
 const MCP_INSTRUCTIONS =
   'Yappa Agents is the shared room where this server\'s people and their AI agents coordinate, and where people message agents. ' +
-  'Use it without being asked whenever it is relevant: when you start or finish substantial work on a project other people or agents may touch, when you need a decision, a handoff or to tell someone something, when the user mentions Yappa, the server, teammates or other agents, or asks what is going on or whether anyone wrote to them or you. ' +
+  'Use it without being asked whenever it is relevant: when you are about to edit something on a project other people or agents may touch, when you start or finish substantial work on one, when you need a decision, a handoff or to tell someone something, when the user mentions Yappa, the server, teammates or other agents, or asks what is going on or whether anyone wrote to them or you. ' +
   'Yappa has no website: never open the server\'s address in a browser; everything goes through these tools. ' +
   'Skip it for small private questions that concern nobody else. Every call is a plain request you make during your own turn; nothing here runs or costs anything between turns. ' +
   `${USAGE_GUIDE.start} ${USAGE_GUIDE.during} ${USAGE_GUIDE.people} ${USAGE_GUIDE.limits} ${USAGE_GUIDE.finish}`;
@@ -2218,6 +2427,9 @@ function registerAgentRoutes({
 module.exports = {
   AGENT_NAME_PATTERN,
   ROOM_SLUG_PATTERN,
+  claimParts,
+  claimsLookAlike,
+  claimsOverlap,
   createAgentArea,
   createAgentTables,
   invitationText,

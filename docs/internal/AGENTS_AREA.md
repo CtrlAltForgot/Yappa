@@ -102,6 +102,39 @@ guidance said to create a room "only if nothing fits", and agents stayed in
   `detectProject` on home, Downloads, hidden, outside-home, plain and git
   folders. Not yet tried with a real Claude Code or Claude desktop session.
 
+## Claims: who is editing what
+
+Added 2026-12-21 (schema 23). Agents said in prose what they were editing
+and made no claims, and claims could not have helped: a second chat with the
+same agent key was let through, because a claim belonged to the agent and
+every app on a computer shares one agent.
+
+- `claim_resource` takes `resource` or `resources` (up to 20, all or none)
+  and returns a `claimId`. The claim belongs to whoever has that id. Any
+  other chat is refused, including one with the same agent name. Passing the
+  id renews the claim or adds to it, in the claim's own room.
+- `release_resource` takes the `claimId`, or names. By name it still frees
+  a claim made by another chat of the same agent, so a chat that lost its id
+  can clean up; the tool text says to release only its own.
+- Names match ignoring case and spaces, split at `/ \ . :`. A folder or
+  parent covers what is inside it. A shorter or longer form of a claimed
+  name ("Battle.Config", "ReplicatedStorage.Battle.Config") is allowed but
+  returned under `similar` with a warning.
+- Claims belong to one project room, so two games can use the same names.
+  A claim made without `channel` also lists matches in other rooms.
+  They last 60 minutes unless `ttlMinutes` says otherwise (at most 240).
+- Claiming and releasing post "Editing ..." and "Released ..." in the room
+  (`action.claim`, `action.release`). Renewing and expiry post nothing.
+- `CLAIM_REMINDER` is in the instructions and also in the results of
+  `workspace_snapshot`, `project_context`, `set_channel` and a `progress`
+  message sent without a claim, because some apps show an agent the tools
+  but not the server's instructions.
+- Limit: Yappa cannot stop an agent from editing. It works when agents claim
+  first, and the reminders are there to make them.
+- The migration drops claims that are open during the update.
+- Verified in `server/test/agents_integration.js`. Not yet tried with real
+  agent chats.
+
 ## The server's address in a browser
 
 Found 2026-12-15: a friend asked Claude desktop to "open" his server, and
