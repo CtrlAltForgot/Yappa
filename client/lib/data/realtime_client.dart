@@ -9,6 +9,7 @@ import '../models/member_model.dart';
 import '../models/message_model.dart';
 import '../models/server_model.dart';
 import '../models/voice_models.dart';
+import 'error_log.dart';
 import 'media_key_envelope.dart';
 import 'media_room_state.dart';
 import 'mls_delivery_models.dart';
@@ -302,14 +303,14 @@ class RealtimeClient {
 
     socket.onDisconnect((reason) {
       _stopPresencePing();
-      _reportUnavailable();
+      _reportUnavailable(reason);
       if (!_disposed && reason == 'io server disconnect') {
         onSessionCheckNeeded?.call();
       }
     });
 
     socket.onConnectError((error) {
-      _reportUnavailable();
+      _reportUnavailable(error);
       if (!_disposed && isSessionRejectedConnectError(error)) {
         onSessionCheckNeeded?.call();
         return;
@@ -838,9 +839,14 @@ class RealtimeClient {
     _presencePingTimer = null;
   }
 
-  void _reportUnavailable() {
+  void _reportUnavailable(Object? reason) {
     if (_disposed || _reportedUnavailable) return;
     _reportedUnavailable = true;
+    ErrorLog.record(
+      reason ?? 'no reason given',
+      null,
+      context: 'realtime connection lost',
+    );
     onUnavailable?.call();
   }
 
