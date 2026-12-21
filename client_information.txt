@@ -20,6 +20,12 @@ independent review justify that claim.
 - If you try to make a new account on a computer that already has one on
   that server, Yappa now tells you which username to sign in with instead
   of "This YUID is already bound to another account on this node."
+- If a hiccup in call encryption paused your microphone, it now comes
+  back by itself as soon as the new key is in place. Before, it could stay
+  silent for the rest of the call while your speaking ring still lit up.
+- The Call connection window now shows the sound level going out of your
+  microphone and coming in from each person ("silent" when it is digital
+  silence), so it is clear which end a missing voice is lost on.
 - Fixed Windows Yappa sometimes losing its saved sign-ins and call
   encryption keys when it saved several things at once. Losing those keys
   could leave you hearing nothing from others in a call.

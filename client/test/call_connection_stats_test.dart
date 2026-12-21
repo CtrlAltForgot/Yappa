@@ -203,4 +203,39 @@ void main() {
     expect(text, contains('Ajax -> me: TCP fallback'));
     expect(text, contains('lost 3.0%'));
   });
+
+  test('tells silence arriving from sound arriving', () {
+    CallAudioSample sample(String type, double at, double energy) =>
+        CallAudioSample.fromEntries([
+          (
+            id: 'X',
+            type: type,
+            values: {
+              'kind': 'audio',
+              'totalAudioEnergy': energy,
+              'totalSamplesDuration': at,
+            },
+          ),
+        ], fallbackNowMs: at * 1000);
+
+    // 0.01 energy per second is a mean square of 0.01, i.e. -20 dBFS.
+    final talking = CallAudioRates.between(
+      sample('inbound-rtp', 10, 1),
+      sample('inbound-rtp', 12, 1.02),
+    );
+    expect(talking.levelDb, closeTo(-20, 0.01));
+
+    final silent = CallAudioRates.between(
+      sample('media-source', 10, 1),
+      sample('media-source', 12, 1),
+    );
+    expect(silent.levelDb, -100);
+    expect(
+      describeCallConnection([
+        CallConnectionLine(peerId: null, rates: silent),
+        CallConnectionLine(peerId: 'p', rates: talking),
+      ], (_) => 'Ajax'),
+      allOf(contains('level silent'), contains('level -20 dB')),
+    );
+  });
 }

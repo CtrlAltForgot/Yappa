@@ -431,6 +431,18 @@ undecryptable (backoff to about 13 s, at most 30 per key), the call's
 encryption badge says "Can't decrypt N people · Rejoin", and the start and
 end of each failure go to the local error log. No key material is logged.
 
+Microphone after a local encryption failure, 2026-12-21: a local cryptor
+failure mutes the microphone and shuts the publication gate until the next
+real room key. Unmuting was left to the next change of the app's send plan,
+which never comes in always-on mode, and the mute/gate sync gave up silently
+when it hit the shut gate, so the microphone could stay muted for the rest of
+the call. Installing a real key after publishing was held back now asks the
+app to apply the send plan again; the gate rules are unchanged (nothing is
+unmuted while the gate is shut). Local failures are written to the error log.
+Note: the speaking ring is the sender's own voice-activity flag sent over the
+realtime connection, not LiveKit's audio level, so it does not show that call
+audio is flowing.
+
 Windows secret storage, 2026-12-17: flutter_secure_storage_windows 4.1.0
 keeps every secret in one DPAPI file (flutter_secure_storage.dat) and each
 read, write or delete loads and rewrites the whole file with no locking.

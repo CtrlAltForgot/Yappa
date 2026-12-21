@@ -324,6 +324,14 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
   /// Called when another participant's media stops decrypting, so the
   /// current room key can be installed for them again.
   void Function(String participantId)? onRemoteDecryptionFailure;
+
+  /// Called when a real room key is installed after publishing was held back
+  /// (a key change, or a local encryption failure that muted the
+  /// microphone), so the app can put the microphone back the way the person
+  /// left it. Without this a microphone muted by a failure stayed muted for
+  /// the rest of the call whenever the input mode never changed the plan
+  /// (always on), while the speaking ring kept lighting up.
+  void Function()? onPublicationAllowedAgain;
   final Map<String, double> _peerVolumes = <String, double>{};
   final Set<String> _silencedPeers = <String>{};
   Future<void>? _teardownFuture;
@@ -1294,8 +1302,9 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           // the room key to be installed for them again.
           final added = _undecryptableParticipantIds.add(identity);
           if (added) {
-            // Their speaking ring still lights up (the server sees their
-            // level), but nothing plays here: say so, in the call and the log.
+            // Their speaking ring still lights up (it comes from their own
+            // voice detector, not the call audio), but nothing plays here:
+            // say so, in the call and the log.
             ErrorLog.record(
               'Cannot decrypt $identity (${event.state.name}).',
               null,
@@ -1307,6 +1316,12 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
           onRemoteDecryptionFailure?.call(identity);
           return;
         }
+        ErrorLog.record(
+          'Stopped sending the microphone: this device\'s call encryption '
+          'reported ${event.state.name}. It resumes with the next room key.',
+          null,
+          context: 'call encryption',
+        );
         _gate.fail();
         final pending = _pendingLocalE2eeReady;
         if (pending != null && !pending.isCompleted) {
@@ -1446,8 +1461,10 @@ class VoiceTransportService extends ChangeNotifier implements SingAlongVoice {
     if (quarantine) {
       _gate.quarantineKeyInstalled();
     } else {
+      final wasHeldBack = !_gate.allowed;
       _gate.realKeyInstalled();
       _undecryptableParticipantIds.clear();
+      if (wasHeldBack && _gate.allowed) onPublicationAllowedAgain?.call();
     }
     notifyListeners();
   }

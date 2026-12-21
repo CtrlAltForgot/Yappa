@@ -440,6 +440,8 @@ class AppState extends ChangeNotifier {
           _channelById(channelId)?.enhancedEncryption ?? false,
     );
     _voiceTransport.onRemoteDecryptionFailure = _handleRemoteDecryptionFailure;
+    _voiceTransport.onPublicationAllowedAgain = () =>
+        _scheduleTransportMuteSync(force: true);
   }
 
   /// Another participant's media stopped decrypting, usually because a key
@@ -6090,7 +6092,16 @@ class AppState extends ChangeNotifier {
           // The plugin turned out to have no gate: mute the track instead.
           plan = _desiredMicSendPlan();
         }
-        await _voiceTransport.setMuted(plan.trackMuted);
+        try {
+          await _voiceTransport.setMuted(plan.trackMuted);
+        } catch (error) {
+          // Publishing is held back (a room key is changing, or encryption
+          // failed). Leave the plan unapplied: the transport asks for
+          // another sync once a real key is installed.
+          _lastAppliedMicSendPlan = null;
+          ErrorLog.record(error, null, context: 'microphone send');
+          continue;
+        }
         if (plan.gateOpen) {
           await YappaNoiseSuppressionController.setGateOpen(true);
         }
