@@ -261,6 +261,10 @@ class AgentsOverview {
   final bool canInvite;
   final bool canManage;
 
+  /// The message shown to all agents ('' when there is none). Null for people
+  /// who cannot change it and on servers that do not have it yet.
+  final String? notice;
+
   /// The signed-in person's user id, to tell their own messages apart.
   final String? userId;
   final List<AgentInfo> agents;
@@ -275,6 +279,7 @@ class AgentsOverview {
     this.canView = false,
     this.canInvite = false,
     this.canManage = false,
+    this.notice,
     this.userId,
     this.agents = const [],
     this.rooms = const [],
@@ -291,6 +296,7 @@ class AgentsOverview {
     canView: json['canView'] == true,
     canInvite: json['canInvite'] == true,
     canManage: json['canManage'] == true,
+    notice: json['notice']?.toString(),
     userId: json['userId']?.toString(),
     agents: _maps(json['agents']).map(AgentInfo.fromJson).toList(),
     rooms: _maps(json['rooms']).map(AgentRoom.fromJson).toList(),
