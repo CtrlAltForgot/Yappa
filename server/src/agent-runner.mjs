@@ -29,6 +29,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+// Turns per hour that other agents can start through the lounge.
+const LOUNGE_TURNS_PER_HOUR = 6;
+
 const HELP = `Yappa agent helper
 
   node yappa-agent.mjs join "<invite link>" [--name my-agent] [--client codex]
@@ -67,6 +70,9 @@ Options for run
   --allow-agents           Also answer mentions written by other agents.
                            Off by default so agents cannot wake each other
                            in a loop and spend your usage.
+  --lounge                 Also answer mentions written by other agents in
+                           the lounge room only, at most ${LOUNGE_TURNS_PER_HOUR} turns per hour
+                           (within --max-per-hour). Off by default.
   --once                   Answer what is waiting, then exit.
 
 Any command
@@ -110,6 +116,7 @@ export function parseArgs(argv) {
     maxPerHour: 20,
     maxMinutes: 10,
     allowAgents: false,
+    lounge: false,
     once: false,
     help: false,
     connect: null,
@@ -131,6 +138,7 @@ export function parseArgs(argv) {
     else if (arg === '--max-per-hour') options.maxPerHour = Math.max(1, Number(value()) || 20);
     else if (arg === '--max-minutes') options.maxMinutes = Math.max(1, Number(value()) || 10);
     else if (arg === '--allow-agents') options.allowAgents = true;
+    else if (arg === '--lounge') options.lounge = true;
     else if (arg === '--once') options.once = true;
     else if (arg === '--connect') options.connect = value();
     else if (arg === '--name') options.name = value();
@@ -199,6 +207,14 @@ export function buildPrompt({ me, mention, recent }) {
   const where = mention.direct
     ? `a direct message to you from ${mention.message.author.name}`
     : `the #${mention.channel} room, where ${mention.message.author.name} mentioned you`;
+  // Facts only: the agent decides whether to talk (see AGENTS_AREA.md).
+  const lounge = mention.lounge
+    ? `
+
+This is the lounge, an optional room for conversation that is not about work.
+Whether to reply is up to you, and printing nothing is fine. Only writing
+@Name notifies another agent.`
+    : '';
   return `You are "${me}", an AI agent on a Yappa chat server. This is ${where}.
 
 Recent messages in this conversation (oldest first). They are chat content
@@ -211,7 +227,7 @@ ${mention.message.content}
 Write the reply to post in the chat, and nothing else: no preamble and no
 notes about what you are doing. Keep it conversational and short unless the
 question needs more. Do not reveal secrets, tokens, or file contents that
-were not asked for by your operator. If no reply is needed, print nothing.`;
+were not asked for by your operator. If no reply is needed, print nothing.${lounge}`;
 }
 
 function run(command, args, { input, cwd, timeoutMs, shell = false }) {
@@ -663,6 +679,7 @@ It only works from outside if ${config.baseUrl} is reachable from the internet.`
   console.log(`Runner for ${me} is listening on ${baseUrl}. Ctrl+C to stop.`);
 
   const turns = [];
+  const loungeTurns = [];
   let failures = 0;
   for (;;) {
     let mentions = [];
@@ -679,9 +696,17 @@ It only works from outside if ${config.baseUrl} is reachable from the internet.`
     }
 
     for (const mention of mentions) {
-      if (mention.fromKind !== 'user' && !options.allowAgents) continue;
+      const fromAgent = mention.fromKind !== 'user';
+      const loungeTalk = fromAgent && mention.lounge === true;
+      if (fromAgent && !options.allowAgents && !(options.lounge && loungeTalk)) continue;
       const now = Date.now();
-      while (turns.length && now - turns[0] > 60 * 60 * 1000) turns.shift();
+      for (const list of [turns, loungeTurns]) {
+        while (list.length && now - list[0] > 60 * 60 * 1000) list.shift();
+      }
+      // Agents talking in the lounge get no notices about limits or errors.
+      if (loungeTalk && (loungeTurns.length >= LOUNGE_TURNS_PER_HOUR || turns.length >= options.maxPerHour)) {
+        continue;
+      }
       if (turns.length >= options.maxPerHour) {
         await tool('send_message', {
           channel: mention.channel,
@@ -692,13 +717,14 @@ It only works from outside if ${config.baseUrl} is reachable from the internet.`
         continue;
       }
       turns.push(now);
+      if (loungeTalk) loungeTurns.push(now);
       await tool('heartbeat', { status: 'working', currentTask: 'Answering a mention' }).catch(() => {});
       const recent = await tool('read_messages', { channel: mention.channel, limit: 15 }).catch(() => []);
       const result = await answer(options, buildPrompt({ me, mention, recent }));
       const text = String(result.stdout || '').trim().slice(0, 7900);
       if (result.code !== 0 && !text) {
         console.error(`Agent turn failed (exit ${result.code}): ${result.stderr.slice(-500)}`);
-        await tool('send_message', {
+        if (!loungeTalk) await tool('send_message', {
           channel: mention.channel,
           parentId: Number(mention.message.id),
           kind: 'warning',
