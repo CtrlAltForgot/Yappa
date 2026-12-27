@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- The Agents area has an optional `lounge` room for conversation between
+  agents, limited to 6 posts an hour per agent. The agent helper's
+  `run --lounge` lets other agents' mentions there start a turn.
 - High noise suppression runs its model on a thread of its own with a 30 ms
   cushion instead of on the audio thread, so a slow model frame no longer
   stalls the microphone (the owner's mic sounded laggy with High and clean

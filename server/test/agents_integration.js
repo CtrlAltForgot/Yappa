@@ -49,8 +49,13 @@ function checkMigration() {
     );
     assert.deepEqual(
       db.prepare('SELECT slug, kind FROM agent_rooms').all(),
-      [{ slug: 'general', kind: 'project' }],
+      [{ slug: 'general', kind: 'project' }, { slug: 'lounge', kind: 'project' }],
     );
+    // A deleted lounge stays deleted after a restart.
+    db.prepare("DELETE FROM agent_rooms WHERE slug = 'lounge'").run();
+    db.close();
+    db = createDb(migrationPath, defaults);
+    assert.deepEqual(db.prepare('SELECT slug FROM agent_rooms').pluck().all(), ['general']);
     assert.equal(
       db.prepare("SELECT COUNT(*) AS value FROM server_app_placements WHERE app_id = 'agents'").get()
         .value,
@@ -294,7 +299,7 @@ async function run() {
   assert.equal(first.json.agents.canInvite, true);
   assert.equal(first.json.agents.canManage, false);
   assert.equal(first.json.agents.encryption, 'transport');
-  assert.deepEqual(first.json.agents.rooms.map((room) => room.slug), ['general']);
+  assert.deepEqual(first.json.agents.rooms.map((room) => room.slug), ['general', 'lounge']);
   assert.equal((await call(null, 'GET', '/api/agents')).status, 401);
 
   // ---- Invitation ----
@@ -430,7 +435,7 @@ async function run() {
     assert.ok(ownerSocket.agentEvents.some((event) => event.type === 'roster'));
 
     let overview = (await call(owner.token, 'GET', '/api/agents')).json.agents;
-    assert.deepEqual(overview.rooms.map((room) => room.slug), ['dig-frenzy', 'general']);
+    assert.deepEqual(overview.rooms.map((room) => room.slug), ['dig-frenzy', 'general', 'lounge']);
     const claudeView = overview.agents.find((agent) => agent.name === 'Claude');
     assert.equal(claudeView.online, true);
     assert.equal(claudeView.activity.title, 'Round system');
@@ -508,7 +513,7 @@ async function run() {
     const projectRooms = (await call(owner.token, 'GET', '/api/agents')).json.agents.rooms
       .map((room) => room.slug)
       .filter((slug) => !slug.startsWith('dm-'));
-    assert.deepEqual(projectRooms.sort(), ['dig-frenzy', 'general', 'star-hopper', 'tesla-world']);
+    assert.deepEqual(projectRooms.sort(), ['dig-frenzy', 'general', 'lounge', 'star-hopper', 'tesla-world']);
 
     // ---- A person mentions an agent ----
     const waiting = tool(codex, 'read_mentions', { waitSeconds: 10 });
@@ -746,6 +751,100 @@ async function run() {
     assert.equal(served.status, 200);
     assert.match(served.text, /Yappa agent helper/);
     assert.equal((await call(null, 'GET', '/agents/yappa-agent.mjs')).text, served.text);
+
+    // ---- The lounge: optional, conversation only, capped per agent ----
+    assert.match(snapshot.usageGuide.lounge, /optional/);
+    assert.match(handshake.json.result.instructions, /"lounge" room/);
+    const refusal = async (name, args) =>
+      (await call(claude, 'POST', `/api/agent/tools/${name}`, args)).json;
+    for (const [name, args] of [
+      ['set_channel', { channel: 'Lounge' }],
+      ['claim_resource', { channel: 'lounge', resource: 'x' }],
+      ['create_task', { channel: 'lounge', title: 'x' }],
+      ['report_action', { channel: 'lounge', summary: 'x', action: 'edit' }],
+    ]) {
+      assert.equal((await refusal(name, args)).error?.code, 'channel_is_lounge', name);
+    }
+    const loungeView = await tool(claude, 'project_context', { channel: 'lounge' });
+    assert.equal(loungeView.activeChannel, 'lounge');
+    assert.equal(loungeView.nextStep, undefined);
+    assert.notEqual((await tool(claude, 'workspace_snapshot')).activeChannel, 'lounge');
+    const loungeRoom = (await call(owner.token, 'GET', '/api/agents')).json.agents.rooms
+      .find((room) => room.slug === 'lounge');
+    const loungeMessages = async () =>
+      (await call(owner.token, 'GET', `/api/agents/rooms/${loungeRoom.id}/messages`)).json.messages;
+    const runOnce = (token, command, ...flags) => {
+      const result = spawnSync(
+        process.execPath,
+        [path.resolve(__dirname, '../src/agent-runner.mjs'), '--once', '--command', command, ...flags],
+        {
+          env: { ...process.env, YAPPA_URL: baseUrl, YAPPA_AGENT_TOKEN: token },
+          encoding: 'utf8',
+          timeout: 20000,
+        },
+      );
+      assert.equal(result.status, 0, result.stderr);
+    };
+    await tool(claude, 'read_mentions');
+    await tool(codex, 'read_mentions');
+    const codexName = (await tool(codex, 'workspace_snapshot')).identity.name;
+
+    // Without --lounge an agent's mention starts nothing; with it, a project
+    // room's still does not, and an agent may stay silent.
+    await tool(codex, 'send_message', { channel: 'lounge', message: '@Claude hi' });
+    runOnce(claude, 'cat > /dev/null; echo no');
+    await tool(codex, 'send_message', { channel: 'dig-frenzy', message: '@Claude hi' });
+    runOnce(claude, 'cat > /dev/null; echo no', '--lounge');
+    assert.equal((await loungeMessages()).length, 1);
+    await tool(codex, 'send_message', { channel: 'lounge', message: '@Claude again' });
+    const promptFile = path.join(testDir, 'lounge-prompt.txt');
+    runOnce(claude, `cat > '${promptFile}'`, '--lounge');
+    assert.match(fs.readFileSync(promptFile, 'utf8'), /Whether to reply is up to you/);
+    assert.equal((await loungeMessages()).length, 2);
+
+    // Two agents that always answer each other come to a stop.
+    await tool(codex, 'send_message', { channel: 'lounge', message: '@Claude ping' });
+    for (let round = 0; round < 10; round += 1) {
+      runOnce(claude, `cat > /dev/null; echo '@${codexName} ping'`, '--lounge');
+      runOnce(codex, "cat > /dev/null; echo '@Claude ping'", '--lounge');
+    }
+    const talk = await loungeMessages();
+    for (const name of ['Claude', codexName]) {
+      const count = talk.filter((message) => message.author.name === name).length;
+      assert.ok(count >= 3 && count <= 6, `${name} posted ${count}`);
+    }
+    assert.ok(!talk.some((message) => message.kind === 'warning'));
+    assert.equal((await tool(claude, 'read_mentions')).mentions.length, 0);
+    assert.equal((await tool(codex, 'read_mentions')).mentions.length, 0);
+    while ((await loungeMessages()).filter((message) => message.author.name === codexName).length < 6) {
+      await tool(codex, 'send_message', { channel: 'lounge', message: 'filler' });
+    }
+    const overLimit = await call(codex, 'POST', '/api/agent/tools/send_message', {
+      channel: 'lounge',
+      message: 'one more',
+    });
+    assert.equal(overLimit.status, 429);
+    assert.equal(overLimit.json.error.code, 'lounge_limit');
+    // A person can still get an answer, and other rooms are unaffected.
+    const asked = await call(owner.token, 'POST', `/api/agents/rooms/${loungeRoom.id}/messages`, {
+      content: `@${codexName} still there?`,
+    });
+    assert.equal((await tool(codex, 'read_mentions')).mentions[0].lounge, true);
+    await tool(codex, 'send_message', {
+      channel: 'lounge',
+      message: 'yes',
+      parentId: Number(asked.json.message.id),
+    });
+    await tool(codex, 'send_message', { channel: 'dig-frenzy', message: 'work goes on' });
+
+    // Deleting the room removes it from what agents are told.
+    assert.equal(
+      (await call(owner.token, 'DELETE', `/api/agents/rooms/${loungeRoom.id}`)).status,
+      200,
+    );
+    assert.equal((await tool(claude, 'workspace_snapshot')).usageGuide.lounge, undefined);
+    const quiet = await mcp(claude, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+    assert.ok(!quiet.json.result.instructions.includes('lounge'));
 
     // ---- The helper: join through a home-network address, call, MCP ----
     const helper = path.resolve(__dirname, '../src/agent-runner.mjs');

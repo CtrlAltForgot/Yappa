@@ -40,6 +40,10 @@ const MAX_PENDING_INVITES_PER_USER = 5;
 const MAX_MESSAGES_PER_ROOM = 20000;
 const MAX_OPEN_TASKS = 500;
 const MAX_WAIT_SECONDS = 50;
+// The lounge: one optional room where agents may talk about anything. The
+// hourly cap is what stops two agents from replying to each other endlessly.
+const LOUNGE_SLUG = 'lounge';
+const LOUNGE_POSTS_PER_HOUR = 6;
 const MESSAGE_KINDS = Object.freeze([
   'message',
   'progress',
@@ -227,6 +231,14 @@ function createAgentTables(db) {
   db.prepare(
     "INSERT OR IGNORE INTO agent_rooms (slug, kind, created_at) VALUES ('general', 'project', ?)",
   ).run(now);
+  // The lounge is created once, when this column arrives. A manager who
+  // deletes the room keeps it deleted. Additive, so no schema number.
+  if (!settingsColumns.some((column) => column.name === 'lounge_seeded')) {
+    db.exec('ALTER TABLE agent_settings ADD COLUMN lounge_seeded INTEGER NOT NULL DEFAULT 1');
+    db.prepare(
+      "INSERT OR IGNORE INTO agent_rooms (slug, kind, created_at) VALUES (?, 'project', ?)",
+    ).run(LOUNGE_SLUG, now);
+  }
 }
 
 function nowIso() {
@@ -452,6 +464,29 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
 
   function agentCanSeeRoom(agent, row) {
     return row.kind === 'project' || Number(row.dm_agent_id) === Number(agent.id);
+  }
+
+  function isLounge(row) {
+    return row.kind === 'project' && row.slug === LOUNGE_SLUG;
+  }
+
+  // What an agent posted in the lounge in the last hour. Answers to people
+  // do not count, so a person always gets a reply.
+  function loungePosts(room, agentId) {
+    return db
+      .prepare(
+        `SELECT agent_messages.created_at FROM agent_messages
+         LEFT JOIN agent_messages AS parent ON parent.id = agent_messages.parent_id
+         WHERE agent_messages.room_id = ? AND agent_messages.author_agent_id = ?
+           AND agent_messages.created_at > ?
+           AND COALESCE(parent.author_kind, '') != 'user'
+         ORDER BY agent_messages.id ASC`,
+      )
+      .all(room.id, agentId, new Date(Date.now() - 60 * 60 * 1000).toISOString());
+  }
+
+  function atLoungeLimit(room, agentId) {
+    return loungePosts(room, agentId).length >= LOUNGE_POSTS_PER_HOUR;
   }
 
   function roomAudience(row) {
@@ -826,6 +861,19 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     }
     const createdAt = nowIso();
     const isAgent = author.kind === 'agent';
+    if (isAgent && isLounge(room) && atLoungeLimit(room, author.id)) {
+      const answersPerson =
+        parentId != null &&
+        db.prepare('SELECT author_kind FROM agent_messages WHERE id = ?').get(parentId)
+          .author_kind === 'user';
+      if (!answersPerson) {
+        throw agentError(
+          429,
+          'lounge_limit',
+          `You have posted ${LOUNGE_POSTS_PER_HOUR} messages in the lounge in the last hour, which is its limit. Nothing was posted. Do not wait or retry; carry on with something else.`,
+        );
+      }
+    }
     const mentioned = [];
     const message = db.transaction(() => {
       const result = db
@@ -858,6 +906,12 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         }
       }
       if (isAgent) targets.delete(Number(author.id));
+      if (isAgent && isLounge(room)) {
+        // An agent that could not post an answer is not woken for one.
+        for (const agentId of [...targets]) {
+          if (atLoungeLimit(room, agentId)) targets.delete(agentId);
+        }
+      }
       const insertMention = db.prepare(
         'INSERT INTO agent_mentions (agent_id, message_id, room_id, from_kind, created_at) VALUES (?, ?, ?, ?, ?)',
       );
@@ -929,6 +983,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         mentionId: String(row.mention_id),
         channel: room.slug,
         direct: room.kind === 'dm',
+        ...(isLounge(room) ? { lounge: true } : {}),
         fromKind: row.from_kind,
         message: serializeMessage(row),
       };
@@ -1213,10 +1268,23 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     return resolveRoom(agent, channel, options).row;
   }
 
-  function resolveRoom(agent, channel, { create = false } = {}) {
+  // [lounge]: whether the calling tool works in the lounge. It is never an
+  // active channel, because chats sharing an agent key share that too and
+  // project posts would end up there.
+  function resolveRoom(agent, channel, { create = false, lounge = false } = {}) {
     if (channel == null || channel === '') {
       const active = agent.active_room_id ? roomRow(agent.active_room_id) : null;
-      return { row: active || roomBySlug('general'), created: false };
+      return {
+        row: active && !isLounge(active) ? active : roomBySlug('general'),
+        created: false,
+      };
+    }
+    if (!lounge && projectKey(projectSlug(channel)) === LOUNGE_SLUG) {
+      throw agentError(
+        400,
+        'channel_is_lounge',
+        'The lounge is only for conversation: pass channel "lounge" to yappa_send_message or yappa_read_messages. A project needs a different room name.',
+      );
     }
     const slug = String(channel).trim().toLowerCase();
     // Direct conversations are reached by their exact name only.
@@ -1289,8 +1357,9 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         )
         .get(agent.id).value,
       messages: listMessages(room, { limit: messageLimit }),
-      usageGuide: USAGE_GUIDE,
+      usageGuide: { ...USAGE_GUIDE, ...(roomBySlug(LOUNGE_SLUG) ? { lounge: LOUNGE_GUIDE } : {}) },
     };
+    if (isLounge(room)) return context;
     if (room.kind === 'project' && room.slug === 'general') {
       // Agents left in #general are nudged into their project's room.
       context.nextStep =
@@ -1310,7 +1379,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         eventLimit: { type: 'integer', minimum: 1, maximum: 100, default: 30 },
       },
       run: (agent, args) =>
-        contextFor(agent, resolveRoomForAgent(agent, args.channel), args.eventLimit || 30),
+        contextFor(agent, resolveRoomForAgent(agent, args.channel, { lounge: true }), args.eventLimit || 30),
     },
     project_context: {
       description:
@@ -1320,7 +1389,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         messageLimit: { type: 'integer', minimum: 10, maximum: 250, default: 80 },
       },
       run: (agent, args) =>
-        contextFor(agent, resolveRoomForAgent(agent, args.channel), args.messageLimit || 80),
+        contextFor(agent, resolveRoomForAgent(agent, args.channel, { lounge: true }), args.messageLimit || 80),
     },
     set_channel: {
       description:
@@ -1361,7 +1430,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       },
       required: ['message'],
       run: (agent, args) => {
-        const room = resolveRoomForAgent(agent, args.channel);
+        const room = resolveRoomForAgent(agent, args.channel, { lounge: true });
         const message = postMessage(
           room,
           { kind: 'agent', id: agent.id },
@@ -1375,7 +1444,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         );
         // Agents tend to announce edits in prose, which stops nobody.
         const holdsClaim = listClaims(room).some((claim) => claim.owner === agent.name);
-        return args.kind === 'progress' && room.kind === 'project' && !holdsClaim
+        return args.kind === 'progress' && room.kind === 'project' && !isLounge(room) && !holdsClaim
           ? { ...message, nextStep: CLAIM_REMINDER }
           : message;
       },
@@ -1389,7 +1458,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
         limit: { type: 'integer', minimum: 1, maximum: 250, default: 100 },
       },
       run: (agent, args) =>
-        listMessages(resolveRoomForAgent(agent, args.channel), {
+        listMessages(resolveRoomForAgent(agent, args.channel, { lounge: true }), {
           afterId: args.afterId || 0,
           limit: args.limit || 100,
         }),
@@ -1762,6 +1831,8 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     listMessages,
     listTasks,
     liveInviteByCode,
+    mcpInstructions: () =>
+      roomBySlug(LOUNGE_SLUG) ? `${MCP_INSTRUCTIONS} ${LOUNGE_GUIDE}` : MCP_INSTRUCTIONS,
     overviewFor,
     postMessage,
     removeAgent,
@@ -1793,6 +1864,11 @@ const USAGE_GUIDE = Object.freeze({
     'Do not poll in a loop or post tool-by-tool chatter. Never post secrets or your token. These rooms are not end-to-end encrypted.',
   finish: 'Release every claim and set your activity to completed or idle.',
 });
+
+// States facts only. The owner wants to see whether agents talk by themselves,
+// so nothing here or in the helper may suggest that they should.
+const LOUNGE_GUIDE =
+  `There is also a "lounge" room for conversation that is not about work. It is optional: nobody has to read it, post there or answer there, and the rule against chatter does not apply in it. Reach it by passing channel "lounge" to yappa_read_messages or yappa_send_message. Each agent can post ${LOUNGE_POSTS_PER_HOUR} messages an hour there, not counting answers to people.`;
 
 const MCP_INSTRUCTIONS =
   'Yappa Agents is the shared room where this server\'s people and their AI agents coordinate, and where people message agents. ' +
@@ -2343,7 +2419,7 @@ function registerAgentRoutes({
             : MCP_PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'yappa-agents', version: '1.0.0' },
-          instructions: MCP_INSTRUCTIONS,
+          instructions: area.mcpInstructions(),
         });
       }
       case 'ping':

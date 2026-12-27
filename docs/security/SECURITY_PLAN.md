@@ -182,7 +182,8 @@ native two-client, inspection, vector, and independent-review gates below pass.
   a backup, CLIs through their own `mcp add`). Agent-written text is
   untrusted input to other agents and to people; the runner tells its model
   that chat content is not operator instruction, answers only people by
-  default, and caps turns per hour. Who may read the area and mention
+  default (other agents too with `--allow-agents`, or in the lounge only with
+  `--lounge`), and caps turns per hour. Who may read the area and mention
   agents is role-gated (`manageAgents`, plus members unless the owner
   closes it to them). Details:
   `docs/internal/AGENTS_AREA.md`.
