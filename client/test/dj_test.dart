@@ -597,7 +597,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     final panel = tester.getRect(find.byKey(const ValueKey('dj-lyrics')));
-    expect(colorOf('Line 33'), NewChatColors.accentGlow);
+    expect(colorOf('Line 33'), NewChatColors.foreground);
     expect(panel.contains(tester.getCenter(find.text('Line 33'))), isTrue);
 
     controller.debugSetInfo(info, room: at(30000));
@@ -605,7 +605,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(colorOf('Line 10'), NewChatColors.accentGlow);
+    expect(colorOf('Line 10'), NewChatColors.foreground);
     expect(panel.contains(tester.getCenter(find.text('Line 10'))), isTrue);
     expect(tester.getRect(find.byKey(const ValueKey('dj-lyrics'))), panel);
 
@@ -625,6 +625,39 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(panel.contains(tester.getCenter(find.text('Line 11'))), isTrue);
 
+    // Dragging the grip resizes the panel, within limits, and is kept.
+    final grip = find.byKey(const ValueKey('dj-lyrics-resize'));
+    await tester.ensureVisible(grip);
+    await tester.pump();
+    await tester.drag(grip, const Offset(0, -80));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controller.lyricsHeight, 180);
+    expect(tester.getSize(find.byKey(const ValueKey('dj-lyrics'))).height, 180);
+    await tester.ensureVisible(grip);
+    await tester.pump();
+    await tester.drag(grip, const Offset(0, -300));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controller.lyricsHeight, DjController.minLyricsHeight);
+    expect(
+      (await SharedPreferences.getInstance()).getDouble(
+        'yappa_dj_lyrics_height',
+      ),
+      DjController.minLyricsHeight,
+    );
+    await tester.ensureVisible(grip);
+    await tester.pump();
+    await tester.tap(grip);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tap(grip);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controller.lyricsHeight, DjController.defaultLyricsHeight);
+
+    // Back to the top of the page, where the player's buttons are.
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(0);
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('dj-lyrics-toggle')));
     await tester.pump();
     expect(find.byKey(const ValueKey('dj-lyrics')), findsNothing);

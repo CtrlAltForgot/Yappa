@@ -30,6 +30,10 @@ class DjController extends ChangeNotifier {
   static const _volumeKey = 'yappa_dj_volume';
   static const _listeningKey = 'yappa_dj_listening';
   static const _lyricsKey = 'yappa_dj_lyrics';
+  static const _lyricsHeightKey = 'yappa_dj_lyrics_height';
+  static const defaultLyricsHeight = 260.0;
+  static const minLyricsHeight = 110.0;
+  static const maxLyricsHeight = 900.0;
 
   final ApiClient _api;
 
@@ -87,6 +91,7 @@ class DjController extends ChangeNotifier {
   Directory? _cacheDir;
 
   bool _showLyrics = true;
+  double _lyricsHeight = defaultLyricsHeight;
   DjLyrics? _lyrics;
   String? _lyricsFor;
   bool _lyricsLoading = false;
@@ -171,6 +176,9 @@ class DjController extends ChangeNotifier {
   /// Whether this device shows lyrics.
   bool get showLyrics => _showLyrics;
 
+  /// How tall this device shows the lyrics in the DJ room.
+  double get lyricsHeight => _lyricsHeight;
+
   /// The playing song's lyrics; null while they are looked up or when that
   /// failed.
   DjLyrics? get lyrics => _lyrics;
@@ -198,6 +206,8 @@ class DjController extends ChangeNotifier {
     _volumeNow = _volume;
     _listeningEnabled = prefs.getBool(_listeningKey) ?? true;
     _showLyrics = prefs.getBool(_lyricsKey) ?? true;
+    _lyricsHeight = (prefs.getDouble(_lyricsHeightKey) ?? defaultLyricsHeight)
+        .clamp(minLyricsHeight, maxLyricsHeight);
     _prefsLoaded = true;
   }
 
@@ -406,6 +416,15 @@ class DjController extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_lyricsKey, value);
+  }
+
+  /// Resizes the lyrics; [save] once the person lets go.
+  Future<void> setLyricsHeight(double value, {bool save = true}) async {
+    _lyricsHeight = value.clamp(minLyricsHeight, maxLyricsHeight);
+    notifyListeners();
+    if (!save) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_lyricsHeightKey, _lyricsHeight);
   }
 
   /// Fetches the lyrics when the song changed, or forgets them when none are
