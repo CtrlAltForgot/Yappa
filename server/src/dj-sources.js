@@ -24,6 +24,7 @@ const YTDLP_ARGS = Object.freeze([
   '--socket-timeout', '15', '--retries', '2', '--js-runtimes', 'node',
 ]);
 const SEARCH_SCRIPT = path.join(__dirname, 'dj-ytmusic-search.py');
+const LYRICS_SCRIPT = path.join(__dirname, 'dj-ytmusic-lyrics.py');
 const MAX_DOWNLOAD_BYTES = 150 * 1024 * 1024;
 const MP3_BITRATE = '320k';
 
@@ -144,9 +145,10 @@ async function searchMusic(query) {
   return promise;
 }
 
-// JSON from the two cover lookup services (dj-artwork.js). Requests to each
+// JSON from the cover (dj-artwork.js) and lyrics (dj-lyrics.js) lookup
+// services. Requests to each
 // host are spaced out: Apple allows roughly 20 searches a minute per address.
-const JSON_HOSTS = Object.freeze({ 'itunes.apple.com': 3200, 'api.deezer.com': 250 });
+const JSON_HOSTS = Object.freeze({ 'itunes.apple.com': 3200, 'api.deezer.com': 250, 'lrclib.net': 250 });
 const jsonQueues = new Map();
 
 function fetchJson(target) {
@@ -160,9 +162,12 @@ function fetchJson(target) {
   const result = queue.tail.then(async () => {
     const res = await fetch(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; music-cover-lookup)' },
-      signal: AbortSignal.timeout(8000),
+      // LRCLIB's search can take several seconds.
+      signal: AbortSignal.timeout(url.hostname === 'lrclib.net' ? 15000 : 8000),
       redirect: 'error',
     });
+    // LRCLIB answers "no such song" with a 404.
+    if (res.status === 404 && url.hostname === 'lrclib.net') return null;
     if (!res.ok) throw new Error(`lookup_http_${res.status}`);
     const text = await res.text();
     if (text.length > 2 * 1024 * 1024) throw new Error('lookup_too_large');
@@ -186,6 +191,20 @@ function fetchJson(target) {
 
 function findArtwork(song) {
   return require('./dj-artwork').findArtwork(song, { fetchJson, searchMusic });
+}
+
+async function videoLyrics(videoId) {
+  if (!/^[\w-]{11}$/.test(String(videoId || ''))) return null;
+  try {
+    return JSON.parse(await lookupLimiter.run(() => run(PYTHON, [LYRICS_SCRIPT, videoId], { timeout: 20000, maxBuffer: 1024 * 1024 })));
+  } catch (error) {
+    logger('YouTube Music lyrics failed', helperProblem(error));
+    throw error;
+  }
+}
+
+function findLyrics(request) {
+  return require('./dj-lyrics').findLyrics(request, { fetchJson, videoLyrics });
 }
 
 let spotifyClient = null;
@@ -290,6 +309,7 @@ module.exports = {
   MP3_BITRATE,
   fetchJson,
   findArtwork,
+  findLyrics,
   metadata,
   prepareAudio,
   searchMusic,

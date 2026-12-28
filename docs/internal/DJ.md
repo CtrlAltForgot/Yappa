@@ -11,6 +11,8 @@ security notes in [SECURITY_PLAN.md](../security/SECURITY_PLAN.md).
 | `server/src/dj-match.js` | Song matching, ported from the Synopti bot (`DiscordVoiceBot/src/music.js` and `policy.js`). Pure: providers are passed in. |
 | `server/src/dj-sources.js` | Providers: yt-dlp metadata and download, ytmusicapi search, Spotify embed metadata, FFmpeg conversion, process limits. |
 | `server/src/dj-artwork.js` | Album cover lookup (Deezer by ISRC, iTunes Search, Deezer search, YouTube Music) for songs whose source gave none. Pure: `fetchJson` and `searchMusic` are passed in. |
+| `server/src/dj-lyrics.js` | Synced lyrics lookup (LRCLIB, then YouTube Music) and LRC reading. Pure like the cover lookup. |
+| `server/src/dj-ytmusic-lyrics.py` | YouTube Music's lyrics for one video id, through ytmusicapi. |
 | `server/src/dj-ytmusic-search.py` | YouTube Music song search (unchanged from Synopti apart from the docstring). |
 | `server/src/dj.js` | Tables, settings, the room runtime (queue, preparation, timing, votes, listeners, cache), routes and the `dj:listen` socket handler. |
 | `client/lib/data/dj_controller.dart` | Room state, clock sync, song downloads and the local `audioplayers` player. Owned by `AppState.dj`. |
@@ -204,6 +206,37 @@ without rewriting stored rows; new history rows store the cover.
 `dj_artwork` was added within schema 15 (`CREATE TABLE IF NOT EXISTS`); it
 is a cache and safe to empty.
 
+## Synced lyrics
+
+Added 2026-12-28. `GET /api/dj/lyrics/:audioKey`
+(anyone who can view; only the playing song and the next two, like the audio)
+returns `{lyrics: {synced, instrumental, lines: [{at, text}], source}}`, or
+`lyrics: null` while a lookup is running or after one failed; the client then
+asks again up to three times. `GET /api/dj` carries `lyrics: true` so a client
+can tell an older backend apart and hides lyrics there.
+
+- Sources, in order: LRCLIB (`lrclib.net`, open, no account) by exact name
+  and length, LRCLIB search, then YouTube Music's timed lyrics for the exact
+  upload being played. A result must agree on title and artist by the same
+  rules as covers (`agreement` in `dj-artwork.js`).
+- Times are only trusted when the recording they belong to is within 3 s of
+  the length of the audio Yappa plays. Otherwise the words are kept without
+  times and shown as plain text. A music video with a long intro therefore
+  often gets plain lyrics.
+- The lookup starts when a song is prepared and never delays it. Results are
+  stored in `dj_lyrics` by upload (`audioKey`), newest 5,000. Timed lyrics
+  and "instrumental" are kept for good, anything else is looked up again
+  after a week, and a failed service is not recorded (retry after 30 s).
+  The table was added within schema 15 (`CREATE TABLE IF NOT EXISTS`); it is
+  a cache and safe to empty.
+- Client: `DjController.lyricsPositionMs` follows what this device's
+  speakers play: the room position, minus the sing along shift, plus the
+  player's last measured error (up to 600 ms is tolerated outside calls).
+  `dj_lyrics.dart` has the panel in the DJ room and the single line in the
+  sidebar player. Scrolling by hand holds the list for five seconds. The
+  lyrics button on the player hides both on this device
+  (`yappa_dj_lyrics`, on by default).
+
 ## Owner controls
 
 `POST /api/dj/pause {paused}`, `POST /api/dj/seek {positionMs}` and
@@ -249,7 +282,7 @@ All routes need a session. `GET /api/dj` (what this account may do),
 `POST /api/dj/queue {input | fromHistoryId | tracks}`, `PATCH /api/dj/queue/:id {index}` (owner),
 `DELETE /api/dj/queue/:id`, `POST /api/dj/queue/clear` (owner),
 `POST /api/dj/vote {vote: like|dislike|none}`, `POST /api/dj/skip-vote {skip}`,
-`POST /api/dj/skip`, `POST /api/dj/stop` (owner), `GET /api/dj/audio/:key`,
+`POST /api/dj/skip`, `POST /api/dj/stop` (owner), `GET /api/dj/audio/:key`, `GET /api/dj/lyrics/:key`,
 `GET /api/dj/artwork?u=`, `GET /api/dj/history`, `GET /api/dj/popular`, and
 playlists:
 `GET|POST /api/dj/playlists`, `GET|PATCH|DELETE /api/dj/playlists/:id`,

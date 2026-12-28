@@ -61,6 +61,12 @@ const ART_WAIT_MS = 6000;
 const ART_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 const ART_BACKFILL_BATCH = 400;
 const ART_BACKFILL_PAUSE_MS = 10 * 60 * 1000;
+// Songs without timed lyrics are looked up again after a week, a failed
+// lookup after half a minute.
+const LYRICS_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+const LYRICS_FAILURE_RETRY_MS = 30 * 1000;
+const LYRICS_WAIT_MS = 20 * 1000;
+const LYRICS_MAX_ROWS = 5000;
 
 function createDjTables(db) {
   db.exec(`
@@ -135,6 +141,15 @@ function createDjTables(db) {
     track_key TEXT PRIMARY KEY,
     artwork TEXT,
     source TEXT,
+    checked_at TEXT NOT NULL
+  );
+  `);
+  // Added within schema 15 on 2026-12-28: lyrics per upload (audioKeyFor),
+  // since their times belong to one recording. A cache like dj_artwork.
+  db.exec(`
+  CREATE TABLE IF NOT EXISTS dj_lyrics (
+    audio_key TEXT PRIMARY KEY,
+    lyrics_json TEXT NOT NULL,
     checked_at TEXT NOT NULL
   );
   `);
@@ -226,6 +241,8 @@ function describeFor(user, settings, { toolsReady, autoplayPlaylist }) {
     maxQueuePerUser: settings.maxQueuePerUser,
     skipPercent: settings.skipPercent,
     audioBitrateKbps: 320,
+    // Tells clients this backend has GET /api/dj/lyrics.
+    lyrics: true,
     // A Spotify app Client ID is public (PKCE needs no secret); clients use
     // it to let members sign in and import their own playlists.
     spotifyClientId: access.canQueue ? settings.spotifyClientId : null,
@@ -414,6 +431,8 @@ class DjRuntime {
     this.artLookups = new Map();
     this.artTimer = null;
     this.artBackfilling = false;
+    this.lyricsLookups = new Map();
+    this.lyricsFailedAt = new Map();
     // The cover to show for a track: its own album cover, else one found
     // for it earlier, else whatever it was stored with (a video thumbnail).
     this.artFor = (track) => {
@@ -690,6 +709,97 @@ class DjRuntime {
     if (again != null) this.scheduleArtBackfill(again);
   }
 
+  // -- lyrics
+
+  lyricsRow(audioKey) {
+    const row = this.db.prepare('SELECT lyrics_json, checked_at FROM dj_lyrics WHERE audio_key = ?').get(audioKey);
+    if (!row) return null;
+    try {
+      return { lyrics: JSON.parse(row.lyrics_json), checkedAt: Date.parse(row.checked_at) || 0 };
+    } catch {
+      return null;
+    }
+  }
+
+  saveLyrics(audioKey, lyrics) {
+    this.db.prepare(`
+      INSERT INTO dj_lyrics (audio_key, lyrics_json, checked_at) VALUES (?, ?, ?)
+      ON CONFLICT(audio_key) DO UPDATE SET lyrics_json = excluded.lyrics_json, checked_at = excluded.checked_at
+    `).run(audioKey, JSON.stringify(lyrics), nowIso());
+    this.db.prepare(`
+      DELETE FROM dj_lyrics WHERE audio_key IN (
+        SELECT audio_key FROM dj_lyrics ORDER BY checked_at DESC LIMIT -1 OFFSET ${LYRICS_MAX_ROWS}
+      )
+    `).run();
+  }
+
+  // The lyrics for a prepared song, or null when a lookup service failed.
+  async resolveLyrics(track, ready) {
+    const { audioKey } = ready;
+    const known = this.lyricsRow(audioKey);
+    if (known && (known.lyrics.synced || known.lyrics.instrumental || Date.now() - known.checkedAt < LYRICS_RETRY_MS)) {
+      return known.lyrics;
+    }
+    const fallback = known?.lyrics || null;
+    if (!this.providers.findLyrics) return fallback;
+    if (!this.lyricsLookups.has(audioKey)) {
+      if (Date.now() - (this.lyricsFailedAt.get(audioKey) || 0) < LYRICS_FAILURE_RETRY_MS) return fallback;
+      const song = match.guessSong(track) || match.guessSong(ready.candidate);
+      const videoId = /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(ready.candidate?.url || '')?.[1] || null;
+      const lookup = Promise.resolve()
+        .then(() => this.providers.findLyrics({
+          song: song ? { ...song, duration: ready.durationMs / 1000 } : null,
+          videoId,
+        }))
+        .then((found) => {
+          const lyrics = {
+            synced: found?.synced === true,
+            instrumental: found?.instrumental === true,
+            lines: found?.lines || [],
+            source: found?.source || null,
+          };
+          if (found?.complete) {
+            this.lyricsFailedAt.delete(audioKey);
+            this.saveLyrics(audioKey, lyrics);
+            return lyrics;
+          }
+          this.lyricsFailedAt.set(audioKey, Date.now());
+          return lyrics.lines.length ? lyrics : fallback;
+        })
+        .catch((error) => {
+          this.log('dj lyrics lookup failed', error?.message);
+          this.lyricsFailedAt.set(audioKey, Date.now());
+          return fallback;
+        })
+        .finally(() => {
+          this.lyricsLookups.delete(audioKey);
+          if (this.lyricsFailedAt.size > 200) this.lyricsFailedAt.delete(this.lyricsFailedAt.keys().next().value);
+        });
+      this.lyricsLookups.set(audioKey, lookup);
+    }
+    return this.lyricsLookups.get(audioKey);
+  }
+
+  // Lyrics for the playing song or one of the next two, like the audio.
+  // Null while they are still being looked up.
+  async lyricsForKey(audioKey) {
+    const candidates = this.queueRows(PREFETCH_COUNT).map((row) => parseTrackJson(row.track_json)).filter(Boolean)
+      .map((track) => ({ track, ready: this.ready.get(trackKey(track)) }));
+    if (this.current) candidates.unshift({ track: this.current.track, ready: this.current.ready });
+    const song = candidates.find(({ ready }) => ready?.audioKey === audioKey);
+    if (!song) throw djError(404, 'dj_lyrics_not_found', 'That song is not playing any more.');
+    let timer;
+    const wait = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), LYRICS_WAIT_MS);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([this.resolveLyrics(song.track, song.ready), wait]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // -- preparation
 
   prepare(track) {
@@ -738,6 +848,8 @@ class DjRuntime {
       if (!ready) {
         throw djError(502, 'dj_fetch_failed', 'The song could not be fetched. It may be unavailable, too long, or blocked for this server.');
       }
+      // In the background: a song never waits for its lyrics.
+      this.resolveLyrics(track, ready).catch(() => {});
       const art = this.resolveArt(track, ready.candidate).then((artwork) => {
         if (!artwork) return;
         ready.artwork = artwork;
@@ -891,6 +1003,7 @@ class DjRuntime {
         playId: crypto.randomBytes(9).toString('base64url'),
         key: trackKey(next.track),
         audioKey: ready.audioKey,
+        ready,
         track: {
           ...next.track,
           duration: ready.durationMs / 1000,
@@ -1483,6 +1596,11 @@ function registerDjRoutes({
       if (error && !res.headersSent) apiError(res, 500, 'dj_audio_failed', 'The song file could not be sent.');
     });
   });
+
+  // `lyrics` is null while they are still being looked up; ask again.
+  app.get('/api/dj/lyrics/:audioKey', authRequired, downloadRateLimit, requireAccess('view'), handle(async (req) => (
+    { lyrics: await runtime.lyricsForKey(String(req.params.audioKey)) }
+  )));
 
   // Cover art goes through the backend, so clients never contact YouTube,
   // Spotify or SoundCloud themselves. Only the image hosts the matcher

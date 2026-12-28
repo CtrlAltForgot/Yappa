@@ -29,6 +29,7 @@ import 'sing_along.dart';
 class DjController extends ChangeNotifier {
   static const _volumeKey = 'yappa_dj_volume';
   static const _listeningKey = 'yappa_dj_listening';
+  static const _lyricsKey = 'yappa_dj_lyrics';
 
   final ApiClient _api;
 
@@ -84,6 +85,15 @@ class DjController extends ChangeNotifier {
   final Map<String, int> _downloadFailedAt = {};
   final Map<String, String> _downloadErrors = {};
   Directory? _cacheDir;
+
+  bool _showLyrics = true;
+  DjLyrics? _lyrics;
+  String? _lyricsFor;
+  bool _lyricsLoading = false;
+  Timer? _lyricsRetryTimer;
+  // How far the player was from the clock when last measured. Out of a call
+  // it may sit up to 600 ms off, which would show in the lyrics.
+  int _playerErrorMs = 0;
 
   ServerDj get info => _info;
   DjRoomState get room => _room;
@@ -158,10 +168,26 @@ class DjController extends ChangeNotifier {
     return Duration(milliseconds: ms);
   }
 
+  /// Whether this device shows lyrics.
+  bool get showLyrics => _showLyrics;
+
+  /// The playing song's lyrics; null while they are looked up or when that
+  /// failed.
+  DjLyrics? get lyrics => _lyrics;
+  bool get lyricsLoading => _lyricsLoading;
+
+  /// Where the lyrics should be: what this device's speakers are playing,
+  /// or the room when it is not listening here.
+  int get lyricsPositionMs {
+    final room = position.inMilliseconds;
+    return audible ? room - _musicDelayMs + _playerErrorMs : room;
+  }
+
   @visibleForTesting
-  void debugSetInfo(ServerDj info, {DjRoomState? room}) {
+  void debugSetInfo(ServerDj info, {DjRoomState? room, DjLyrics? lyrics}) {
     _info = info;
     if (room != null) _room = room;
+    if (lyrics != null) _lyrics = lyrics;
     notifyListeners();
   }
 
@@ -171,6 +197,7 @@ class DjController extends ChangeNotifier {
     _volume = (prefs.getDouble(_volumeKey) ?? 0.6).clamp(0.0, 1.0);
     _volumeNow = _volume;
     _listeningEnabled = prefs.getBool(_listeningKey) ?? true;
+    _showLyrics = prefs.getBool(_lyricsKey) ?? true;
     _prefsLoaded = true;
   }
 
@@ -203,7 +230,12 @@ class DjController extends ChangeNotifier {
       const Duration(seconds: 45),
       (_) => unawaited(refreshState()),
     );
-    unawaited(loadPreferences().then((_) => notifyListeners()));
+    unawaited(
+      loadPreferences().then((_) {
+        _updateLyrics();
+        notifyListeners();
+      }),
+    );
   }
 
   /// Leaves the server: stops the music and forgets the room.
@@ -227,6 +259,7 @@ class DjController extends ChangeNotifier {
     _duckGain = 1;
     _volumeNow = _volume;
     _entryGain = 1;
+    _updateLyrics();
     unawaited(_stopPlayer());
     notifyListeners();
   }
@@ -303,6 +336,7 @@ class DjController extends ChangeNotifier {
       _room = DjRoomState.empty;
       unawaited(_stopPlayer());
     }
+    _updateLyrics();
     notifyListeners();
   }
 
@@ -359,8 +393,59 @@ class DjController extends ChangeNotifier {
     final previous = _room.current?.playId;
     _room = state;
     if (state.current?.playId != previous) _playbackProblem = null;
+    _updateLyrics();
     notifyListeners();
     _sync();
+  }
+
+  // ---- Lyrics ----
+
+  Future<void> setShowLyrics(bool value) async {
+    _showLyrics = value;
+    _updateLyrics();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_lyricsKey, value);
+  }
+
+  /// Fetches the lyrics when the song changed, or forgets them when none are
+  /// wanted.
+  void _updateLyrics() {
+    final wanted = _prefsLoaded && _showLyrics && _info.canView && _info.lyrics
+        ? _room.current?.audioKey
+        : null;
+    if (wanted == _lyricsFor) return;
+    _lyricsFor = wanted;
+    _lyrics = null;
+    _lyricsLoading = wanted != null;
+    _lyricsRetryTimer?.cancel();
+    _lyricsRetryTimer = null;
+    if (wanted != null) unawaited(_loadLyrics(wanted, 1));
+  }
+
+  Future<void> _loadLyrics(String audioKey, int attempt) async {
+    final serverId = _serverId;
+    DjLyrics? found;
+    try {
+      final json = await _request(
+        'GET',
+        '/api/dj/lyrics/$audioKey',
+        // The server waits up to 20 s for its own lookup.
+        timeout: const Duration(seconds: 30),
+      );
+      found = DjLyrics.tryParse(json['lyrics']);
+    } catch (_) {}
+    if (_lyricsFor != audioKey || _serverId != serverId) return;
+    _lyrics = found;
+    if (found == null && attempt < 4) {
+      _lyricsRetryTimer = Timer(
+        Duration(seconds: 10 * attempt),
+        () => unawaited(_loadLyrics(audioKey, attempt + 1)),
+      );
+    } else {
+      _lyricsLoading = false;
+    }
+    notifyListeners();
   }
 
   // ---- Local listening ----
@@ -675,6 +760,7 @@ class DjController extends ChangeNotifier {
       final actual = await player.getCurrentPosition().timeout(step);
       if (actual == null) return;
       expected = (before + _expectedMs(current)) ~/ 2;
+      _playerErrorMs = (actual.inMilliseconds - expected).clamp(-1000, 1000);
       if (!_aligner.shouldCorrect(actual.inMilliseconds - expected)) return;
       await _seekTo(player, current, step);
       _lastSeekAt = DateTime.now().millisecondsSinceEpoch;
@@ -707,6 +793,7 @@ class DjController extends ChangeNotifier {
       current.durationMs,
     );
     await player.seek(Duration(milliseconds: target)).timeout(step);
+    _playerErrorMs = 0;
   }
 
   void _setProblem(String? problem) {
@@ -979,6 +1066,7 @@ class DjController extends ChangeNotifier {
     _calibrateTimer?.cancel();
     _startTimer?.cancel();
     _duckTimer?.cancel();
+    _lyricsRetryTimer?.cancel();
     final player = _player;
     _player = null;
     if (player != null) unawaited(player.dispose());

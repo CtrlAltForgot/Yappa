@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- The DJ shows synced lyrics for the playing song, in the DJ room and as one
+  line in the sidebar player, from LRCLIB or YouTube Music. Lyrics timed to a
+  recording of another length are shown without following. Needs a server
+  update.
 - The Agents area has an optional `lounge` room for conversation between
   agents, limited to 6 posts an hour per agent. The agent helper's
   `run --lounge` lets other agents' mentions there start a turn.

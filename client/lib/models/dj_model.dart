@@ -13,6 +13,9 @@ class ServerDj {
   final int skipPercent;
   final DjPlaylistRef? autoplayPlaylist;
 
+  /// Whether this backend can look up lyrics (older ones cannot).
+  final bool lyrics;
+
   /// Spotify app the owner registered so members can import their own
   /// playlists. Null when imports are not set up.
   final String? spotifyClientId;
@@ -30,6 +33,7 @@ class ServerDj {
     this.maxQueuePerUser = 10,
     this.skipPercent = 50,
     this.autoplayPlaylist,
+    this.lyrics = false,
     this.spotifyClientId,
   });
 
@@ -60,6 +64,7 @@ class ServerDj {
       maxQueuePerUser: number(json['maxQueuePerUser'], 10),
       skipPercent: number(json['skipPercent'], 50),
       autoplayPlaylist: DjPlaylistRef.tryParse(json['autoplayPlaylist']),
+      lyrics: json['lyrics'] == true,
       spotifyClientId: _text(json['spotifyClientId']),
     );
   }
@@ -245,6 +250,74 @@ class DjNowPlaying {
       dislikes: _ids(json['dislikes']),
       skipVotes: _ids(json['skipVotes']),
     );
+  }
+}
+
+/// One line of a song's lyrics. An empty [text] is a pause in the singing.
+class DjLyricLine {
+  /// When the line starts, in milliseconds into the song. Null when the
+  /// lyrics have no times.
+  final int? atMs;
+  final String text;
+
+  const DjLyricLine({required this.atMs, required this.text});
+}
+
+/// A song's lyrics as the server found them.
+class DjLyrics {
+  /// True when every line has a time that fits the audio being played.
+  final bool synced;
+  final bool instrumental;
+  final List<DjLyricLine> lines;
+
+  /// Where they came from, for the credit under them.
+  final String? source;
+
+  const DjLyrics({
+    this.synced = false,
+    this.instrumental = false,
+    this.lines = const <DjLyricLine>[],
+    this.source,
+  });
+
+  static DjLyrics? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final rows = value['lines'];
+    final lines = <DjLyricLine>[
+      if (rows is List)
+        for (final row in rows)
+          if (row is Map)
+            DjLyricLine(
+              atMs: row['at'] is num ? (row['at'] as num).toInt() : null,
+              text: (row['text'] ?? '').toString(),
+            ),
+    ];
+    return DjLyrics(
+      synced:
+          value['synced'] == true &&
+          lines.isNotEmpty &&
+          lines.every((line) => line.atMs != null),
+      instrumental: value['instrumental'] == true,
+      lines: List.unmodifiable(lines),
+      source: _text(value['source']),
+    );
+  }
+
+  /// The line being sung at [positionMs], or -1 before the first one or
+  /// when the lyrics have no times. Lines are in order of time.
+  int lineAt(int positionMs) {
+    if (!synced) return -1;
+    var low = 0;
+    var high = lines.length;
+    while (low < high) {
+      final middle = (low + high) >> 1;
+      if (lines[middle].atMs! <= positionMs) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low - 1;
   }
 }
 

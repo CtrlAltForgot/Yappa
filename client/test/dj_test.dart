@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:yappa/app/theme.dart';
 import 'package:yappa/data/api_client.dart';
 import 'package:yappa/data/dj_controller.dart';
 import 'package:yappa/data/spotify_import.dart';
@@ -455,6 +456,180 @@ void main() {
         }
       }
     }
+  });
+
+  test('lyrics know which line is being sung', () {
+    final lyrics = DjLyrics.tryParse({
+      'synced': true,
+      'lines': [
+        {'at': 1000, 'text': 'One'},
+        {'at': 2000, 'text': ''},
+        {'at': 3000, 'text': 'Two'},
+      ],
+      'source': 'LRCLIB',
+    })!;
+    expect([0, 999, 1000, 2500, 3000, 99999].map(lyrics.lineAt), [
+      -1,
+      -1,
+      0,
+      1,
+      2,
+      2,
+    ]);
+    // A line without a time means the lyrics cannot be followed.
+    final untimed = DjLyrics.tryParse({
+      'synced': true,
+      'lines': [
+        {'at': null, 'text': 'One'},
+      ],
+    })!;
+    expect(untimed.synced, isFalse);
+    expect(untimed.lineAt(5000), -1);
+    expect(DjLyrics.tryParse(null), isNull);
+  });
+
+  test(
+    'lyrics are fetched once per song and dropped when switched off',
+    () async {
+      SharedPreferences.setMockInitialValues({'yappa_dj_listening': false});
+      final asked = <String>[];
+      final controller = DjController(
+        api: ApiClient(
+          clientFactory: (_) => MockClient((request) async {
+            final path = request.url.path;
+            if (path == '/api/dj') {
+              return _json({
+                'ok': true,
+                'dj': {'enabled': true, 'canView': true, 'lyrics': true},
+              });
+            }
+            if (path == '/api/dj/state') {
+              return _json({'ok': true, 'state': _state()});
+            }
+            asked.add(path);
+            return _json({
+              'ok': true,
+              'lyrics': {
+                'synced': true,
+                'lines': [
+                  {'at': 1000, 'text': 'La'},
+                ],
+              },
+            });
+          }),
+        ),
+      );
+      addTearDown(controller.dispose);
+      await controller.loadPreferences();
+      controller.attach(
+        serverId: 's',
+        baseUrl: _base,
+        token: 't',
+        emitListen: (_) {},
+      );
+      await controller.refreshInfo();
+      await pumpEventQueue();
+      await controller.refreshState();
+      await pumpEventQueue();
+      expect(asked, ['/api/dj/lyrics/${'a' * 32}']);
+      expect(controller.lyrics!.lines.single.text, 'La');
+      expect(controller.lyricsLoading, isFalse);
+      await controller.setShowLyrics(false);
+      expect(controller.lyrics, isNull);
+      controller.detach();
+    },
+  );
+
+  testWidgets('the DJ room follows timed lyrics without moving the page', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = DjController(
+      api: ApiClient(
+        clientFactory: (_) =>
+            MockClient((request) async => _json({'ok': false}, 404)),
+      ),
+    );
+    const info = ServerDj(
+      enabled: true,
+      canManage: false,
+      canView: true,
+      canQueue: true,
+      lyrics: true,
+    );
+    // A paused room holds the position still: 100 s in, then 30 s in.
+    DjRoomState at(int ms) {
+      final state = _state(startedAt: 0);
+      (state['current'] as Map)['pausedAt'] = ms;
+      return DjRoomState.fromJson(state);
+    }
+
+    final lyrics = DjLyrics(
+      synced: true,
+      source: 'LRCLIB',
+      lines: [
+        for (var i = 0; i < 60; i += 1)
+          DjLyricLine(atMs: i * 3000, text: 'Line $i'),
+      ],
+    );
+    Color? colorOf(String text) => tester
+        .widget<RichText>(
+          find.descendant(of: find.text(text), matching: find.byType(RichText)),
+        )
+        .text
+        .style
+        ?.color;
+
+    controller.debugSetInfo(info, room: at(100000), lyrics: lyrics);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ServerDjView.forController(
+            controller: controller,
+            currentUserId: '1',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final panel = tester.getRect(find.byKey(const ValueKey('dj-lyrics')));
+    expect(colorOf('Line 33'), NewChatColors.accentGlow);
+    expect(panel.contains(tester.getCenter(find.text('Line 33'))), isTrue);
+
+    controller.debugSetInfo(info, room: at(30000));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(colorOf('Line 10'), NewChatColors.accentGlow);
+    expect(panel.contains(tester.getCenter(find.text('Line 10'))), isTrue);
+    expect(tester.getRect(find.byKey(const ValueKey('dj-lyrics'))), panel);
+
+    // Scrolling by hand holds the list there for a few seconds.
+    await tester.drag(
+      find.byKey(const ValueKey('dj-lyrics')),
+      const Offset(0, -150),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final held = tester.getTopLeft(find.text('Line 10')).dy;
+    controller.debugSetInfo(info, room: at(33000));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.getTopLeft(find.text('Line 10')).dy, held);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(panel.contains(tester.getCenter(find.text('Line 11'))), isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('dj-lyrics-toggle')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('dj-lyrics')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
   });
 
   testWidgets('an idle room lists only five favourite songs', (tester) async {

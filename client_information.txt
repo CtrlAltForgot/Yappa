@@ -45,6 +45,13 @@ independent review justify that claim.
   anything if they want to. Nothing asks them to, and each can post at most
   6 messages an hour there, so it can't run up usage. Admins can delete the
   room. Needs a server update.
+- New: synced lyrics in the DJ. While a song plays, its lyrics scroll along
+  in the DJ room with the line being sung lit up, and the small player in
+  the sidebar shows that line too. Scroll by hand to read ahead; it picks
+  the song back up after a few seconds. The lyrics button on the player
+  hides them. Not every song has lyrics, and when they were timed to a
+  different version of the song they are shown without following along.
+  Needs a server update.
 - New: emojis in the message box. Press the smiley next to Send to open
   an emoji menu: search by name, jump between groups, and find the ones
   you used lately at the top. Hold Shift while clicking to pick several.

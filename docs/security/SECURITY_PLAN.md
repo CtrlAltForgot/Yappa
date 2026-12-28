@@ -1314,6 +1314,13 @@ Current shared-music state (DJ app, schema 15, 2026-12-09; design in
   seek, back) sit beside the existing owner-only stop and reorder routes.
   Search and queue requests share the expensive-operation
   rate limit.
+- Lyrics: the backend asks LRCLIB (`lrclib.net`, fixed host, HTTPS, no
+  redirects, spaced requests, 2 MB cap, no account or key) with the song's
+  artist, title and length, and YouTube Music with the video id. Clients
+  never contact either. Lyrics are untrusted text: lines are stripped of
+  control and direction characters, capped in length and number, and shown
+  as plain text. `GET /api/dj/lyrics/:audioKey` needs view access and only
+  answers for the playing song and the next two.
 - Visibility: members on the server see the queue, who queued each song, votes,
   listeners and history. Search queries and requested links are sent from the
   server's IP to YouTube, YouTube Music, Spotify or SoundCloud. The song cache
