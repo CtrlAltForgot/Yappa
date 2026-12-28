@@ -420,6 +420,7 @@ class AgentsController extends ChangeNotifier {
     bool? enabled,
     bool? memberInvites,
     bool? memberAccess,
+    String? notice,
   }) async {
     await _request(
       'PATCH',
@@ -428,6 +429,7 @@ class AgentsController extends ChangeNotifier {
         'enabled': ?enabled,
         'memberInvites': ?memberInvites,
         'memberAccess': ?memberAccess,
+        'notice': ?notice,
       },
     );
     await refresh();

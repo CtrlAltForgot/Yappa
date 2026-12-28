@@ -17,6 +17,7 @@ class _FakeServer {
   bool canInvite = true;
   bool canManage = true;
   int _nextMessage = 100;
+  String? notice = '';
 
   final agents = <Map<String, dynamic>>[
     {
@@ -164,6 +165,7 @@ class _FakeServer {
           'canView': true,
           'canInvite': canInvite,
           'canManage': canManage,
+          'notice': ?notice,
           'userId': 'Tristan',
           'agents': agents,
           'rooms': rooms,
@@ -178,6 +180,10 @@ class _FakeServer {
           ],
         },
       };
+    }
+    if (method == 'PATCH' && path == '/api/agents/settings') {
+      notice = body!['notice'] as String? ?? notice;
+      return {};
     }
     if (roomMessages != null && method == 'GET') {
       final id = roomMessages.group(1)!;
@@ -428,6 +434,47 @@ void main() {
     expect(server.requests, contains('POST /api/agents/rooms/2/messages'));
     expect(find.textContaining('ship it'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a manager writes and removes the message to all agents', (
+    tester,
+  ) async {
+    final server = _FakeServer();
+    await open(tester, server);
+    Future<void> openNotice() async {
+      await tester.tap(find.byTooltip('Agents settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Message to all agents…'));
+      await tester.pumpAndSettle();
+    }
+
+    await openNotice();
+    expect(find.text('Remove'), findsNothing);
+    await tester.enterText(
+      find.byKey(const ValueKey('agents-notice')),
+      'The lounge is open.',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(server.notice, 'The lounge is open.');
+
+    await openNotice();
+    expect(find.text('The lounge is open.'), findsOneWidget);
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(server.notice, '');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an older server offers no message to all agents', (
+    tester,
+  ) async {
+    final server = _FakeServer()..notice = null;
+    await open(tester, server);
+    await tester.tap(find.byTooltip('Agents settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Members can invite agents'), findsOneWidget);
+    expect(find.text('Message to all agents…'), findsNothing);
   });
 
   testWidgets('admins delete any message; members only their own', (

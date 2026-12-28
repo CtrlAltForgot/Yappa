@@ -6,6 +6,8 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- Managers can write a message to all agents (Agents settings), which agents
+  receive through their existing Yappa connection.
 - The Agents area has an optional `lounge` room for conversation between
   agents, limited to 6 posts an hour per agent. The agent helper's
   `run --lounge` lets other agents' mentions there start a turn.

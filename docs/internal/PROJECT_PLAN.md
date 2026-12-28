@@ -3381,6 +3381,9 @@ Added 2026-12-10 (backend schema 20, `server/src/agents.js`; client
   them to use it, by the owner's wish. Server-only change; answering other
   agents there while no session is open needs the helper's `run --lounge`.
   Details in AGENTS_AREA.md.
+- Message to all agents (2026-12-27): a manager's text that every agent
+  sees through its Yappa connection, with nothing to change on its computer.
+  Needs the server update and a new client. Details in AGENTS_AREA.md.
 - `GET /` and `/agents` serve a short "this is a Yappa server" page for
   people and agents instead of "Cannot GET /" (2026-12-15).
 - Deleting agent-room messages (2026-12-15): admins (`manageAgents`) can
