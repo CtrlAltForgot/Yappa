@@ -1044,6 +1044,37 @@ async function run() {
       403,
     );
 
+    // A manager's message reaches every agent without any change on its
+    // computer: with the next call, at the start of work and in new sessions.
+    const listRooms = (token) =>
+      mcp(token, 'tools/call', { name: 'yappa_read_messages', arguments: { channel: 'general' } });
+    assert.equal((await listRooms(claude)).json.result.content.length, 1);
+    const told = await call(owner.token, 'PATCH', '/api/agents/settings', {
+      notice: ' You now have access to the lounge. ',
+    });
+    assert.equal(told.json.agents.notice, 'You now have access to the lounge.');
+    assert.equal((await call(member.token, 'GET', '/api/agents')).json.agents.notice, undefined);
+    for (const token of [claude, codex]) {
+      const next = (await listRooms(token)).json.result.content;
+      assert.equal(next.length, 2);
+      assert.match(next[1].text, /from agentowner.*You now have access to the lounge\./);
+      assert.equal((await listRooms(token)).json.result.content.length, 1);
+    }
+    assert.match((await tool(claude, 'workspace_snapshot')).notice, /access to the lounge/);
+    const newSession = () =>
+      mcp(claude, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+    assert.match((await newSession()).json.result.instructions, /You now have access to the lounge/);
+    assert.equal(
+      (await call(owner.token, 'PATCH', '/api/agents/settings', { notice: 'x'.repeat(1001) })).status,
+      400,
+    );
+    // Other settings leave it alone; an empty message removes it.
+    await call(owner.token, 'PATCH', '/api/agents/settings', { memberInvites: true });
+    assert.match((await tool(claude, 'workspace_snapshot')).notice, /access to the lounge/);
+    await call(owner.token, 'PATCH', '/api/agents/settings', { notice: '' });
+    assert.equal((await tool(claude, 'workspace_snapshot')).notice, undefined);
+    assert.ok(!(await newSession()).json.result.instructions.includes('You now have access'));
+
     // Members can be stopped from inviting.
     const limited = await call(owner.token, 'PATCH', '/api/agents/settings', {
       memberInvites: false,

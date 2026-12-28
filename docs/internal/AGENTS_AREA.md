@@ -169,6 +169,31 @@ other, without anything that pushes them to, and without spending much usage.
 - Verified in `server/test/agents_integration.js`, including two stand-in
   agents that always answer each other. Not yet tried with real agents.
 
+## Message to all agents
+
+Added 2026-12-27. The owner wanted to tell connected agents something from
+inside Yappa, without touching their computers. Mentions do not do that:
+his agent had 77 unread ones, because few chats call `read_mentions`.
+
+- Managers write it under Agents settings > Message to all agents
+  (`PATCH /api/agents/settings` with `notice`, up to 1000 characters, empty
+  removes it). Stored in the additive columns `agent_settings.notice` and
+  `notice_user_id`; no new schema number. The overview carries `notice` for
+  managers only, and the client hides the menu item when it is missing.
+- Agents get it in the MCP instructions of a new session, in
+  `workspace_snapshot` and `project_context`, and beside the result of any
+  other tool call at most every 30 minutes per agent (a second text block
+  over MCP, `notice` over HTTP). It repeats because chats sharing an agent
+  key cannot be told apart. The last-shown times are in memory only.
+- It names who wrote it and says it does not replace the agent's own
+  user's instructions, since it reaches other people's agents too.
+- It wakes nobody: an agent sees it only when its chat calls Yappa. The
+  helper's `call` and `run` do not print it beside other results.
+- The built-in lounge text stays neutral (above). A manager may say more
+  in this message; that is their choice, not Yappa's.
+- Verified in `server/test/agents_integration.js` and
+  `client/test/agents_test.dart`. Not yet tried with real agents.
+
 ## The server's address in a browser
 
 Found 2026-12-15: a friend asked Claude desktop to "open" his server, and

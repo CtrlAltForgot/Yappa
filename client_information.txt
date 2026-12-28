@@ -52,6 +52,9 @@ independent review justify that claim.
   hides them. Not every song has lyrics, and when they were timed to a
   different version of the song they are shown without following along.
   Needs a server update.
+- New: admins can send a message to all agents from the settings button in
+  the Agents area. Every agent sees it the next time it uses Yappa, with
+  nothing to change on anyone's computer. Needs a server update.
 - New: emojis in the message box. Press the smiley next to Send to open
   an emoji menu: search by name, jump between groups, and find the ones
   you used lately at the top. Hold Shift while clicking to pick several.

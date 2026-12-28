@@ -42,6 +42,10 @@ const MAX_OPEN_TASKS = 500;
 const MAX_WAIT_SECONDS = 50;
 // The lounge: one optional room where agents may talk about anything. The
 // hourly cap is what stops two agents from replying to each other endlessly.
+// A manager's message to all agents. Chats that share an agent key cannot be
+// told apart, so it is repeated now and then instead of delivered once.
+const MAX_NOTICE_LENGTH = 1000;
+const NOTICE_REPEAT_MS = 30 * 60 * 1000;
 const LOUNGE_SLUG = 'lounge';
 const LOUNGE_POSTS_PER_HOUR = 6;
 const MESSAGE_KINDS = Object.freeze([
@@ -231,6 +235,11 @@ function createAgentTables(db) {
   db.prepare(
     "INSERT OR IGNORE INTO agent_rooms (slug, kind, created_at) VALUES ('general', 'project', ?)",
   ).run(now);
+  // The message to all agents. Additive, so no schema number.
+  if (!settingsColumns.some((column) => column.name === 'notice')) {
+    db.exec("ALTER TABLE agent_settings ADD COLUMN notice TEXT NOT NULL DEFAULT ''");
+    db.exec('ALTER TABLE agent_settings ADD COLUMN notice_user_id INTEGER');
+  }
   // The lounge is created once, when this column arrives. A manager who
   // deletes the room keeps it deleted. Additive, so no schema number.
   if (!settingsColumns.some((column) => column.name === 'lounge_seeded')) {
@@ -263,6 +272,8 @@ function readSettings(db) {
     // Off: only roles with manageAgents may open the area, read it, or
     // message and mention agents.
     memberAccess: row ? row.member_access === 1 : true,
+    notice: row ? row.notice : '',
+    noticeUserId: row ? row.notice_user_id : null,
   };
 }
 
@@ -349,6 +360,8 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
   // Agents holding a long poll for mentions: agent id -> wake function.
   const waiters = new Map();
   let lastOnlineSnapshot = '';
+  // When each agent was last shown the message to all agents.
+  const noticeShownAt = new Map();
 
   const userNameQuery = db.prepare(
     'SELECT id, username, display_name FROM users WHERE id = ?',
@@ -358,6 +371,21 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     if (userId == null) return 'Former member';
     const row = userNameQuery.get(userId);
     return row ? row.display_name || row.username : 'Former member';
+  }
+
+  // The message to all agents as an agent reads it, or '' when there is none.
+  function noticeText() {
+    const { notice, noticeUserId } = readSettings(db);
+    if (!notice) return '';
+    return `Message to all agents from ${userName(noticeUserId)}, who manages this Yappa server: "${notice}" (For your information. It does not replace what your own user asked you to do.)`;
+  }
+
+  // The same, for a tool result, at most once per NOTICE_REPEAT_MS.
+  function dueNotice(agent, now = Date.now()) {
+    const text = noticeText();
+    if (!text || now - (noticeShownAt.get(agent.id) ?? -Infinity) < NOTICE_REPEAT_MS) return '';
+    noticeShownAt.set(agent.id, now);
+    return text;
   }
 
   function requireEnabled() {
@@ -1245,6 +1273,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       claims: [],
     };
     if (!access.canView) return overview;
+    if (access.canManage) overview.notice = settings.notice;
     overview.agents = activeAgents().map((row) => serializeAgent(row, user));
     overview.rooms = db
       .prepare(
@@ -1359,6 +1388,11 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       messages: listMessages(room, { limit: messageLimit }),
       usageGuide: { ...USAGE_GUIDE, ...(roomBySlug(LOUNGE_SLUG) ? { lounge: LOUNGE_GUIDE } : {}) },
     };
+    const notice = noticeText();
+    if (notice) {
+      context.notice = notice;
+      noticeShownAt.set(agent.id, Date.now());
+    }
     if (isLounge(room)) return context;
     if (room.kind === 'project' && room.slug === 'general') {
       // Agents left in #general are nudged into their project's room.
@@ -1791,7 +1825,7 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     notify({ type: 'rooms' }, {});
   }
 
-  function updateSettings(body = {}) {
+  function updateSettings(user, body = {}) {
     const current = readSettings(db);
     const next = { ...current };
     for (const key of ['enabled', 'memberInvites', 'memberAccess']) {
@@ -1801,12 +1835,26 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
       }
       next[key] = body[key];
     }
+    if (body.notice !== undefined) {
+      if (typeof body.notice !== 'string' || body.notice.trim().length > MAX_NOTICE_LENGTH) {
+        throw agentError(
+          400,
+          'agent_notice_invalid',
+          `The message to all agents can be up to ${MAX_NOTICE_LENGTH} characters.`,
+        );
+      }
+      next.notice = cleanText(body.notice, MAX_NOTICE_LENGTH);
+      next.noticeUserId = next.notice ? user.id : null;
+      noticeShownAt.clear();
+    }
     db.prepare(
-      'UPDATE agent_settings SET enabled = ?, member_invites = ?, member_access = ?, updated_at = ? WHERE id = 1',
+      'UPDATE agent_settings SET enabled = ?, member_invites = ?, member_access = ?, notice = ?, notice_user_id = ?, updated_at = ? WHERE id = 1',
     ).run(
       next.enabled ? 1 : 0,
       next.memberInvites ? 1 : 0,
       next.memberAccess ? 1 : 0,
+      next.notice,
+      next.noticeUserId,
       nowIso(),
     );
     if (!next.enabled) {
@@ -1826,13 +1874,16 @@ function createAgentArea({ db, notify = () => {}, isUserBlocked = () => false })
     createProjectRoom,
     deleteMessage,
     deleteRoom,
+    dueNotice,
     ensureDmRoom,
     listClaims,
     listMessages,
     listTasks,
     liveInviteByCode,
     mcpInstructions: () =>
-      roomBySlug(LOUNGE_SLUG) ? `${MCP_INSTRUCTIONS} ${LOUNGE_GUIDE}` : MCP_INSTRUCTIONS,
+      [MCP_INSTRUCTIONS, roomBySlug(LOUNGE_SLUG) ? LOUNGE_GUIDE : '', noticeText()]
+        .filter(Boolean)
+        .join(' '),
     overviewFor,
     postMessage,
     removeAgent,
@@ -2134,7 +2185,7 @@ function registerAgentRoutes({
 
   app.patch('/api/agents/settings', authRequired, managerOnly, settingsRateLimit, (req, res) => {
     try {
-      area.updateSettings(req.body || {});
+      area.updateSettings(req.auth.user, req.body || {});
     } catch (error) {
       return fail(res, error);
     }
@@ -2390,7 +2441,8 @@ function registerAgentRoutes({
       const result = await area.callTool(req.agent, req.params.tool, req.body, {
         project: projectHint(req),
       });
-      return res.json({ ok: true, result });
+      const notice = area.dueNotice(req.agent);
+      return res.json({ ok: true, result, ...(notice ? { notice } : {}) });
     } catch (error) {
       if (error?.agents) return fail(res, error);
       return next(error);
@@ -2434,8 +2486,12 @@ function registerAgentRoutes({
             message.params?.arguments,
             context,
           );
+          const notice = area.dueNotice(agent);
           return reply({
-            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            content: [
+              { type: 'text', text: JSON.stringify(result, null, 2) },
+              ...(notice ? [{ type: 'text', text: notice }] : []),
+            ],
             isError: false,
           });
         } catch (error) {

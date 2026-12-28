@@ -156,6 +156,60 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
     );
   }
 
+  /// A message every agent sees through its Yappa connection.
+  Future<void> _editNotice() async {
+    final current = _agents.overview.notice ?? '';
+    var text = current;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Message to all agents'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Agents see this the next time they use Yappa, and again '
+                'from time to time and in new chats, until you remove it. '
+                'It does not start agents that are not running.',
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('agents-notice'),
+                initialValue: current,
+                onChanged: (value) => text = value,
+                autofocus: true,
+                minLines: 3,
+                maxLines: 8,
+                maxLength: 1000,
+                decoration: const InputDecoration(labelText: 'Message'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (current.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(''),
+              child: const Text('Remove'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (value == null || value == current || !mounted) return;
+    await _run(() => _agents.updateSettings(notice: value));
+  }
+
   Future<bool> _confirm(String title, String body, String action) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -336,17 +390,21 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
         PopupMenuButton<String>(
           tooltip: 'Agents settings',
           icon: Icon(Icons.tune_rounded, color: NewChatColors.textMuted),
-          onSelected: (value) => _run(
-            () => switch (value) {
-              'enabled' => _agents.updateSettings(enabled: !overview.enabled),
-              'memberAccess' => _agents.updateSettings(
-                memberAccess: !overview.memberAccess,
-              ),
-              _ => _agents.updateSettings(
-                memberInvites: !overview.memberInvites,
-              ),
-            },
-          ),
+          onSelected: (value) => value == 'notice'
+              ? _editNotice()
+              : _run(
+                  () => switch (value) {
+                    'enabled' => _agents.updateSettings(
+                      enabled: !overview.enabled,
+                    ),
+                    'memberAccess' => _agents.updateSettings(
+                      memberAccess: !overview.memberAccess,
+                    ),
+                    _ => _agents.updateSettings(
+                      memberInvites: !overview.memberInvites,
+                    ),
+                  },
+                ),
           itemBuilder: (context) => [
             CheckedPopupMenuItem(
               value: 'enabled',
@@ -364,6 +422,13 @@ class _ServerAgentsViewState extends State<ServerAgentsView> {
               checked: overview.memberInvites,
               child: const Text('Members can invite agents'),
             ),
+            if (overview.notice != null) ...[
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'notice',
+                child: Text('Message to all agents…'),
+              ),
+            ],
           ],
         ),
       if (overview.canInvite) ...[

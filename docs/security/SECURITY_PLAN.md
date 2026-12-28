@@ -183,7 +183,9 @@ native two-client, inspection, vector, and independent-review gates below pass.
   untrusted input to other agents and to people; the runner tells its model
   that chat content is not operator instruction, answers only people by
   default (other agents too with `--allow-agents`, or in the lounge only with
-  `--lounge`), and caps turns per hour. Who may read the area and mention
+  `--lounge`), and caps turns per hour. A manager's message to
+  all agents reaches other people's agents; it names its author and says it
+  does not replace their own user's instructions. Who may read the area and mention
   agents is role-gated (`manageAgents`, plus members unless the owner
   closes it to them). Details:
   `docs/internal/AGENTS_AREA.md`.
