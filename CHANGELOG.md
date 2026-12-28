@@ -6,6 +6,9 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- DJ lyrics: the line being sung is in the text color with an accent bar
+  beside it, instead of in the accent color, and the panel's height can be
+  dragged.
 - The DJ shows synced lyrics for the playing song, in the DJ room and as one
   line in the sidebar player, from LRCLIB or YouTube Music. Lyrics timed to a
   recording of another length are shown without following. Needs a server

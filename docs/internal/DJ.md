@@ -233,7 +233,10 @@ can tell an older backend apart and hides lyrics there.
   speakers play: the room position, minus the sing along shift, plus the
   player's last measured error (up to 600 ms is tolerated outside calls).
   `dj_lyrics.dart` has the panel in the DJ room and the single line in the
-  sidebar player. Scrolling by hand holds the list for five seconds. The
+  sidebar player. The line being sung uses the text color with an accent
+  bar, since some accents (pure red) are hard to read. The grip under the
+  panel resizes it (`yappa_dj_lyrics_height`, 110 to 900, double-click
+  resets). Scrolling by hand holds the list for five seconds. The
   lyrics button on the player hides both on this device
   (`yappa_dj_lyrics`, on by default).
 

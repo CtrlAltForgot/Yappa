@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -17,7 +18,7 @@ Widget _pause(double size, bool now) => Align(
   child: Icon(
     Icons.music_note_rounded,
     size: size,
-    color: now ? NewChatColors.accentGlow : NewChatColors.textMuted,
+    color: now ? NewChatColors.foreground : NewChatColors.textMuted,
   ),
 );
 
@@ -54,7 +55,8 @@ mixin _FollowsLyrics<T extends StatefulWidget> on State<T> {
 
 /// The playing song's lyrics in the DJ room. Timed lyrics follow the music
 /// with the line being sung lit up; scrolling by hand holds that for a few
-/// seconds. Lyrics without times are there to read.
+/// seconds. Lyrics without times are there to read. Dragging the grip at the
+/// bottom makes the panel taller or shorter.
 class DjLyricsPanel extends StatefulWidget {
   final DjController controller;
 
@@ -66,13 +68,13 @@ class DjLyricsPanel extends StatefulWidget {
 
 class _DjLyricsPanelState extends State<DjLyricsPanel>
     with _FollowsLyrics<DjLyricsPanel> {
-  static const _height = 260.0;
   static const _handHold = Duration(seconds: 5);
 
   final _scroll = ScrollController();
   final _lineKey = GlobalKey();
   Timer? _handTimer;
   DjLyrics? _shown;
+  double _dragHeight = 0;
 
   @override
   DjController get dj => widget.controller;
@@ -127,6 +129,48 @@ class _DjLyricsPanelState extends State<DjLyricsPanel>
     return true;
   }
 
+  Widget _grip() => Tooltip(
+    message: 'Drag to resize, double-click to reset',
+    waitDuration: const Duration(milliseconds: 600),
+    child: MouseRegion(
+      cursor: SystemMouseCursors.resizeUpDown,
+      child: GestureDetector(
+        key: const ValueKey('dj-lyrics-resize'),
+        behavior: HitTestBehavior.opaque,
+        // Count from where the press began, so the edge stays under the
+        // pointer.
+        dragStartBehavior: DragStartBehavior.down,
+        onVerticalDragStart: (_) => _dragHeight = dj.lyricsHeight,
+        onVerticalDragUpdate: (details) {
+          // Unclamped, so past a limit the edge waits for the pointer.
+          _dragHeight += details.delta.dy;
+          unawaited(dj.setLyricsHeight(_dragHeight, save: false));
+        },
+        onVerticalDragEnd: (_) {
+          unawaited(dj.setLyricsHeight(dj.lyricsHeight));
+          _follow();
+        },
+        onDoubleTap: () {
+          unawaited(dj.setLyricsHeight(DjController.defaultLyricsHeight));
+          _follow();
+        },
+        child: SizedBox(
+          height: 18,
+          child: Center(
+            child: Container(
+              width: 44,
+              height: 4,
+              decoration: BoxDecoration(
+                color: NewChatColors.foreground.withValues(alpha: 0.28),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   Widget _note(String text, {bool busy = false}) => Row(
     children: [
       if (busy)
@@ -174,11 +218,12 @@ class _DjLyricsPanelState extends State<DjLyricsPanel>
       if (lyrics.source != null) 'Lyrics from ${lyrics.source}',
     ].join(' · ');
     final still = MediaQuery.disableAnimationsOf(context);
+    final height = dj.lyricsHeight;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
-          height: _height,
+          height: height,
           child: ShaderMask(
             blendMode: BlendMode.dstIn,
             shaderCallback: (bounds) => const LinearGradient(
@@ -197,14 +242,37 @@ class _DjLyricsPanelState extends State<DjLyricsPanel>
               child: SingleChildScrollView(
                 key: const ValueKey('dj-lyrics'),
                 controller: _scroll,
-                padding: const EdgeInsets.symmetric(vertical: _height * 0.12),
+                padding: EdgeInsets.symmetric(vertical: height * 0.12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (final (index, entry) in lyrics.lines.indexed)
-                      Padding(
+                      AnimatedContainer(
                         key: index == line ? _lineKey : null,
-                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        duration: still
+                            ? Duration.zero
+                            : const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.symmetric(vertical: 2),
+                        padding: EdgeInsets.fromLTRB(
+                          lyrics.synced ? 14 : 0,
+                          3,
+                          0,
+                          3,
+                        ),
+                        // The accent marks the line; the words stay in the
+                        // text color, because an accent can be hard to read.
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              width: 3,
+                              color: index == line
+                                  ? NewChatColors.accentGlow
+                                  : NewChatColors.accentGlow.withValues(
+                                      alpha: 0,
+                                    ),
+                            ),
+                          ),
+                        ),
                         child: AnimatedDefaultTextStyle(
                           duration: still
                               ? Duration.zero
@@ -217,12 +285,10 @@ class _DjLyricsPanelState extends State<DjLyricsPanel>
                             fontWeight: lyrics.synced
                                 ? FontWeight.w800
                                 : FontWeight.w600,
-                            color: !lyrics.synced
+                            color: !lyrics.synced || index == line
                                 ? NewChatColors.foreground
-                                : index == line
-                                ? NewChatColors.accentGlow
                                 : NewChatColors.foreground.withValues(
-                                    alpha: index < line ? 0.35 : 0.6,
+                                    alpha: index < line ? 0.3 : 0.5,
                                   ),
                           ),
                           child: entry.text.isEmpty && lyrics.synced
@@ -231,7 +297,7 @@ class _DjLyricsPanelState extends State<DjLyricsPanel>
                         ),
                       ),
                     // Room for the last line to come up to the middle.
-                    if (lyrics.synced) const SizedBox(height: _height * 0.5),
+                    if (lyrics.synced) SizedBox(height: height * 0.5),
                   ],
                 ),
               ),
@@ -245,6 +311,7 @@ class _DjLyricsPanelState extends State<DjLyricsPanel>
             style: TextStyle(color: NewChatColors.textMuted, fontSize: 11),
           ),
         ],
+        _grip(),
       ],
     );
   }
@@ -287,7 +354,7 @@ class _DjLyricNowState extends State<DjLyricNow>
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: NewChatColors.accentGlow,
+                    color: NewChatColors.foreground,
                     fontSize: 12,
                     height: 1.25,
                     fontWeight: FontWeight.w700,
