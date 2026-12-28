@@ -6,6 +6,10 @@ a complete semantic-versioning policy.
 
 ## Unreleased
 
+- The DJ shows synced lyrics for the playing song, in the DJ room and as one
+  line in the sidebar player, from LRCLIB or YouTube Music. Lyrics timed to a
+  recording of another length are shown without following. Needs a server
+  update.
 - Managers can write a message to all agents (Agents settings), which agents
   receive through their existing Yappa connection.
 - The Agents area has an optional `lounge` room for conversation between

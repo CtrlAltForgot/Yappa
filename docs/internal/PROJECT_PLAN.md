@@ -3031,10 +3031,14 @@ Added 2026-12-09 (backend schema 16, `server/src/voice-settings.js`; client
 ## DJ App
 
 Added 2026-12-09 (backend schema 15, `server/src/dj.js`, `dj-match.js`,
-`dj-sources.js`, `dj-artwork.js`, `dj-ytmusic-search.py`; client `client/lib/data/dj_controller.dart`
+`dj-sources.js`, `dj-artwork.js`, `dj-lyrics.js`, `dj-ytmusic-search.py`,
+`dj-ytmusic-lyrics.py`; client `client/lib/data/dj_controller.dart`
 and `client/lib/features/dj/`). Details and operating notes:
 [DJ.md](DJ.md).
 
+- Synced lyrics (2026-12-28, needs the backend update; `dj_lyrics` cache table
+  within schema 15): LRCLIB, then YouTube Music. Not yet seen on a real
+  server. See DJ.md "Synced lyrics".
 - Sing along (2026-12-09, client only, no backend change): in a voice deck
   the DJ player is held within 35 ms of the server clock, and when one
   person is singing every other device delays its music by that person's

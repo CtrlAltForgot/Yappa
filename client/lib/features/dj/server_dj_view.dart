@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../data/dj_controller.dart';
 import '../../models/dj_model.dart';
 import '../../data/spotify_import.dart';
+import 'dj_lyrics.dart';
 import 'dj_spotify_import_dialog.dart';
 import 'dj_widgets.dart';
 
@@ -199,6 +200,15 @@ class _ServerDjViewState extends State<ServerDjView> {
                 'in Server Admin > Server Updates to rebuild it.',
               ),
             _buildNowPlaying(info),
+            if (info.lyrics && _dj.showLyrics && _dj.room.current != null) ...[
+              const SizedBox(height: 16),
+              _card(
+                child: DjLyricsPanel(
+                  key: ValueKey('lyrics-${_dj.room.current!.playId}'),
+                  controller: _dj,
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             if (info.canQueue) _buildRequestBar(),
             if (info.canQueue && info.spotifyClientId != null)
@@ -472,6 +482,18 @@ class _ServerDjViewState extends State<ServerDjView> {
                   ),
               ];
               final tools = <Widget>[
+                if (info.lyrics)
+                  IconButton(
+                    key: const ValueKey('dj-lyrics-toggle'),
+                    tooltip: _dj.showLyrics ? 'Hide lyrics' : 'Show lyrics',
+                    onPressed: () => _dj.setShowLyrics(!_dj.showLyrics),
+                    icon: Icon(
+                      Icons.lyrics_rounded,
+                      color: _dj.showLyrics
+                          ? NewChatColors.accentGlow
+                          : NewChatColors.textMuted,
+                    ),
+                  ),
                 if (info.canQueue)
                   _AddToPlaylistButton(
                     dj: _dj,

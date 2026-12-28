@@ -14,6 +14,7 @@ const { createDb, CURRENT_SCHEMA_VERSION } = require('../src/db');
 const dj = require('../src/dj');
 const match = require('../src/dj-match');
 const artwork = require('../src/dj-artwork');
+const lyrics = require('../src/dj-lyrics');
 
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yappa-dj-test-'));
 
@@ -341,6 +342,53 @@ async function checkRoomCovers() {
   }
 }
 
+// Lyrics: reading LRC, only trusting times from a recording of the same
+// length, and falling back to the exact upload on YouTube Music. The words
+// here are made up.
+async function checkLyrics() {
+  assert.deepEqual(
+    lyrics.parseLrc('[ar:Band]\n[offset:+500]\n[00:10.50] <00:10.50> Paper <00:11.00> boats\n[00:02.5][01:00.000]Hello pond\n[00:20.00]\n[00:21.00]\n[99:00.00]Too late\nno time', 120000),
+    [{ at: 2000, text: 'Hello pond' }, { at: 10000, text: 'Paper boats' }, { at: 19500, text: '' }, { at: 59500, text: 'Hello pond' }],
+  );
+  assert.equal(lyrics.parseLrc('[00:01.00]Only one'), null);
+  assert.equal(lyrics.parseLrc('just words\nand more'), null);
+
+  const song = { title: 'Paper Boats (feat. Someone)', artists: ['Band'], duration: 200, exact: true };
+  const row = (extra) => ({ trackName: 'Paper Boats', artistName: 'Band', albumName: 'Ponds', duration: 200, instrumental: false, plainLyrics: 'One\nTwo', syncedLyrics: '[00:01.00]One\n[00:02.00]Two', ...extra });
+  const asked = [];
+  let found = await lyrics.findLyrics({ song, videoId: 'aaaaaaaaaaa' }, {
+    fetchJson: async (url) => { asked.push(url); return row(); },
+    videoLyrics: async () => { throw new Error('unused'); },
+  });
+  assert.deepEqual(found, { synced: true, instrumental: false, lines: [{ at: 1000, text: 'One' }, { at: 2000, text: 'Two' }], source: 'LRCLIB', complete: true });
+  assert.deepEqual(asked, ['https://lrclib.net/api/get?track_name=Paper+Boats&artist_name=Band&duration=200']);
+
+  // Search picks the recording closest in length; other artists, remixes
+  // and cuts of another length never supply times.
+  const rows = [
+    row({ artistName: 'Other People', syncedLyrics: '[00:01.00]Wrong\n[00:02.00]Song' }),
+    row({ trackName: 'Paper Boats (Remix)' }),
+    row({ duration: 202.5, syncedLyrics: '[00:03.00]Far\n[00:04.00]Far' }),
+    row({ duration: 200.5, syncedLyrics: '[00:05.00]Near\n[00:06.00]Near' }),
+  ];
+  found = await lyrics.findLyrics({ song }, { fetchJson: async (url) => (url.includes('/get?') ? null : rows) });
+  assert.equal(found.lines[0].text, 'Near');
+  const longer = async (url) => (url.includes('/get?') ? null : [row({ duration: 230 })]);
+  found = await lyrics.findLyrics({ song }, { fetchJson: longer });
+  assert.deepEqual(found, { synced: false, instrumental: false, lines: [{ at: null, text: 'One' }, { at: null, text: 'Two' }], source: 'LRCLIB', complete: true });
+  found = await lyrics.findLyrics({ song, videoId: 'aaaaaaaaaaa' }, {
+    fetchJson: longer, videoLyrics: async () => ({ lines: [{ at: 700, text: 'One' }, { at: 1700, text: 'Two' }] }),
+  });
+  assert.deepEqual([found.synced, found.source, found.lines[0].at], [true, 'YouTube Music', 700]);
+
+  found = await lyrics.findLyrics({ song }, { fetchJson: async () => [row({ instrumental: true, plainLyrics: null, syncedLyrics: null })] });
+  assert.deepEqual([found.instrumental, found.lines, found.complete], [true, null, true]);
+  found = await lyrics.findLyrics({ song }, { fetchJson: async () => null });
+  assert.deepEqual(found, { synced: false, instrumental: false, lines: null, source: null, complete: true });
+  found = await lyrics.findLyrics({ song }, { fetchJson: async () => { throw new Error('down'); } });
+  assert.equal(found.complete, false);
+}
+
 // ---- HTTP flow with fake providers ----
 
 function fakeIo() {
@@ -366,8 +414,15 @@ function fakeIo() {
 
 function fakeProviders(dir) {
   const prepared = [];
+  const lyricsAsked = [];
   return {
     prepared,
+    lyricsAsked,
+    findLyrics: async (request) => {
+      lyricsAsked.push(request);
+      if (request.videoId !== 'aaaaaaaaaaa') return { synced: false, instrumental: false, lines: null, source: null, complete: false };
+      return { synced: true, instrumental: false, lines: [{ at: 500, text: 'La' }, { at: 900, text: 'Da' }], source: 'LRCLIB', complete: true };
+    },
     toolsAvailable: async () => true,
     metadata: async (target) => {
       if (target.startsWith('ytsearch1:')) {
@@ -516,10 +571,27 @@ async function checkHttpFlow() {
     assert.equal(r.body.toString(), 'ID3fake-mp3');
     assert.equal((await call('member', 'GET', `/api/dj/audio/${'0'.repeat(32)}`)).status, 404);
     assert.equal((await call('member', 'GET', '/api/dj/audio/..%2f..%2fetc')).status, 404);
+
+    // Its lyrics too: looked up once per upload with the real length, kept,
+    // and a failed lookup is not recorded as "no lyrics".
+    assert.equal((await call('member', 'GET', '/api/dj')).body.dj.lyrics, true);
+    const lyricsUrl = `/api/dj/lyrics/${state.current.audioKey}`;
+    r = await call('member', 'GET', lyricsUrl);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.lyrics, { synced: true, instrumental: false, lines: [{ at: 500, text: 'La' }, { at: 900, text: 'Da' }], source: 'LRCLIB' });
+    await call('other', 'GET', lyricsUrl);
+    const lookups = providers.lyricsAsked.filter((q) => q.videoId === 'aaaaaaaaaaa');
+    assert.equal(lookups.length, 1);
+    assert.equal(lookups[0].song.duration, 60);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM dj_lyrics WHERE audio_key = ?').get(state.current.audioKey).n, 1);
+    assert.equal((await call('member', 'GET', `/api/dj/lyrics/${'0'.repeat(32)}`)).status, 404);
     await settle();
     r = await call('member', 'GET', '/api/dj/state');
     assert.equal(r.body.state.upNext.length, 1);
     assert.equal((await call('member', 'GET', `/api/dj/audio/${r.body.state.upNext[0]}`)).status, 200);
+    const nextLyrics = await call('member', 'GET', `/api/dj/lyrics/${r.body.state.upNext[0]}`);
+    assert.deepEqual([nextLyrics.status, nextLyrics.body.lyrics], [200, null]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM dj_lyrics').get().n, 1);
 
     // Votes.
     assert.equal((await call('owner', 'POST', '/api/dj/vote', { vote: 'like' })).status, 200);
@@ -755,6 +827,7 @@ async function checkHttpFlow() {
     await checkSpotifyMatching();
     await checkHardMatches();
     await checkArtwork();
+    await checkLyrics();
     await checkRoomCovers();
     await checkHttpFlow();
     console.log('DJ integration checks passed.');

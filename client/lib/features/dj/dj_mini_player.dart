@@ -6,6 +6,7 @@ import '../../app/theme.dart';
 import '../../data/dj_controller.dart';
 import '../../models/dj_model.dart';
 import '../../shared/marquee_text.dart';
+import 'dj_lyrics.dart';
 import 'dj_widgets.dart';
 
 /// The playing song above the voice controls in the channel sidebar, so the
@@ -212,6 +213,7 @@ class DjMiniPlayer extends StatelessWidget {
                         ),
                       ],
                     ),
+                    DjLyricNow(controller: controller),
                     const SizedBox(height: 6),
                     _MiniTimeline(
                       controller: controller,

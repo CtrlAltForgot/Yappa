@@ -130,4 +130,4 @@ async function findArtwork(song, { fetchJson, searchMusic }) {
   return { artwork: null, source: null, complete };
 }
 
-module.exports = { findArtwork };
+module.exports = { agreement, findArtwork };
